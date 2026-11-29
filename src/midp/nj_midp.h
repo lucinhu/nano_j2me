@@ -209,6 +209,10 @@ nj_render_mirror *nj_midp_hd_target(nj_vm *vm, const nj_surface *logical);
 const nj_surface *nj_midp_hd_source(nj_vm *vm, const nj_image *image);
 void nj_midp_hd_invalidate(nj_vm *vm, const nj_surface *logical);
 int nj_midp_hd_present(nj_vm *vm);
+/* Present a mutable image's own physical companion as the frame, for a
+ * full-screen Canvas whose logical pixels the same companion already holds
+ * at the frame's scale.  Returns 0 when no such companion exists. */
+int nj_midp_hd_present_image(nj_vm *vm, const nj_image *image);
 
 /* Bind optional visual and hardware targets for the same logical Graphics. */
 static inline void nj_midp_gfx_init(nj_vm *vm, nj_gfx *g, nj_surface *surface)

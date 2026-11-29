@@ -266,6 +266,7 @@ nj_thread *nj_thread_create(nj_vm *vm, nj_ref thread_obj, int is_main)
     t->wait_ready = 0u;
     t->wait_depth = 0u;
     t->repaint_paced = 0u;
+    t->yield_spins = 0u;
     t->in_timer_cb = 0u;
     {
         unsigned mi;
@@ -904,7 +905,7 @@ int nj_vm_thread_wait_frame(nj_vm *vm, nj_thread *t)
  */
 void nj_vm_frame_done(nj_vm *vm)
 {
-    nj_u1 i;
+    nj_u2 i;
 
     if (!vm) {
         return;
@@ -919,6 +920,12 @@ void nj_vm_frame_done(nj_vm *vm)
         }
     }
     vm->npace_waiters = 0u;
+    /* A new display frame is a new window for Thread.yield() spins. */
+    for (i = 0u; i < vm->nthreads; i++) {
+        if (vm->threads[i] != NULL) {
+            vm->threads[i]->yield_spins = 0u;
+        }
+    }
 }
 
 /* Wake up to `count` threads waiting on `obj`.  Returns the number woken. */

@@ -338,6 +338,58 @@ cap (twice that before the fix), while a `Thread.sleep(33)` MIDlet stayed at
 about 29–30 steps per second at the 60 fps cap.  The web shell's default cap is now
 30 fps - the cadence J2ME-era handsets serviced - and remains adjustable.
 
+### A Thread.yield() clock-wait is paced, not spun flat out
+
+`yield()` is a scheduling hint, and on a handset the scheduler still gives the
+paint thread its share at the next preemption.  A title that waits for the clock
+by spinning on it - `while (deadline > now) Thread.yield();`, which
+`傲世三国志－群雄争霸_5633` runs with a 70 ms deadline from its game thread - keeps
+working there, but this runtime cannot switch threads inside a native: the
+native returns at once, the spinner keeps its quantum, and every frame is split
+about half and half between a thread that only reads the clock and the thread
+that draws.  At 8x that title cost 24.9 ms/frame of which the drawing was
+6.1 ms, and no amount of renderer work moved the frame rate.
+
+The native now paces the spin: past `NJ_YIELD_SPIN_LIMIT` (1000) yields inside
+one display frame the thread is parked for a millisecond, and
+`nj_vm_frame_done()` resets the count.  Below the limit the call returns
+immediately exactly as before, which is what a handshake
+(`while (!ready) yield();`) or a loader sharing the VM needs - Doom3's
+deterministic gate is byte-identical because its 219 yields in 200 frames never
+reach the threshold.  The MIDlet main thread, UI callbacks and the thread
+executing `paint()` are excluded: parking those would leave the frame with
+nobody to finish it, the same exclusions `serviceRepaints()` makes.
+
+`tests/yielddemo/YieldDemo.java` and `tools/check_yield_pace.sh` (ctest
+`check_yield_pace`) run the same loop and require the loop to keep painting at
+fewer than 5000 spins per presented frame, inside a 2 M bytecode budget, with
+the last frame still holding what `paint()` drew.  Unpaced, the fixture reaches
+1.7 M spins by frame 5 and does not finish the run; paced, it burns ~976
+spins/frame.  Measurements and the gprof/gdb evidence are in
+`docs/notes/2026-11-29-yield-spin-pacing.md`.
+
+### A full-screen Canvas is presented from its own HD companion
+
+With `render_quality.scale > 1` the runtime keeps a physical companion of the
+current Canvas and expands every draw into it as it happens.  `present()` used
+to expand the *logical* Canvas into the screen's companion a second time - 19.7
+MB per frame at 8x on a 240x320 screen, 6.8 ms of a 9 ms frame for a full-screen
+2D title.  When the Canvas covers the screen, is opaque, no asset filtering,
+SSAA or video overlay is active, and both companions are at the same scale, the
+two pictures are identical (an integer nearest expansion commutes with
+compositing; an opaque Canvas hides the screen companion's previous contents),
+so the Canvas' companion is presented directly.
+
+Nothing a title can observe changes: `paint()` still runs once per frame, the
+logical screen is still updated for `display_present()`, screenshots and every
+fallback, and the dumped frames are byte-identical
+(`傲世三国志－群雄争霸_5633`, 8x, 12 frames; Doom3's gate is unchanged because its
+Canvas is transparent and keeps the old path).  A translucent Canvas, a Canvas
+smaller than the screen, filtered sampling, SSAA, a running video overlay or a
+missing companion all keep the old path; `NJ_PRESENT_CANVAS_DIRECT=0` turns the
+optimisation off for comparison.  Measurements are in
+`docs/notes/2026-11-29-direct-canvas-present.md`.
+
 ### A mutable image is white, and always opaque
 
 MIDP 2.0 says of `Image.createImage(int, int)`: "Every pixel within the newly

@@ -460,6 +460,49 @@
 #endif
 
 /*
+ * Thread.yield() spin pacing.
+ *
+ * yield() is a scheduling hint: the quantum boundary switches threads anyway,
+ * so returning at once is what a handset does.  A title that polls the clock
+ * with `while (deadline > now) yield();` instead turns the hint into a million
+ * native calls per frame, and because the yielding thread keeps its quantum
+ * the spin takes about half of every frame's bytecode budget away from the
+ * paint work (傲世三国志－群雄争霸_5633: 24.3 ms/frame at 8x, 6.1 ms once paced).
+ *
+ * Once a scheduler-owned thread has yielded this many times inside one display
+ * frame it is plainly waiting for the clock and not cooperating with a peer,
+ * so yield() parks it for a millisecond.  A handshake (`while (!ready)
+ * yield();`) or a loader sharing the VM yields a handful of times per frame
+ * and never reaches the limit.  Compile-time so the ESP32 and the JIT fixtures
+ * pay nothing; a port that wants different behaviour defines it in the
+ * toolchain flags.
+ */
+#ifndef NJ_YIELD_SPIN_LIMIT
+#  define NJ_YIELD_SPIN_LIMIT 1000
+#endif
+
+/*
+ * Present a full-screen Canvas through its own HD mirror.
+ *
+ * With HD rendering on, a Canvas' pixels are already drawn into a physical
+ * companion at the render scale, and nj_midp_present() used to expand that
+ * same logical image into the screen's physical companion all over again:
+ * 19.6 MB copied per frame at 8x on a 240x320 screen, measured at 6.8 ms of
+ * a 9.2 ms frame for a full-screen 2D title.  When the canvas covers the
+ * whole screen, is opaque and no filtering or SSAA resolve is involved,
+ * the canvas' companion *is* the frame, so present it and skip the copy.
+ * The logical screen is still updated, so display_present(), screenshots
+ * and every fallback see the same pixels.
+ *
+ * Only the exact case above qualifies; translucent canvases, custom canvas
+ * sizes, asset filtering, SSAA and a running video overlay all keep the old
+ * path.  Compile-time so a port that wants to compare can turn it off.
+ */
+#ifndef NJ_PRESENT_CANVAS_DIRECT
+#  define NJ_PRESENT_CANVAS_DIRECT 1
+#endif
+
+/*
  * JSR 256 (javax.microedition.sensor) shape limits.
  *
  * Both are compile-time because they size arrays inside nj_sensor_desc, which

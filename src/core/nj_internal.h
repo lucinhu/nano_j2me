@@ -267,6 +267,14 @@ struct nj_thread {
      */
     nj_u1      repaint_paced;
     /*
+     * Thread.yield() calls this scheduler-owned thread has made since the
+     * current display frame started.  Past NJ_YIELD_SPIN_LIMIT the yield() is
+     * not cooperation but a clock-wait spin, and the native parks the thread
+     * for a millisecond; nj_vm_frame_done() clears the count.  See the comment
+     * on NJ_YIELD_SPIN_LIMIT and thread_yield() in nj_lib_thread.c.
+     */
+    nj_u2      yield_spins;
+    /*
      * Set while this timer-helper thread is executing a TimerTask.run()
      * through the Java helper loop.  repaint() inside a timer callback is a
      * UI callback as far as painting is concerned (c_paint_now() paints the

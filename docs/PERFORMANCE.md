@@ -4320,3 +4320,102 @@ added and the release build stays plain Release.
 Lesson: for this codebase, throughput lives in hand-written hot loops
 (span/tri/band raster, interpreter dispatch) that are already inlined and
 laid out deliberately; whole-program inlining mostly perturbs them.
+
+## Thread.yield() clock-waits: pace the spin, do not let it keep the quanta (round 122, 2026-11-29)
+
+`傲世三国志－群雄争霸_5633` cost 22.4 s for 900 frames at 8x (24.9 ms/frame) and 16.6 s
+at 1x (18.5 ms/frame) in deterministic headless replay - scaling the picture barely
+moved the clock, which no raster/renderer explanation covered.  A gprof run (900
+frames, 8x, resident mirror) pointed at the VM: `nj_interp_run` 33.0 %, `nj_region_draw`
+18.5 %, but `nj_invoke_native` 13.6 % with **1,841,232,557** calls, `nj_now_ms` 920.6 M,
+`sys_currentTimeMillis` 920.6 M and `thread_yield` 920.6 M, while `paints` was 901
+(one per frame).  Disassembling the game's own class showed why:
+
+```java
+while (!j) {
+    long deadline = System.currentTimeMillis() + 70;   // ~14 fps cadence
+    repaint();
+    while (deadline > System.currentTimeMillis()) Thread.yield();
+}
+```
+
+A handset returns from `yield()` and still hands the paint thread its share at the
+next preemption; this runtime cannot switch inside a native, so the spinner keeps
+its quantum and the frame is split roughly half and half between the clock wait and
+the drawing.  Of the 24.9 ms/frame at 8x about 18 ms was the title's own wait.
+
+The first attempt - make every non-main-thread `yield()` a 1 ms park - changed
+Doom3's behaviour: its deterministic gate diverged at frames 120/180, `gfx` 625 ->
+401, `tris` 168946 -> 89931, `m3g` 436 -> 212.  gdb breakpoint counting showed
+Doom3 calls `Thread.yield()` **219 times in 200 frames** as a load/animation
+handshake (`thread_yield <- nj_invoke_native <- nj_interp_run <- nj_midp_frame`),
+and each park pushed that handshake a frame later.
+
+So only pathological spins are paced, with a threshold that ordinary handshakes
+never reach (`NJ_YIELD_SPIN_LIMIT`, default 1000 yields inside one display frame,
+then a 1 ms park; the counter is cleared by `nj_vm_frame_done()`).  The main thread,
+UI callbacks and the paint owner are excluded - parking those would leave the frame
+with nobody to finish it, the same exclusions `serviceRepaints()` makes.
+
+| workload | before | after |
+| --- | ---: | ---: |
+| 傲世三国志, 900 frames, 1x, resident, deterministic | 16.62 s (18.5 ms/frame) | **0.287 s (0.32 ms/frame)** |
+| same, 8x | 22.39 s (24.9 ms/frame) | **4.594 s (5.10 ms/frame)** |
+| same, 8x, **real clock**, 300 frames, `--fps 0` | 4.331 s, 73.7 fps | **1.865 s, 177.4 fps** |
+| Doom3 8x deterministic gate, frames 60/120/180 | `846057676cfed67a` / `543cc0ea37d9d37d` / `30564de52ed86047` | identical |
+
+`paints`/`gfx` counts and the dumped frames are byte-identical for the 2D title at
+1x and 8x, and Doom3's gate stats are unchanged (`paints=3 gfx=625 tris=168946
+m3g=436`), so the title's visible output does not move - only 4.6 G bytecodes of
+clock spin disappear (4,603,707,373 -> 5,254,874).  After the pacing, the 2D title's
+real logic is 0.32 ms/frame at 1x and the remaining 4.8 ms/frame at 8x was the
+`hd_art_span` scale + upload path - the next 2D lever, not the interpreter.
+Round 123 then removed most of that remainder (the present-time copy); see the
+section below.
+
+`check_yield_pace` (fixture `tests/yielddemo/YieldDemo.java`, ctest) pins it: the
+fixture runs the same 70 ms/`yield()` loop and requires < 5000 spins per presented
+frame, < 2 M bytecodes, and a red last frame.  Unpaced, it reaches 1.7 M spins by
+frame 5 and does not finish 40 frames; paced it burns ~976 spins/frame.
+
+Lesson: on this runtime a title that polls its own clock is spending its frame
+budget on bytecode spin, and the fix belongs in the wait path, not in the
+rasteriser - the round-95 rule, now with a runtime-side answer instead of
+"do not optimise the renderer".
+
+## Full-screen Canvas presents its own HD companion (round 123, 2026-11-29)
+
+With the spin paced away, the 2D title above still cost 5.1 ms/frame at 8x, and
+`clock()` around the present-time blit showed 6.78 ms of it in one place: the
+blit that expands the *logical* canvas into the *screen's* physical companion.
+At 8x that is 1920x2560x4 = 19.7 MB copied per frame - and it was the second
+expansion of the same frame, because every `drawImage`/`fillRect` inside
+`paint()` had already been expanded into the canvas' own companion as it ran.
+
+At an integer scale the nearest-sample expansion of a composite equals the
+composite of the expansions, and an opaque canvas hides whatever the screen
+companion already held, so the copy cannot change a pixel.  `nj_midp_present()`
+now presents the canvas' companion directly when the canvas covers the screen,
+is opaque, the port has `display_hd`, no filtering/SSAA/video overlay is active
+and the companion's scale matches the frame's (`NJ_PRESENT_CANVAS_DIRECT`,
+compile-time, default on).  Everything else keeps the old path, which is also
+the fallback when the companion is missing.
+
+| 傲世三国志, 900 frames, resident, deterministic | old path | direct present |
+| --- | ---: | ---: |
+| 1x | 0.092 s (0.10 ms/frame) | 0.087 s |
+| 2x | 0.227 s (0.25 ms/frame) | 0.200 s |
+| 4x | 0.573 s (0.64 ms/frame) | 0.368 s |
+| 8x | 6.605 s (7.34 ms/frame) | **1.861 s (2.07 ms/frame)** |
+
+`paints=901 gfx=44084` and 12 dumped frames at 8x are byte-identical to HEAD;
+Doom3's deterministic gate (`846057676cfed67a` / `543cc0ea37d9d37d` /
+`30564de52ed86047`) is unchanged because its canvas is transparent, and
+`合金弹头4(完美汉化版)_4053`, `合金弹头2011_5629` and `1942空战_10403` compare
+identical too.  `build/` 223/223 and the Vulkan build 225/225.
+
+What remains at 8x for this title is the single expansion pass in `paint()`
+(4.98 M physical pixels/frame, ~1.8 ms).  For 3D titles the same profile shows
+the cost is not present but roughly 4.2 full-screen 2D expansions per frame
+(`nj_region_draw`, ~1 ms each on Doom3 at 8x), i.e. M3.2 territory.
+See `docs/notes/2026-11-29-direct-canvas-present.md`.

@@ -58,6 +58,36 @@ Android 模拟器（JBenchmark3D、8×、present stats 温暖窗口）：
 结论：两个平台的大头都是「每帧把 19.66 MB 的 8× 画面搬来搬去 + CPU 2D 放大」，
 而不是 VM。
 
+### 2.1 更正（2026-11-29）：2D 标题的 ms/帧 可能只是它自己在等时钟
+
+上面「大头是搬运 + CPU 放大」对 3D 成立，但对 2D 标题，先要排除标题自己的自旋：
+
+- `傲世三国志－群雄争霸_5633` 900 帧（headless、deterministic、8×）：1× 16.62 s、
+  2× 16.77 s、4× 17.75 s、8× 22.39 s——倍率几乎不影响耗时。gprof 显示每帧约
+  **100 万次 `Thread.yield()` + 100 万次 `currentTimeMillis()`**，而 `paint` 每帧只有
+  1 次；游戏的字节码就是 `while (deadline > now) Thread.yield();`（70 ms 节拍）。
+- 运行时现在把「每显示帧内超过 `NJ_YIELD_SPIN_LIMIT`（1000）次」的 `yield()` 改成
+  park 1 ms，并在 `nj_vm_frame_done()` 每帧清零（`src/core/nj_lib_thread.c`）。
+  同一标题变为 **1× 0.32 ms/帧、8× 5.10 ms/帧**，`paints`/`gfx` 与抽帧逐位不变；
+  Doom3 确定性闸门也逐位不变（普通握手远达不到阈值）。
+- 因此 8× 下剩下的约 4.8 ms/帧才是 2D 放大/呈现路径，1× 下游戏真正逻辑只有
+  0.3 ms/帧。§2 的 3D 结论不变，但 2D 标题判「慢」之前先看
+  `thread_yield`/`currentTimeMillis` 的 native 计数（沿用 `docs/PERFORMANCE.md`
+  round 95 的规则）。细节见 `docs/notes/2026-11-29-yield-spin-pacing.md`。
+
+### 2.2 更正（2026-11-29，第二次）：全屏画布的第二次放大也是纯浪费
+
+- 2D 标题 8× 在自旋限速后是 5.1 ms/帧。`clock()` 包住 present 的拷贝测得
+  **6.78 ms/次**：present 把逻辑画布再放大进屏幕镜像，8× 下每次
+  **1920×2560×4 = 19.7 MB**——而 paint 期间每个绘制早已展开进画布自己的镜像。
+- 全屏、不透明、整数倍、NEAREST、无 SSAA/视频 overlay 时两幅图逐像素相同，
+  现在直接呈现画布镜像（`NJ_PRESENT_CANVAS_DIRECT`，默认开），其余情况与
+  镜像缺失时回退旧路径。900 帧 8×：**6.605 s → 1.861 s user**
+  （7.34 → 2.07 ms/帧，同机重复 ±10%），1×/2×/4× 也小幅下降；抽帧逐位不变，Doom3 闸门不变。
+- 8× 剩下约 2 ms/帧是 paint 里那一次 8× 展开（每帧约 4.98 M 物理像素），
+  只有 M3.2（GPU 2D quad）能再往下压。细节见
+  `docs/notes/2026-11-29-direct-canvas-present.md`。
+
 ## 3 下一阶段杠杆（按收益排序）
 
 ### L1 Vulkan 直接呈现（M4 的替代路线，不需要 AHB）
@@ -79,6 +109,11 @@ Android 模拟器（JBenchmark3D、8×、present stats 温暖窗口）：
 移动端占比更高）。M3.1 已提供 region import/export（0.18 ms 的小矩形导出），
 下一步是把 drawImage/drawRegion/fillRect/glyph 变成 resident mirror 上的
 quad，并按帧批处理（≤1 次颜色 import + ≤1 次 export）。
+
+`docs/notes/2026-11-29-yield-spin-pacing.md` 与
+`docs/notes/2026-11-29-direct-canvas-present.md` 把 2D 标题（傲世三国志 8×）的
+剩余 ~2 ms/帧 归到这条路径上（paint 里单次 8× 展开）——present 的第二次
+放大已经在 2.2 里去掉，GPU quad 是剩下的第一杠杆。
 
 ### L3 画质：更清晰的放大与抗锯齿
 

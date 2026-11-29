@@ -873,6 +873,7 @@ if(NJ_BUILD_TESTS)
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_m3gdemo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_boxdemo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_repaintdemo_jar.sh
+      COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_yielddemo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_alphademo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_arrcls_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_keychardemo_jar.sh
@@ -1489,6 +1490,17 @@ endif()
                      NJ_BIN=$<TARGET_FILE:nj2me-cli>
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_repaint.sh
                      ${NJ_FIXTURES}/repaintdemo.jar)
+    # A game thread that polls the clock with Thread.yield() (`while (deadline >
+    # now) yield();`, which 傲世三国志－群雄争霸_5633 ships) must not stay runnable
+    # for the whole wait and split the frame's quanta with the painter: at 8x
+    # that cost 24.3 ms/frame where the drawing was 6.1 ms.  After
+    # NJ_YIELD_SPIN_LIMIT yields in one frame the runtime parks the spinner, and
+    # this test requires the loop to keep painting at a bounded spin rate.
+    add_test(NAME check_yield_pace
+             COMMAND ${CMAKE_COMMAND} -E env
+                     NJ_BIN=$<TARGET_FILE:nj2me-cli>
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_yield_pace.sh
+                     ${NJ_FIXTURES}/yielddemo.jar)
     # A title may keep the Graphics paint() handed it and draw through it from
     # its own thread (out of spec, and 合金弹头2013BT版_678 does it with the
     # scenery behind the character).  Whatever is in the canvas buffer when the

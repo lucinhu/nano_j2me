@@ -261,12 +261,43 @@ NJFN(thread_sleep)
     return nj_thread_sleep(vm, th, ms);
 }
 
+/*
+ * yield() as the handset means it: a hint that lets another runnable thread
+ * take over at the next quantum boundary, and nothing more.  The runtime does
+ * not switch inside the native (the interpreter has no way to resume in the
+ * middle of a native), and for a thread that yields once or twice to share
+ * with a peer that is exactly right.
+ *
+ * A title that polls the clock instead - 傲世三国志－群雄争霸_5633 runs
+ * `while (deadline > now) Thread.yield();` with a 70 ms deadline while its
+ * paint thread is runnable - turns that hint into about a million native calls
+ * and a million clock reads per display frame.  Both threads stay runnable, so
+ * the scheduler splits the quanta between the spin and the paint work and the
+ * frame takes 24.3 ms at 8x where the drawing itself needs 6.1 ms.  The spin's
+ * exit condition is the clock, which only moves when a frame is presented, so
+ * the honest emulation of what the handset scheduler did is to park the
+ * spinner until then: that is what happens below, one millisecond at a time.
+ *
+ * The threshold keeps ordinary code untouched: NJ_YIELD_SPIN_LIMIT yields
+ * inside one frame is far more than any handshake or loader needs, and the
+ * count is cleared when the frame ends (nj_vm_frame_done).  The MIDlet main
+ * thread is excluded because startApp() runs on it before any frame loop
+ * exists; a thread that is delivering paint() or a UI callback is excluded
+ * because the frame pump is waiting inside it and parking it would leave
+ * nobody to end the frame - the same exclusions serviceRepaints() makes.
+ */
 NJFN(thread_yield)
 {
-    /* Cooperate: the scheduler picks the next runnable thread at the next
-     * quantum boundary, which is at most NJ_SCHED_QUANTUM bytecodes away. */
     NJ_UNUSED(args);
-    return NJ_OK;
+    if (th->is_main || vm->in_callback != 0u ||
+        (vm->in_paint != 0u && vm->paint_owner == th)) {
+        return NJ_OK;
+    }
+    if (th->yield_spins < NJ_YIELD_SPIN_LIMIT) {
+        th->yield_spins++;
+        return NJ_OK;
+    }
+    return nj_thread_sleep(vm, th, 1);
 }
 
 NJFN(thread_isAlive)

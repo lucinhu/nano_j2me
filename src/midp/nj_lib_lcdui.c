@@ -642,9 +642,85 @@ void nj_midp_repaint(nj_vm *vm)
     }
 }
 
+/*
+ * A full-screen, opaque Canvas at an integer render scale already holds the
+ * finished frame in its own physical companion: every draw in paint() was
+ * expanded into it as it happened.  Expanding that same logical image into
+ * the screen's companion a second time is what it costs to copy the frame at
+ * 8x - measured at 6.8 ms of a 9.2 ms frame for a full-screen 2D title - and
+ * it cannot change a pixel, because at an integer scale the nearest-sample
+ * expansion of a composite equals the composite of the expansions, and the
+ * canvas is opaque, so nothing under it can show through.
+ *
+ * Anything that makes the two pictures differ opts out: a canvas that does
+ * not cover the screen, a translucent canvas (the present blit would blend
+ * it over the screen's pixels), asset filtering (the filter is applied per
+ * draw, not to the composite), SSAA (the screen companion is the supersampled
+ * one that gets resolved), direct video (drawn over the canvas afterwards)
+ * and a port without display_hd.  The old path also remains the fallback if
+ * the canvas turns out to have no companion at the frame's scale.
+ */
+static int present_canvas_opaque(const nj_image *view)
+{
+    int y, x;
+
+    if (view->format != NJ_PIXFMT_ARGB8888) {
+        return 1;
+    }
+    for (y = 0; y < view->height; ++y) {
+        const nj_u4 *row = view->pixels +
+                            (nj_size)y * (nj_size)view->width;
+        for (x = 0; x < view->width; x += 8) {
+            int n = view->width - x;
+            if (n >= 8) {
+                nj_u4 a = (row[x] & 0xff000000u) & (row[x + 1] & 0xff000000u) &
+                          (row[x + 2] & 0xff000000u) & (row[x + 3] & 0xff000000u);
+                nj_u4 b = (row[x + 4] & 0xff000000u) & (row[x + 5] & 0xff000000u) &
+                          (row[x + 6] & 0xff000000u) & (row[x + 7] & 0xff000000u);
+                if ((a & b) != 0xff000000u) {
+                    return 0;
+                }
+            } else {
+                int i;
+                for (i = 0; i < n; ++i) {
+                    if ((row[x + i] & 0xff000000u) != 0xff000000u) {
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static int present_canvas_direct(nj_vm *vm, const nj_surface *scr,
+                                 const nj_image *view)
+{
+#if !NJ_PRESENT_CANVAS_DIRECT
+    (void)vm; (void)scr; (void)view;
+    return 0;
+#else
+    if (!vm->port || !vm->port->display_hd) {
+        return 0;
+    }
+    if (vm->render_quality.scale < 2 || vm->render_quality.ssaa != 1) {
+        return 0;
+    }
+    if (vm->render_quality.smooth_assets != NJ_ASSET_NEAREST) {
+        return 0;
+    }
+    if (view->width != scr->width || view->height != scr->height) {
+        return 0;
+    }
+    return present_canvas_opaque(view);
+#endif
+}
+
 void nj_midp_present(nj_vm *vm)
 {
     int video_active;
+    int direct = 0;
+    nj_image direct_view;
 
     if (!vm) {
         return;
@@ -654,6 +730,9 @@ void nj_midp_present(nj_vm *vm)
     /* Safety net for frames the runner did not paint itself: the Alert
      * timeout still fires at the frame boundary. */
     alert_frame_check(vm);
+    /* Queried before the canvas blit: a presented Canvas must not take the
+     * direct path while a video overlay is drawn over it afterwards. */
+    video_active = nj_media_video_overlay(vm);
     {
         /*
          * Mirror the current Canvas' buffer onto the screen HERE, at the frame
@@ -677,7 +756,14 @@ void nj_midp_present(nj_vm *vm)
 
             if (scr && buf && nj_midp_image_view(vm, buf, &view)) {
                 nj_gfx blit;
+                direct = !video_active && present_canvas_direct(vm, scr, &view);
                 nj_midp_gfx_init(vm, &blit, scr);
+                if (direct) {
+                    /* Only the logical screen; the physical frame is the
+                       canvas' own companion, presented below. */
+                    direct_view = view;
+                    blit.mirror = NULL;
+                }
                 nj_gfx_draw_image(&blit, &view, 0, 0, 0, 0, view.width,
                                   view.height);
             }
@@ -690,7 +776,6 @@ void nj_midp_present(nj_vm *vm)
      * video overlay also sits.  A no-op unless a started video Player asked
      * for it and this displayable is the Canvas it registered.
      */
-    video_active = nj_media_video_overlay(vm);
     /* A producer-owned GameCanvas cannot change the committed screen between
      * flushes. Keep input/audio/frame pacing and the host HUD ticking, without
      * making the port compare the same large framebuffer on every VM slice.
@@ -704,8 +789,23 @@ void nj_midp_present(nj_vm *vm)
             return;
         }
     }
-    if ((vm->render_quality.scale > 1 || vm->render_quality.ssaa > 1) &&
-        nj_midp_hd_present(vm)) return;
+    if (vm->render_quality.scale > 1 || vm->render_quality.ssaa > 1) {
+        if (direct && nj_midp_hd_present_image(vm, &direct_view)) {
+            return;
+        }
+        if (direct) {
+            /* The canvas had no companion at the frame's scale after all (a
+               quality change or a failed resident sync): expand it now. */
+            nj_surface *scr = nj_midp_screen(vm);
+            nj_gfx blit;
+            nj_midp_gfx_init(vm, &blit, scr);
+            nj_gfx_draw_image(&blit, &direct_view, 0, 0, 0, 0,
+                              direct_view.width, direct_view.height);
+        }
+        if (nj_midp_hd_present(vm)) {
+            return;
+        }
+    }
     if (vm->port && vm->port->display_present && vm->screen.pixels) {
         vm->port->display_present(vm->port->ud, 0, 0, vm->screen.width,
                                   vm->screen.height);

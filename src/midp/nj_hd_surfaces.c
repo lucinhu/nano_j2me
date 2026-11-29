@@ -279,12 +279,10 @@ static nj_u4 hd_average(nj_u4 a, nj_u4 b, nj_u4 c, nj_u4 d)
     return ((rb >> 2) & mask) | (((ag >> 2) & mask) << 8);
 }
 
-int nj_midp_hd_present(nj_vm *vm)
+static int hd_present_frame(nj_vm *vm, nj_render_mirror *mirror)
 {
     const nj_surface *frame;
-    if (!vm || !vm->port || !vm->port->display_hd) return 0;
-    nj_render_mirror *mirror = nj_midp_hd_target(vm, &vm->screen);
-    if (!mirror) return 0;
+    if (!mirror || !mirror->target) return 0;
     if (mirror->sync && !mirror->sync(mirror->sync_ud, mirror->target)) return 0;
     frame = mirror->target;
     if (vm->render_quality.ssaa == 2) {
@@ -317,4 +315,32 @@ int nj_midp_hd_present(nj_vm *vm)
     }
     vm->port->display_hd(vm->port->ud, frame);
     return 1;
+}
+
+int nj_midp_hd_present(nj_vm *vm)
+{
+    if (!vm || !vm->port || !vm->port->display_hd) return 0;
+    return hd_present_frame(vm, nj_midp_hd_target(vm, &vm->screen));
+}
+
+int nj_midp_hd_present_image(nj_vm *vm, const nj_image *image)
+{
+    struct nj_hd_store *store;
+    int i, k;
+
+    if (!vm || !vm->port || !vm->port->display_hd || !vm->hd_store ||
+        !image || !image->pixels) return 0;
+    store = vm->hd_store;
+    if (!store->entries[0].physical.pixels) return 0;
+    k = store->entries[0].mirror.scale;
+    for (i = 1; i < HD_TARGETS; ++i) {
+        hd_entry *e = &store->entries[i];
+        /* The image must already have a physical companion at the frame's
+           sample grid; a different scale is a different picture. */
+        if (e->key == image->pixels && e->valid && e->physical.pixels &&
+            e->width == image->width && e->height == image->height &&
+            e->mirror.scale == k)
+            return hd_present_frame(vm, &e->mirror);
+    }
+    return 0;
 }
