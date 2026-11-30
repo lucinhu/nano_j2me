@@ -190,3 +190,10 @@ SDL2 与 GL 路径不变。
   几何的独立问题——按游戏矩形建 swapchain 或子窗口才能修，未在本次范围内。
 - FSR2 + 直接呈现仍待真机验证（3×、半尺寸、时域放大三者一起）；验证前
   `present_canvas_direct()` 在 `render_quality.fsr2` 时保持返回 0。
+- 查 FSR2 的接线（`src/midp/nj_m3g_temporal.inc`、`src/port/fsr2/`）后确认：
+  时域放大只作用于 M3G 的 3D 帧（`nj_fsr2_dispatch` 写入 `hd->pixels`），纯 2D
+  画布路径根本不会走到它。所以这条护栏是保险而非必要——但真机报告的组合无法
+  在 AVD 上复现，仍按保守处理；若 0.5.56 之后仍有 3× + FSR2 的异常，问题应
+  在 M3G 时域路径而非画布呈现，需另查。
+- AVD 实测（x86_64 Vulkan + FSR2 SDK，3×）：flashdemo 693 fps、傲世三国志
+  582 fps，画面正确且逐帧更新（护栏让 Vulkan 走回展开路径）。
