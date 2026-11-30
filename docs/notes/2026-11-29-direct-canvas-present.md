@@ -182,3 +182,11 @@ FSR2 仍不放开：`present_canvas_direct()` 在 `render_quality.fsr2` 时返�
 
 结论：非 FSR2 的 Vulkan 直接呈现重新启用；FSR2 保持展开路径；headless、
 SDL2 与 GL 路径不变。
+
+## 九、遗留
+
+- Vulkan 呈现把整帧画满整个窗口：AVD 上 8× 时游戏区域被键区覆盖下半，而 GL 路径
+  正确（游戏在键区上方）。HEAD 的 Vulkan 构建同样如此，与本节改动无关，是呈现
+  几何的独立问题——按游戏矩形建 swapchain 或子窗口才能修，未在本次范围内。
+- FSR2 + 直接呈现仍待真机验证（3×、半尺寸、时域放大三者一起）；验证前
+  `present_canvas_direct()` 在 `render_quality.fsr2` 时保持返回 0。
