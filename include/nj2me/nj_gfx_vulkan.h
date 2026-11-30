@@ -50,6 +50,11 @@ int nj_vk_renderer_mirror_export_rect(nj_vk_mirror *mirror, const nj_surface *ds
 int nj_vk_renderer_present_attach(void *renderer, void *native_window, int width, int height);
 void nj_vk_renderer_present_detach(void *renderer);
 int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame);
+/* Optional: the rectangle (window pixels) the next presented frame should
+ * occupy, so a presenter that owns the whole window letterboxes like the
+ * port's software path instead of centring the picture.  One-shot. */
+void nj_vk_renderer_present_view(void *renderer, int x, int y, int w, int h, int win_w,
+                                 int win_h);
 void *nj_vk_renderer_mirror_pixels(nj_vk_mirror *mirror);
 int nj_vk_renderer_mirror_texture(nj_vk_mirror *mirror, const nj_surface *src, int sx, int sy,
                                   int sw, int sh, int dx, int dy, int dw, int dh, int filter,

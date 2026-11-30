@@ -178,6 +178,12 @@ struct nj_vk_renderer {
     size_t present_prev_size;
     unsigned present_small_frames;
     int present_soft; /* upload CPU frames at half the displayed size */
+    /* Destination rectangle handed over by the port (window pixels).  The
+     * Android pad-free fit is not a centred aspect fit, so the presenter
+     * cannot derive it from the frame alone. */
+    int present_view_valid;
+    int present_view_x, present_view_y, present_view_w, present_view_h;
+    int present_view_win_w, present_view_win_h;
     VkSampler present_sampler;
     VkRenderPass present_pass;
     VkPipelineLayout present_layout;
@@ -1630,6 +1636,30 @@ static int present_upload_small(nj_vk_renderer *r, const nj_surface *frame, int 
 
 #endif
 
+/* Called by the port before present_frame(): the window rectangle the picture
+ * should occupy, in window pixels.  One-shot: the next presented frame takes
+ * it, later frames go back to the centred fit unless the port sets it again. */
+void nj_vk_renderer_present_view(void *renderer, int x, int y, int w, int h, int win_w,
+                                 int win_h) {
+#if defined(__ANDROID__)
+    nj_vk_renderer *r = (nj_vk_renderer *)renderer;
+    if (!r) return;
+    if (w <= 0 || h <= 0 || win_w <= 0 || win_h <= 0) {
+        r->present_view_valid = 0;
+        return;
+    }
+    r->present_view_x = x;
+    r->present_view_y = y;
+    r->present_view_w = w;
+    r->present_view_h = h;
+    r->present_view_win_w = win_w;
+    r->present_view_win_h = win_h;
+    r->present_view_valid = 1;
+#else
+    (void)renderer; (void)x; (void)y; (void)w; (void)h; (void)win_w; (void)win_h;
+#endif
+}
+
 int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     nj_vk_renderer *r = (nj_vk_renderer *)renderer;
 #if defined(__ANDROID__)
@@ -1670,6 +1700,32 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     }
     x = ((int)r->present_extent.width - w) / 2;
     y = ((int)r->present_extent.height - h) / 2;
+    if (r->present_view_valid) {
+        /* The port knows the picture rectangle (the Android pad-free fit the
+         * software path also honours).  Scale it from window pixels to
+         * swapchain pixels in case the surface extent differs from the
+         * window's buffer size. */
+        long vx = r->present_view_x, vy = r->present_view_y;
+        long vw = r->present_view_w, vh = r->present_view_h;
+        if (r->present_view_win_w != (int)r->present_extent.width ||
+            r->present_view_win_h != (int)r->present_extent.height) {
+            vx = vx * (long)r->present_extent.width / (long)r->present_view_win_w;
+            vy = vy * (long)r->present_extent.height / (long)r->present_view_win_h;
+            vw = vw * (long)r->present_extent.width / (long)r->present_view_win_w;
+            vh = vh * (long)r->present_extent.height / (long)r->present_view_win_h;
+        }
+        if (vx < 0) vx = 0;
+        if (vy < 0) vy = 0;
+        if (vx + vw > (long)r->present_extent.width) vw = (long)r->present_extent.width - vx;
+        if (vy + vh > (long)r->present_extent.height) vh = (long)r->present_extent.height - vy;
+        if (vw > 0 && vh > 0) {
+            x = (int)vx;
+            y = (int)vy;
+            w = (int)vw;
+            h = (int)vh;
+        }
+        r->present_view_valid = 0;
+    }
     /* A full-screen Canvas may be presented from its own companion: the VM
      * keeps the second expansion off the screen mirror and hands us a surface
      * the resident does not own.  It is a plain CPU frame to upload, and the
@@ -1916,6 +1972,7 @@ int nj_vk_renderer_attach(nj_port *port) {
         port->hd_present_attach = nj_vk_renderer_present_attach;
         port->hd_present_detach = nj_vk_renderer_present_detach;
         port->hd_present_frame = nj_vk_renderer_present_frame;
+        port->hd_present_view = nj_vk_renderer_present_view;
         port->hd_present_ud = r;
         /* The presenter consumes whatever frame it is handed: the resident
          * mirror it adopted, or a foreign CPU surface (a full-screen Canvas

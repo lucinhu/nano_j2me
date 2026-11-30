@@ -185,9 +185,8 @@ SDL2 与 GL 路径不变。
 
 ## 九、遗留
 
-- Vulkan 呈现把整帧画满整个窗口：AVD 上 8× 时游戏区域被键区覆盖下半，而 GL 路径
-  正确（游戏在键区上方）。HEAD 的 Vulkan 构建同样如此，与本节改动无关，是呈现
-  几何的独立问题——按游戏矩形建 swapchain 或子窗口才能修，未在本次范围内。
+- ~~Vulkan 呈现把整帧画满整个窗口~~ 已修（第十节）：呈现器现在接受端口给出的
+  目标矩形，与软件路径的整数 fit 一致。
 - FSR2 + 直接呈现仍待真机验证（3×、半尺寸、时域放大三者一起）；验证前
   `present_canvas_direct()` 在 `render_quality.fsr2` 时保持返回 0。
 - 查 FSR2 的接线（`src/midp/nj_m3g_temporal.inc`、`src/port/fsr2/`）后确认：
@@ -197,3 +196,40 @@ SDL2 与 GL 路径不变。
   在 M3G 时域路径而非画布呈现，需另查。
 - AVD 实测（x86_64 Vulkan + FSR2 SDK，3×）：flashdemo 693 fps、傲世三国志
   582 fps，画面正确且逐帧更新（护栏让 Vulkan 走回展开路径）。
+
+## 十、修复（2026-12-01）：Vulkan 呈现的几何取自端口的 fit
+
+第九节记的几何差异不是 swapchain 尺寸问题：日志 `display_init: logical 240x320,
+window 1080x2400` 与 `window buffer 1080x2400` 说明窗口本身就是整屏，软件路径
+靠 `android_fit_view()` 的整数倍 fit（再加上超采样/缩放/平移）把 240x320 放进
+`1080x2400` 里 pad-free 的那一段（这台 1080 宽的 AVD 上是 4×、960x1280、y=88），
+Vulkan 呈现却自己做了居中的 aspect-fit，于是画满整窗、被键区盖住下半。
+
+修法：把矩形的来源统一到端口。
+
+- `nj_port` 新增可选钩子
+  `void (*hd_present_view)(void *ud, int x, int y, int w, int h, int win_w, int win_h)`；
+- `src/port/android/nj_port_android.c` 在走 `hd_present_frame()` 之前，用与软件
+  路径同一个 `android_fit_view(s, s->win_w, s->win_h, 0, &v)` 算矩形；只有
+  「整幅逻辑屏」（`v.sx == v.sy == 0 && v.sw == s->width && v.sh == s->height`）
+  才把矩形交出去——呈现器画的是整帧，检测到的子区域（`det_*`）仍回退到居中
+  aspect-fit，语义不变；
+- `nj_vk_renderer_present_view()` 把矩形按 `swapchain extent / window 尺寸`换算后
+  存进 renderer，`present_frame()` 用完即清（一次一帧），并裁剪到 renderpass
+  范围；没收到矩形的帧仍走原来的居中 fit（桌面、测试与没有该钩子的端口不受
+  影响）。
+
+AVD 实测（x86_64、Goldfish GFXStream、`window 1080x2400`、pad-free 4×）：
+
+| 配置 | 路径 | 布局 | 呈现 |
+|---|---|---|---|
+| 8×、Vulkan | 直接呈现（半尺寸上传） | 960x1280 @ (60,88)，键区在下 | 192 fps（静态画面） |
+| 3×、Vulkan | 直接呈现 | 同上 | 422 fps |
+| 3×、Vulkan、FSR2 | 展开路径（护栏） | 同上 | 逐帧更新 |
+
+三张截图里游戏区域都是 rows 88..1367、宽 960，与 0.5.56 软件路径逐像素同构
+（`rel8.png` 的布局），键区从 ~1440 开始，不再覆盖画面。
+
+桌面不受影响：Doom3 8× 闸门 `846057676cfed67a` / `543cc0ea37d9d37d` /
+`30564de52ed86047` 不变；`/tmp/nj-r21-vk` 226/226、`build/` 224/224 通过；
+傲世三国志 900 帧 3× 0.80 s、8× 3.12 s 墙钟。

@@ -938,7 +938,15 @@ typedef struct nj_port {
     int (*hd_present_attach)(void *ud, void *native_window, int width, int height);
     void (*hd_present_detach)(void *ud);
     int (*hd_present_frame)(void *ud, const nj_surface *frame);
-    void *hd_present_ud;    void (*hd_mirror_drop)(void *ud, nj_surface *target);
+    void *hd_present_ud;
+    /* Optional: where the next frame belongs inside the native window, in
+     * window pixels (win_w/win_h say what the window size was).  The Android
+     * port publishes the same integer-fit rectangle the software path draws
+     * into, so a presenter that owns the whole window letterboxes exactly
+     * like that path instead of centring the picture under the keypad.  An
+     * absent hook keeps the presenter's centred fit. */
+    void (*hd_present_view)(void *ud, int x, int y, int w, int h, int win_w, int win_h);
+    void (*hd_mirror_drop)(void *ud, nj_surface *target);
     void *hd_mirror_drop_ud;
 } nj_port;
 

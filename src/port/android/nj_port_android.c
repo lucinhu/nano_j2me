@@ -1738,10 +1738,25 @@ static void android_present_frame(void *ud, const nj_surface *frame)
     /* A native present path can put the HD frame straight on the window: the
      * resident mirror is already on the GPU, so no readback or GL upload is
      * needed.  A logical frame or a backend without the path falls through. */
-    if (frame != &logical && s->port && s->port->hd_present_frame &&
-        s->port->hd_present_frame(s->port->hd_present_ud, frame)) {
-        ANativeWindow_release(win);
-        goto presented;
+    if (frame != &logical && s->port && s->port->hd_present_frame) {
+        /* A native presenter owns the window and would centre the picture;
+         * tell it the rectangle the software path draws into (the pad-free
+         * fit the player sees), so the keypad does not sit on the game.  The
+         * fit can crop a sub-region of the logical screen for a detected
+         * frame; the presenter draws whole frames, so only publish the plain
+         * whole-screen fit. */
+        if (s->port->hd_present_view) {
+            android_viewport v;
+            if (!s->det_done) android_detect(s);
+            if (android_fit_view(s, s->win_w, s->win_h, 0, &v) &&
+                v.sx == 0 && v.sy == 0 && v.sw == s->width && v.sh == s->height)
+                s->port->hd_present_view(s->port->hd_present_ud, v.x, v.y, v.w, v.h,
+                                         s->win_w, s->win_h);
+        }
+        if (s->port->hd_present_frame(s->port->hd_present_ud, frame)) {
+            ANativeWindow_release(win);
+            goto presented;
+        }
     }
     if (!s->det_done) android_detect(s);
 #if NJ_ANDROID_GLES2
