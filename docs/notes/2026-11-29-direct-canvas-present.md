@@ -233,3 +233,15 @@ AVD 实测（x86_64、Goldfish GFXStream、`window 1080x2400`、pad-free 4×）�
 桌面不受影响：Doom3 8× 闸门 `846057676cfed67a` / `543cc0ea37d9d37d` /
 `30564de52ed86047` 不变；`/tmp/nj-r21-vk` 226/226、`build/` 224/224 通过；
 傲世三国志 900 帧 3× 0.80 s、8× 3.12 s 墙钟。
+
+同一处还有一个更隐蔽的伴生问题：触摸映射（`android_touch()` 用
+`s->view_scale` / `s->view_off_x/y`）只由 `android_publish_view()` 更新，而这条
+路径在直接呈现下从不调用它，于是画面被 letterbox 之后，手指落在画面上的点会
+被当成画外（默认 `view_scale=1`、`view_off=0`，轻则坐标错位、重则夹到边缘）。
+修法是在同一分支里把 fit 发布出去——即使呈现器回退到居中 fit 也发布，因为输入
+映射与呈现器怎么摆放是两件事。
+
+`tests/multitouchdemo` 实测（8× 路径、pad-free 4×、`view_off=(60,88)`、
+`scale=4`）：在窗口 `(540,728)` 点一下，运行时打印 `CANVAS down 120 160`，fixture
+把红点画在手指下——`(540-60)/4=120`、`(728-88)/4=160`。修复前同一击会被夹到
+逻辑屏边角。

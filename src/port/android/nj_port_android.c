@@ -1742,16 +1742,20 @@ static void android_present_frame(void *ud, const nj_surface *frame)
         /* A native presenter owns the window and would centre the picture;
          * tell it the rectangle the software path draws into (the pad-free
          * fit the player sees), so the keypad does not sit on the game.  The
-         * fit can crop a sub-region of the logical screen for a detected
-         * frame; the presenter draws whole frames, so only publish the plain
+         * fit also drives touch mapping, so publish it even when the
+         * presenter falls back to its own centring.  The fit can crop a
+         * sub-region of the logical screen for a detected frame; the
+         * presenter draws whole frames, so only hand it the plain
          * whole-screen fit. */
-        if (s->port->hd_present_view) {
-            android_viewport v;
-            if (!s->det_done) android_detect(s);
-            if (android_fit_view(s, s->win_w, s->win_h, 0, &v) &&
-                v.sx == 0 && v.sy == 0 && v.sw == s->width && v.sh == s->height)
+        android_viewport v;
+        if (!s->det_done) android_detect(s);
+        if (android_fit_view(s, s->win_w, s->win_h, 0, &v)) {
+            android_publish_view(s, &v, s->win_w, s->win_h, density);
+            if (s->port->hd_present_view &&
+                v.sx == 0 && v.sy == 0 && v.sw == s->width && v.sh == s->height) {
                 s->port->hd_present_view(s->port->hd_present_ud, v.x, v.y, v.w, v.h,
                                          s->win_w, s->win_h);
+            }
         }
         if (s->port->hd_present_frame(s->port->hd_present_ud, frame)) {
             ANativeWindow_release(win);
