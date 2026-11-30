@@ -200,6 +200,15 @@ if [ "$GLES2" -eq 1 ]; then
     FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_GFX_ACCEL=1 -DNJ_ANDROID_GLES2=1"
 fi
 
+# Extra -D switches for on-device A/B experiments, passed through verbatim:
+#
+#     NJ_EXTRA_DEFS="-DNJ_PRESENT_CANVAS_DIRECT=0" tools/build_android_apk.sh \
+#         --abi x86_64 --vulkan
+#
+# The list is empty by default; a release build never sets it, so the .so is
+# the configuration CMake and ctest measured unless a caller asks otherwise.
+FEATURE_DEFS="$FEATURE_DEFS ${NJ_EXTRA_DEFS:-}"
+
 # The replicated interpreter body is this port's default (see the comment
 # above and docs/notes/2026-11-01-minecraft-android-costs.md); setting
 # NJ_ANDROID_THREADED=0 builds the portable switch instead, for A/B only.

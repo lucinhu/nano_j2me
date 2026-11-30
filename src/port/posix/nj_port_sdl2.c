@@ -4543,6 +4543,7 @@ nj_status nj_port_sdl2_ex(nj_port *out, const char *title, int graphics_mode)
     out->display_init = sdl_display_init;
     out->display_present = sdl_display_present;
     out->display_hd = sdl_display_hd;
+    out->hd_present_any_surface = 1;
     out->input_poll = sdl_input_poll;
     out->input_push = sdl_input_push;
     out->text_input = sdl_text_input;

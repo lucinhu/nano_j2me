@@ -874,6 +874,7 @@ if(NJ_BUILD_TESTS)
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_boxdemo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_repaintdemo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_yielddemo_jar.sh
+      COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_flashdemo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_alphademo_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_arrcls_jar.sh
       COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_keychardemo_jar.sh
@@ -1501,6 +1502,16 @@ endif()
                      NJ_BIN=$<TARGET_FILE:nj2me-cli>
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_yield_pace.sh
                      ${NJ_FIXTURES}/yielddemo.jar)
+    # The HD present path may hand the presenter the Canvas' companion instead
+    # of the screen mirror, and may skip frames it believes unchanged.  Both
+    # are only safe while the picture follows paint(): FlashDemo repaints a
+    # full-screen opaque Canvas every 100 ms, and three dumps 10 frames apart
+    # have to differ and show the moving bar.
+    add_test(NAME check_present_liveness
+             COMMAND ${CMAKE_COMMAND} -E env
+                     NJ_BIN=$<TARGET_FILE:nj2me-cli>
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_present_liveness.sh
+                     ${NJ_FIXTURES}/flashdemo.jar)
     # A title may keep the Graphics paint() handed it and draw through it from
     # its own thread (out of spec, and 合金弹头2013BT版_678 does it with the
     # scenery behind the character).  Whatever is in the canvas buffer when the

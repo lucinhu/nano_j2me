@@ -1426,6 +1426,7 @@ nj_status nj_port_headless_ex(nj_port *out, int width, int height,
     out->display_init = hl_display_init;
     out->display_present = hl_display_present;
     out->display_hd = hl_display_frame;
+    out->hd_present_any_surface = 1;
     out->input_poll = hl_input_poll;
     out->shutdown = hl_shutdown;
     out->scale = 1;

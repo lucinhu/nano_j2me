@@ -906,6 +906,13 @@ typedef struct nj_port {
      * display_present. Input coordinates and display_init remain logical. */
     int render_scale, render_ssaa, render_subdivide, render_fsr2;
     void (*display_hd)(void *ud, const nj_surface *frame);
+    /* Nonzero when display_hd presents exactly the surface it is handed, so
+     * the VM may hand it another surface of the same scale (the Canvas
+     * companion, see NJ_PRESENT_CANVAS_DIRECT).  Zero - the default - says
+     * the backend presents its own copy of the screen mirror: the Vulkan
+     * resident blits the mirror it adopted and only uploads a CPU frame it
+     * was told about, so it must be given that mirror and nothing else. */
+    int hd_present_any_surface;
     int render_smooth_assets; /* enum nj_asset_filter (nearest, smooth, pixel art) */
     /* Optional GPU-resident HD mirror hooks. When set, the VM keeps the
      * physical target on the GPU between CPU observations: hd_mirror_sync

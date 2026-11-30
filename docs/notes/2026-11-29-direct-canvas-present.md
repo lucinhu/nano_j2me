@@ -47,16 +47,21 @@ time=29.702s bytecodes=5,254,874 natives=1,851,558` 完全一致。低倍率省�
   呈现画布镜像与旧路径逐像素相同。
 
 半透明画布不满足第二条：旧路径把画布混到**屏幕镜像当前内容**上，而画布镜像
-的背景是画布自己的上一帧。素材滤波也不满足：滤波按单次绘制作用在源图上，
-`expand(各次滤波结果)` 与 `filter(合成结果)` 不同。SSAA 的屏幕镜像是超采样
-目标，要先 resolve 才能呈现。
+的背景是画布自己的上一帧。SSAA 的屏幕镜像是超采样目标，要先 resolve 才能呈现。
+
+素材滤波不构成障碍（最初保守地把它列进条件，后来放开）：滤波是在 paint 期间
+对**每次绘制**做的，画布镜像里存的已经是滤波后的结果；旧路径的
+`drawImage(canvas → screen)` 源和目标都是 k 倍，走的是 `hd_image()` 命中的
+1:1 行拷贝，没有再滤波。所以「呈现画布镜像」与「拷贝画布镜像再呈现」逐像素
+相同，NEAREST / 平滑 / pixel-art / FSR1 都一样。
 
 ## 三、判定条件与回退
 
 `present_canvas_direct()`（`src/midp/nj_lib_lcdui.c`）要求全部成立：
 
 - `port->display_hd` 存在，`render_quality.scale >= 2`，`ssaa == 1`；
-- `smooth_assets == NJ_ASSET_NEAREST`（默认值）；
+- 呈现后端接受任意表面（`port->hd_present_any_surface`，见第六节的更正：
+  Vulkan 常驻呈现只 blit 它自己 adopt 的屏幕镜像，因此不满足）；
 - 画布尺寸等于屏幕（`view->width == scr->width` 等）；
 - 画布不透明（ARGB8888 扫 alpha，非 ARGB 视为不透明）；
 - 当前没有视频 overlay（`nj_media_video_overlay()` 为 0，overlay 画在画布之后）；
@@ -94,17 +99,44 @@ time=29.702s bytecodes=5,254,874 natives=1,851,558` 完全一致。低倍率省�
   一致（Doom3 的画布是透明的，本路径不生效）；
 - `合金弹头4(完美汉化版)_4053`、`合金弹头2011_5629`、`1942空战_10403`
   同装置 60 帧、dump-every 20，旧/新路径全部逐字节相同；
+- 素材采样放开后（2026-11-29 晚）再验：同一 2D 标题 120 帧、dump-every 40、
+  8×，`--asset-filter` 取 `nearest` / `fsr1` / `pixel-art` 三种，各自与
+  `/tmp/nj-gate/nj2me-base`（旧 present 路径）逐字节相同；200 帧 user 时间
+  `fsr1` 3.950 → 2.820 s、`pixel-art` 2.617 → 1.503 s（`nearest` 0.498 → 0.493 s）；
 - `build/`（软件）223/223、`/tmp/nj-r21-vk`（Vulkan）225/225，
   含 `check_yield_pace`、`check_android_java`、`test_gfx_vulkan`；
 - `bash tools/corpus_fatal.sh build/nj2me tests/games 8`：fatal 0 / 404，known 2。
 
 ## 六、后续
 
-- 素材滤波（pixel-art/FSR1）与半透明/非全屏画布仍付这次拷贝；滤波模式下
-  若要省，需要让 present 直接呈现「按合成结果滤波」的镜像，而不是逐次滤波
-  的合成。
+- 半透明与非全屏画布仍付这次拷贝（画布镜像不能单独代表整帧）。
+- 滤波模式现在也只是省掉了 present 的拷贝；滤波本身在 paint 里仍按每次绘制
+  跑，`fsr1` 在 8× 下仍约 14 ms/帧（`pixel-art` 约 7.5 ms）。按图像身份缓存
+  滤波结果是候选方向。
 - 3D 标题的成本不在这里。Doom3 8× 现在约 8.2 ms/帧（1× 1.9 ms），常驻
   导出只有约 18 帧触发了完整导出（约 1.6 ms/次），大头仍是每帧约 4.2 次
   全屏 2D 展开（gprof：`nj_region_draw` 53.85%、835 次/200 帧、约 1 ms/次）。
   那是 M3.2（GPU 2D quad）的活儿，见
   `docs/notes/2026-11-28-gpu-2d-composition-plan.md`。
+
+## 七、更正（2026-11-30）：Vulkan 常驻呈现不接受别处的表面
+
+0.5.55 发布后有真机报告（3× + FSR2 时域放大）：2D 标题出现人物精灵、
+顶部状态面板缺失，Minecraft 显示异常。AVD 上（Goldfish GFXStream + RTX
+5080）用同一配置复现不出差异：直接呈现与 `NJ_PRESENT_CANVAS_DIRECT=0` 的
+构建截图逐字节相同，`tests/flashdemo` 也证明画面是逐帧更新的，不是冻结。
+
+但读码发现一条不该被假设掉的契约：`nj_vk_renderer_present_frame()`
+（`src/port/vulkan/nj_gfx_vulkan.c`）blit 的是它自己 adopt 的常驻屏幕镜像，
+并且只上传 `hd_mirror_sync` 报告 touched 的 CPU 帧；把另一块同倍率表面交给
+它，不在它的契约里。于是加了 `port->hd_present_any_surface`：
+
+- headless / SDL2 / Android 的 GL 与软件呈现都直接上传传入的 `frame`，
+  置 1；
+- Vulkan 常驻呈现在安装 `hd_present_frame` 时置 0，VM 因此仍把画布展开进
+  屏幕镜像再呈现——即 0.5.54 的老路径。
+
+代价只有那一次 1:1 拷贝（3× 时约 1 ms/帧，8× 时约 6.8 ms/帧）；仍然逐字节
+等价（同一确定性标题 8× 120 帧，直接路径与 `-DNJ_PRESENT_CANVAS_DIRECT=0`
+构建的抽帧完全相同）。要恢复这项优化，得先让 Vulkan 呈现按传入表面工作
+（上传/绑定该表面的纹理），再在真机上验证 FSR2 与半尺寸上传的组合。

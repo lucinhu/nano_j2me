@@ -1901,6 +1901,11 @@ int nj_vk_renderer_attach(nj_port *port) {
         port->hd_present_detach = nj_vk_renderer_present_detach;
         port->hd_present_frame = nj_vk_renderer_present_frame;
         port->hd_present_ud = r;
+        /* This presenter blits the resident mirror it adopted and only uploads
+         * a CPU frame the mirror sync reported as touched.  It can therefore
+         * not be handed another surface at the same scale: the VM keeps
+         * expanding into the screen mirror before presenting. */
+        port->hd_present_any_surface = 0;
     }
 #endif
     port->gfx_hd_destroy = destroy_owned_renderer;

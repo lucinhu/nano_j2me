@@ -374,21 +374,29 @@ With `render_quality.scale > 1` the runtime keeps a physical companion of the
 current Canvas and expands every draw into it as it happens.  `present()` used
 to expand the *logical* Canvas into the screen's companion a second time - 19.7
 MB per frame at 8x on a 240x320 screen, 6.8 ms of a 9 ms frame for a full-screen
-2D title.  When the Canvas covers the screen, is opaque, no asset filtering,
-SSAA or video overlay is active, and both companions are at the same scale, the
-two pictures are identical (an integer nearest expansion commutes with
-compositing; an opaque Canvas hides the screen companion's previous contents),
-so the Canvas' companion is presented directly.
+2D title.  When the Canvas covers the screen, is opaque, no SSAA or video
+overlay is active, and both companions are at the same scale, the two pictures
+are identical (an opaque Canvas hides the screen companion's previous contents,
+and the old path's Canvas-to-screen copy is a plain 1:1 row copy of the
+already-expanded companion), so the Canvas' companion is presented directly.
 
 Nothing a title can observe changes: `paint()` still runs once per frame, the
 logical screen is still updated for `display_present()`, screenshots and every
 fallback, and the dumped frames are byte-identical
 (`傲世三国志－群雄争霸_5633`, 8x, 12 frames; Doom3's gate is unchanged because its
 Canvas is transparent and keeps the old path).  A translucent Canvas, a Canvas
-smaller than the screen, filtered sampling, SSAA, a running video overlay or a
-missing companion all keep the old path; `NJ_PRESENT_CANVAS_DIRECT=0` turns the
-optimisation off for comparison.  Measurements are in
-`docs/notes/2026-11-29-direct-canvas-present.md`.
+smaller than the screen, SSAA, a running video overlay or a missing companion
+all keep the old path.  The asset sampler does not matter: the filtering happens
+while `paint()` draws into the Canvas' companion, and the fallback copy of a
+k-sized companion is a 1:1 copy, so `fsr1` and `pixel-art` get the same speedup
+(200 frames at 8x: 3.95 s to 2.82 s, 2.62 s to 1.50 s, dumps unchanged);
+`NJ_PRESENT_CANVAS_DIRECT=0` turns the optimisation off for comparison.
+The optimisation also needs a presenter that displays the surface it is handed
+(`port->hd_present_any_surface`): headless, SDL2 and the Android GL/software
+paths do, the Vulkan resident presenter does not - it blits the screen mirror it
+adopted and uploads only frames the mirror sync reported as touched - so on
+Vulkan the old expansion remains, exactly as in 0.5.54.
+Measurements are in `docs/notes/2026-11-29-direct-canvas-present.md`.
 
 ### A mutable image is white, and always opaque
 

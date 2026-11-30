@@ -4416,6 +4416,13 @@ identical too.  `build/` 223/223 and the Vulkan build 225/225.
 
 What remains at 8x for this title is the single expansion pass in `paint()`
 (4.98 M physical pixels/frame, ~1.8 ms).  For 3D titles the same profile shows
-the cost is not present but roughly 4.2 full-screen 2D expansions per frame
-(`nj_region_draw`, ~1 ms each on Doom3 at 8x), i.e. M3.2 territory.
+the cost is not present but roughly 5.3 tile draws per frame whose companions are
+already k-times (1.14 G destination pixels per 200 frames, `nj_region_draw` at a
+1:1 copy, 4.5 ms/frame), plus a 2.3 ms/frame resident export, i.e. M3.2
+territory.
+
+The asset sampler is not a condition: the filtering runs while `paint()` draws
+into the Canvas' companion and the fallback Canvas-to-screen copy is 1:1, so
+`fsr1` and `pixel-art` gain as well (200 frames at 8x: 3.950 to 2.820 s and
+2.617 to 1.503 s; 120 dumped frames per sampler byte-identical to HEAD).
 See `docs/notes/2026-11-29-direct-canvas-present.md`.

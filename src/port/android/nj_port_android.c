@@ -1911,9 +1911,10 @@ static void android_present_frame(void *ud, const nj_surface *frame)
     }
     ANativeWindow_unlockAndPost(win);
     ANativeWindow_release(win);
-#if NJ_ANDROID_GLES2
+/* The native present path above takes this jump with or without the GLES2
+ * backend, so the label cannot live behind NJ_ANDROID_GLES2: a software-only
+ * --no-gles2 build failed to compile with "use of undeclared label". */
 presented:
-#endif
 #endif
     s->frames_presented++;
 
@@ -5544,6 +5545,7 @@ nj_status nj_port_android_ex(nj_port *out, int screen_w, int screen_h)
     out->display_present = android_display_present;
 #if !NJ_ANDROID_LEGACY
     out->display_hd = android_present_frame;
+    out->hd_present_any_surface = 1;
 #endif
     out->input_poll = android_input_poll;
     out->text_input = android_text_input;

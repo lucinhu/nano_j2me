@@ -703,12 +703,22 @@ static int present_canvas_direct(nj_vm *vm, const nj_surface *scr,
     if (!vm->port || !vm->port->display_hd) {
         return 0;
     }
+    /* Only a presenter that consumes the surface it is handed can show the
+     * Canvas companion.  The Vulkan resident blits the screen mirror it
+     * adopted and uploads only what the mirror sync reported as touched, so
+     * handing it another surface is outside its contract: there the VM keeps
+     * the second expansion and the frame is unchanged from 0.5.54. */
+    if (!vm->port->hd_present_any_surface) {
+        return 0;
+    }
     if (vm->render_quality.scale < 2 || vm->render_quality.ssaa != 1) {
         return 0;
     }
-    if (vm->render_quality.smooth_assets != NJ_ASSET_NEAREST) {
-        return 0;
-    }
+    /* The Canvas' own companion already holds the sampled pixels: the sampler
+     * ran while paint() drew into it, and the fallback copy of a k-sized
+     * companion into the screen mirror is a plain 1:1 row copy.  Presenting
+     * the companion directly therefore gives the same frame whatever sampler
+     * is configured. */
     if (view->width != scr->width || view->height != scr->height) {
         return 0;
     }
