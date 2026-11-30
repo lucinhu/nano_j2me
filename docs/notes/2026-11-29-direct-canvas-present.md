@@ -140,3 +140,45 @@ time=29.702s bytecodes=5,254,874 natives=1,851,558` 完全一致。低倍率省�
 等价（同一确定性标题 8× 120 帧，直接路径与 `-DNJ_PRESENT_CANVAS_DIRECT=0`
 构建的抽帧完全相同）。要恢复这项优化，得先让 Vulkan 呈现按传入表面工作
 （上传/绑定该表面的纹理），再在真机上验证 FSR2 与半尺寸上传的组合。
+
+## 八、再更正（2026-11-30 晚）：直接呈现能工作，0.5.56 的 0 是保守而非结论
+
+第七节的结论是「要恢复这项优化，得先让 Vulkan 呈现按传入表面工作」。实现了
+这版契约并在 AVD 上重测，结论是：**它能工作，而且 8× 下快 6.7×**。
+
+实现（当前工作树，准备提交）：
+
+- `nj_vk_renderer_present_frame()` 识别 `foreign = resident->surface != frame`；
+  半尺寸上传与整帧 `mirror_import_rect()` 都接受外来帧，导入后置
+  `resident_dirty`，保证下一次 CPU 访问先导出；
+- 半尺寸采样表按源帧尺寸重建（`present_src_w/present_src_h`）；
+- attach 时 `hd_present_any_surface = port->render_fsr2 ? 0 : 1`；
+- VM 侧 `present_canvas_direct()` 在 `render_quality.fsr2` 时返回 0。
+
+AVD 实测（x86_64、Goldfish GFXStream、8×、resident、半尺寸上传默认开）：
+
+- 0.5.56 发布版（`hd_present_any_surface=0`，画布展开进屏幕镜像）：
+  `tests/flashdemo` **53.8 fps**；
+- 本补丁（直接呈现）：**351–362 fps**，同场景隔 2 秒的两张截图不同（逐帧
+  更新）；`small dedupe src=1920x2560 dst=540x720` 的 import 次数与 flashdemo
+  的 100 ms 重绘节拍一致（约 3% 的调用）；
+- 傲世三国志 8×：`direct: on` 每帧生效，`foreign` 恒为 0 —— 常驻镜像在第一次
+  呈现时就 adopt 了画布伴生帧（`resident->surface == frame`），外来帧分支只是
+  保单。
+
+关于「冻结」的更正：上一版记录说 8× 下 flashdemo 画面冻结、半尺寸
+`dedupe 598/600`，原因是我把 fixture push 成了 `flash.jar` 而不是
+`flashdemo.jar`，那些运行实际重启的是傲世三国志的静态提示画面——静止画面
+本来就该 dedupe。用正确的 jar 重测后，直接呈现与 0.5.56 一样逐帧更新。
+
+FSR2 仍不放开：`present_canvas_direct()` 在 `render_quality.fsr2` 时返回 0，
+因为 FSR2 后处理拥有它自己上传并放大的帧，0.5.55 的真机故障正是这个组合
+（3× + FSR2），而 AVD 没有 FSR2 的 x86_64 包，无法验证。要让 FSR2 也走直接
+呈现，得让后处理按传入表面绑定采样，并在真机上验证 3× + 半尺寸的组合。
+
+桌面验证：Doom3 8× 闸门 `846057676cfed67a` / `543cc0ea37d9d37d` /
+`30564de52ed86047` 不变；傲世三国志 8× 900 帧 2.53 s（与改动前一致，headless
+不走 Vulkan 呈现）；`/tmp/nj-r21-vk` 全量 226/226 通过。
+
+结论：非 FSR2 的 Vulkan 直接呈现重新启用；FSR2 保持展开路径；headless、
+SDL2 与 GL 路径不变。

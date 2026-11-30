@@ -166,6 +166,8 @@ struct nj_vk_renderer {
     nj_vk_mirror *present_small;
     int present_small_w;
     int present_small_h;
+    int present_src_w;  /* source frame the sampling tables were built for */
+    int present_src_h;
     nj_u1 *present_scratch;
     nj_u1 *present_prev;
     int *present_sx;
@@ -1557,7 +1559,8 @@ static int present_upload_small(nj_vk_renderer *r, const nj_surface *frame, int 
     nj_surface view;
     int i, j;
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0;
-    if (!r->present_small || r->present_small_w != w || r->present_small_h != h) {
+    if (!r->present_small || r->present_small_w != w || r->present_small_h != h ||
+        r->present_src_w != frame->width || r->present_src_h != frame->height) {
         present_small_release(r);
         r->present_small = nj_vk_renderer_mirror_create(r, w, h);
         if (!r->present_small) return 0;
@@ -1593,6 +1596,8 @@ static int present_upload_small(nj_vk_renderer *r, const nj_surface *frame, int 
         }
         r->present_small_w = w;
         r->present_small_h = h;
+        r->present_src_w = frame->width;
+        r->present_src_h = frame->height;
     }
     if (r->present_sx_count != w || r->present_sy_count != h) return 0;
     for (i = 0; i < h; i++) {
@@ -1648,6 +1653,7 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     double t_import = 0.0, t_acquire = 0.0, t_blit = 0.0;
     nj_vk_mirror *blit_mirror = NULL;
     int used_small = 0;
+    int foreign = 0;
     /* The display rectangle first: CPU frames can be uploaded straight at it. */
     aspect = (double)frame->width / (double)frame->height;
     target = (double)r->present_extent.width / (double)r->present_extent.height;
@@ -1664,7 +1670,14 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     }
     x = ((int)r->present_extent.width - w) / 2;
     y = ((int)r->present_extent.height - h) / 2;
-    if (r->present_small_enabled && (r->resident == NULL || r->resident_cpu_touched)) {
+    /* A full-screen Canvas may be presented from its own companion: the VM
+     * keeps the second expansion off the screen mirror and hands us a surface
+     * the resident does not own.  It is a plain CPU frame to upload, and the
+     * resident mirror keeps whatever the GPU drew, so treat it like one. */
+    foreign = r->resident != NULL && r->resident->mirror != NULL &&
+              r->resident->surface != frame;
+    if (r->present_small_enabled &&
+        (r->resident == NULL || r->resident_cpu_touched || foreign)) {
         int sw = r->present_soft ? (w + 1) / 2 : w;
         int sh = r->present_soft ? (h + 1) / 2 : h;
         if (present_upload_small(r, frame, sw, sh)) {
@@ -1690,7 +1703,7 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     /* 2D-only frames draw on the CPU copy after the last GPU export. Upload
      * them before presenting, otherwise the swapchain keeps showing the stale
      * image the mirror had when the first frame was adopted. */
-    if (!used_small && r->resident && r->resident_cpu_touched) {
+    if (!used_small && r->resident && (r->resident_cpu_touched || foreign)) {
         if (!nj_vk_renderer_mirror_import_rect(r->resident->mirror, frame, NULL, 0, 0, 0,
                                                frame->width, frame->height,
                                                NJ_VK_MIRROR_IMPORT_COLOUR)) {
@@ -1699,6 +1712,9 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
             return 0;
         }
         r->resident_cpu_touched = 0;
+        /* The GPU mirror now holds this frame, not the CPU copy: make the next
+         * CPU access export it before it is written again. */
+        r->resident_dirty = 1;
     }
     blit_mirror = used_small ? r->present_small : (r->resident ? r->resident->mirror : NULL);
     if (!blit_mirror) {
@@ -1901,11 +1917,11 @@ int nj_vk_renderer_attach(nj_port *port) {
         port->hd_present_detach = nj_vk_renderer_present_detach;
         port->hd_present_frame = nj_vk_renderer_present_frame;
         port->hd_present_ud = r;
-        /* This presenter blits the resident mirror it adopted and only uploads
-         * a CPU frame the mirror sync reported as touched.  It can therefore
-         * not be handed another surface at the same scale: the VM keeps
-         * expanding into the screen mirror before presenting. */
-        port->hd_present_any_surface = 0;
+        /* The presenter consumes whatever frame it is handed: the resident
+         * mirror it adopted, or a foreign CPU surface (a full-screen Canvas
+         * companion) it uploads itself.  FSR2 is excluded by the VM until the
+         * combination is verified on a device (render_quality.fsr2). */
+        port->hd_present_any_surface = 1;
     }
 #endif
     port->gfx_hd_destroy = destroy_owned_renderer;

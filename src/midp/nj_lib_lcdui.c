@@ -714,6 +714,12 @@ static int present_canvas_direct(nj_vm *vm, const nj_surface *scr,
     if (vm->render_quality.scale < 2 || vm->render_quality.ssaa != 1) {
         return 0;
     }
+    /* The FSR2 post pass owns the frame it uploads and upsamples; handing it a
+     * surface it did not produce is what 0.5.55 got wrong, so keep the screen
+     * mirror path there until the combination is verified on a device. */
+    if (vm->render_quality.fsr2) {
+        return 0;
+    }
     /* The Canvas' own companion already holds the sampled pixels: the sampler
      * ran while paint() drew into it, and the fallback copy of a k-sized
      * companion into the screen mirror is a plain 1:1 row copy.  Presenting
