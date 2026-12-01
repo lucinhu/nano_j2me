@@ -548,3 +548,23 @@ AVD 自动化限制（本轮记录）：从库界面启动游戏需点击列表�
   2) 或游戏已在前台时直接复用，不要 force-stop；
   3) 用 `dumpsys activity activities | grep ResumedActivity` 确认当前 Activity 再决定操作。
 
+## 8.19 AVD 实测：3D 纹理锐化的帧率代价（Round 32）
+
+设备：Medium_Phone_API_36.1 / `-gpu host` / 8× 高清 / Vulkan + resident + present 默认开启 /
+同一 APK（`/tmp/apk-r24/nj2me.apk`，x86_64 --gles2 --vulkan）。启动方式按 §8.18.1：
+dump 后动态找 `Doom3D` 行中心点击，日志校验 `running Doom.Doom (Doom3D 1.0)`。
+
+| 配置 | 60 帧窗口数 | 窗口 fps（末 6 个） | median fps |
+|---|---:|---|---:|
+| `debug.nj2me.vk_tex_sharp=0` | 8 | 17.5 / 26.68 / 27.7 / 26.39 / 28.79 / 28.08 | **26.68** |
+| `debug.nj2me.vk_tex_sharp=1` | 9 | 18.13 / 28.12 / 28.59 / 29.07 / 28.69 / 28.71 | **28.36** |
+
+- 两次运行都确认 `vulkan: resident HD mirror enabled`；`texsharp` 只在 =1 时打印
+  `vulkan: 3D texture sharpening enabled`，开关确实生效。
+- 结论：四邻域 unsharp（`c + (c-n)*0.8`）在 AVD 的 3D 场景下**没有可测帧率代价**
+  （中位数差 1.7 fps、在窗口噪声内）。开关保持 opt-in（默认关），等用户真机观感反馈
+  后再决定是否默认开启。
+- 静止截图灰度能量两者相同（2.763），因为截图落在同一静态画面；画质差异以桌面确定性
+  数据为准（Doom3 8× resident：帧 120 差 8,667 px、帧 180 差 417,264 px，最大通道差 26，
+  灰度能量 +1.1%）。
+
