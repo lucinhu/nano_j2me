@@ -61,13 +61,25 @@ AVD 实测（3× / 8× / 3×+FSR2 三种配置）：画面都落在 960x1280 @ (
 两款都是画布路径（Minecraft 的世界是自带软光栅），0.5.55 的症状来自未更新的
 镜像，与 FSR2 无关。
 
-## 四、测试
+## 四、可选：3D 贴图锐化（实验性，默认关）
+
+放大倍率高时 M3G 纹理经过线性放大仍然偏软。Vulkan 的三角形片元着色器增加一个
+可选的 unsharp 分支：取四邻域的均值 `n`，输出 `clamp(c + (c - n) * 0.8)`；由材质
+flags 的 bit 5 控制，只有 `NJ_VK_TEX_SHARP=1`（Android 上还可用系统属性
+`debug.nj2me.vk_tex_sharp=1`）才置位。
+
+默认关闭，关闭时渲染路径与输出逐字节不变。开启后两次运行彼此逐位相同
+（确定性 OK）；相对关闭，8× Doom3 第 60 帧完全相同、第 120 帧差 8,667 像素
+（最大通道差 2）、第 180 帧差 417,264 像素（最大 26），灰度高通能量约 +1.1%
+——轻微边缘增强，仍属实验性开关。
+
+## 五、测试
 
 - 纯软件构建 224/224；JIT + GLES2 + Vulkan + FSR2 构建 226/226。
 - corpus fatal gate：`fatal 0 / 404, known 2`。
 - `tools/check_no_statics.sh`、`tools/check_android_java.sh` 通过。
 
-## 五、版本与兼容
+## 六、版本与兼容
 
 - `versionCode` 557、`versionName` 0.5.57；签名与 0.5.51–0.5.56 一致，可直接
   覆盖安装。
@@ -88,7 +100,23 @@ AVD 实测（3× / 8× / 3×+FSR2 三种配置）：画面都落在 960x1280 @ (
 
 ## 发行验证
 
-（构建完成后填入。）
+- 纯软件构建通过 224 项测试；启用 JIT、GLES2、Vulkan 与 FSR2 的构建通过 226 项。
+- `tools/check_no_statics.sh`、`tools/check_android_java.sh` 通过；corpus fatal
+  gate 为 `fatal 0 / 404, known 2`（连同 0.5.56 的两个已知项）。
+- Doom3 8× 确定性闸门三帧 `846057676cfed67a` / `543cc0ea37d9d37d` /
+  `30564de52ed86047` 与 0.5.56 相同。
+- 发行包：6 个 APK（`versionCode=557`、`versionName=0.5.57`，签名证书 SHA-256
+  `17c9c8ece794c402a8864acdc4603bc8f29769b530519b5899c018830aa2502b`，与
+  0.5.51–0.5.56 同一把）加八平台 128 个文件的核心归档，共 12,448,335 B。
+
+## 发布包实测
+
+- `nj2me-0.5.57-x86_64.apk`（Android 16 / API 36 模拟器，1080x2400，`-gpu host`）
+  覆盖安装成功，`dumpsys package` 报告 `versionCode=557`、`versionName=0.5.57`。
+- 同源码的 x86_64 Vulkan 构建在 AVD 上：8× 直接呈现 `tests/flashdemo`
+  351–362 fps（0.5.56 发布包 53.8 fps），3× 422 fps，3×+FSR2 走展开路径；
+  三种配置画面都落在 960x1280 @ (60,88)，键区从约 1440 开始；触摸
+  `(540,728)` → `CANVAS down 120 160`。
 
 ## 已知余量
 
