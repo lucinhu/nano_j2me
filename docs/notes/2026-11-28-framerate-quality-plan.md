@@ -535,3 +535,16 @@ AVD 自动化限制（本轮记录）：从库界面启动游戏需点击列表�
 4. 应用内设置没有对应的 debug 属性（现有属性只有 stats/fps/gles2/glpresent/m3g_accel 等），
    只能通过 UI 面板设置。
 
+### 8.18.1 设备设置实际是持久的；脚本化重启的坑
+
+- AVD 的应用内设置（高清倍率 8×、Vulkan 3D 请求、FSR1）确实持久化在
+  `/data/data/com.lucinhu.nj2me/shared_prefs/nano_j2me.xml`（`hd_scale`/`hd_vulkan` 等键）；
+  设备非 debuggable、`adb root` 不可用，无法直接改 XML，但面板显示已在 8×/请求启用。
+- 手动点行中心可以成功进入游戏（实测日志：`running Doom.Doom (Doom3D 1.0)`、
+  `resident HD mirror enabled`、`3D triangles: Vulkan ready`）。
+- **脚本化 force-stop→重启库→dump→点击** 在一次会话里成功、在下一次却拿不到 UI dump
+  （uiautomator 报 idle 失败/文件不更新），导致点击落空。可靠做法：
+  1) `uiautomator dump` 后校验返回文本包含 `Doom3D` 再点击，失败则重试（最多 3 次、间隔 2s）；
+  2) 或游戏已在前台时直接复用，不要 force-stop；
+  3) 用 `dumpsys activity activities | grep ResumedActivity` 确认当前 Activity 再决定操作。
+
