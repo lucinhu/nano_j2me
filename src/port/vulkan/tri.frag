@@ -28,6 +28,12 @@ vec4 sampleTexture(vec2 uv) {
     vec4 c=mix(mix(texel(i),texel(i+ivec2(1,0)),f.x),
                mix(texel(i+ivec2(0,1)),texel(i+ivec2(1,1)),f.x),f.y);
     if ((m.flags & 24)==16 && m.function!=226 && c.a>0.0) c.rgb /= c.a;
+    if ((m.flags & 32)!=0) {
+        vec4 n = 0.25 * (texel(i + ivec2(-1, 0)) + texel(i + ivec2(2, 0)) +
+                         texel(i + ivec2(0, -1)) + texel(i + ivec2(0, 2)));
+        if ((m.flags & 24)==16 && m.function!=226 && n.a>0.0) n.rgb /= n.a;
+        c.rgb = clamp(c.rgb + (c.rgb - n.rgb) * 0.8, 0.0, 1.0);
+    }
     return c;
 }
 void main() {

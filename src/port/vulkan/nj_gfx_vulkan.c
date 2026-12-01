@@ -197,6 +197,7 @@ struct nj_vk_renderer {
     float present_sharp;
 #endif
     unsigned resident_prof_exports, resident_prof_draws;
+    int tex_sharp;
 };
 static const VkFormat formats[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT};
 static const VkImageUsageFlags usages[] = {
@@ -661,6 +662,18 @@ nj_vk_renderer *nj_vk_renderer_create(void) {
     stage_name = "descriptor set";
     if ((stage = vkAllocateDescriptorSets(r->dev, &set, &r->set)) != VK_SUCCESS)
         goto fail;
+    {
+        /* Opt-in unsharp filter for magnified 3D textures (shader flag bit 5). */
+        const char *tsv = getenv("NJ_VK_TEX_SHARP");
+        int ts = (tsv && tsv[0] == '1') ? 1 : 0;
+#if defined(__ANDROID__)
+        char tsp[PROP_VALUE_MAX];
+        if (__system_property_get("debug.nj2me.vk_tex_sharp", tsp) > 0 && tsp[0] == '1')
+            ts = 1;
+#endif
+        r->tex_sharp = ts;
+        if (ts) VK_LOG("vulkan: 3D texture sharpening enabled");
+    }
     VK_LOG("vulkan: renderer ready on %s", r->properties.deviceName);
     {
         /* Probe for the presentation-interop path: a shared Android hardware

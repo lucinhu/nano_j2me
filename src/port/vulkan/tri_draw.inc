@@ -369,10 +369,12 @@ static void draws_body(nj_vk_renderer *r, const nj_gfx_triangles *p, const packe
         const nj_gfx_triangle_cmd *t = &p->triangles[i];
         unsigned index = pipeline_index(t);
         material m = get_material(t, info);
+        if (r->tex_sharp) m.flags |= 32;
         nj_u4 end = i + 1;
         /* Preserve submission order while coalescing consecutive material runs. */
         while (end < p->count && pipeline_index(&p->triangles[end]) == index) {
             material next = get_material(&p->triangles[end], info);
+            if (r->tex_sharp) next.flags |= 32;
             if (memcmp(&m, &next, sizeof m))
                 break;
             ++end;
