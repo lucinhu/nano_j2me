@@ -663,13 +663,21 @@ nj_vk_renderer *nj_vk_renderer_create(void) {
     if ((stage = vkAllocateDescriptorSets(r->dev, &set, &r->set)) != VK_SUCCESS)
         goto fail;
     {
-        /* Opt-in unsharp filter for magnified 3D textures (shader flag bit 5). */
+        /* Unsharp filter for magnified 3D textures (shader flag bit 5).  It is
+         * on by default on Android, where it measured no frame-time cost, and
+         * stays off on desktop so the deterministic replay baseline is stable.
+         * Both the environment variable and the debug property can override it
+         * in either direction. */
         const char *tsv = getenv("NJ_VK_TEX_SHARP");
-        int ts = (tsv && tsv[0] == '1') ? 1 : 0;
+        int ts = 0;
+#if defined(__ANDROID__)
+        ts = 1;
+#endif
+        if (tsv) ts = tsv[0] == '1';
 #if defined(__ANDROID__)
         char tsp[PROP_VALUE_MAX];
-        if (__system_property_get("debug.nj2me.vk_tex_sharp", tsp) > 0 && tsp[0] == '1')
-            ts = 1;
+        if (__system_property_get("debug.nj2me.vk_tex_sharp", tsp) > 0)
+            ts = tsp[0] == '1';
 #endif
         r->tex_sharp = ts;
         if (ts) VK_LOG("vulkan: 3D texture sharpening enabled");

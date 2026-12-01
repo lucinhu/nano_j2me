@@ -568,3 +568,18 @@ dump 后动态找 `Doom3D` 行中心点击，日志校验 `running Doom.Doom (Do
   数据为准（Doom3 8× resident：帧 120 差 8,667 px、帧 180 差 417,264 px，最大通道差 26，
   灰度能量 +1.1%）。
 
+## 8.20 3D 纹理锐化在 Android 默认开启（Round 33）
+
+- 依据 §8.19：Doom3D 8× 在 AVD 上 `tex_sharp=1` 相对 `=0` 中位帧率 28.36 vs 26.68 fps，
+  差值在窗口噪声内，没有可测代价。
+- 改动：`src/port/vulkan/nj_gfx_vulkan.c` 的默认值改为「Android 上开、桌面关」；
+  `NJ_VK_TEX_SHARP` 与 `debug.nj2me.vk_tex_sharp` 仍然可以双向覆盖（写 `0` 关闭）。
+  桌面保持关闭是为了让确定性回放基线与既有资料一致。
+- 验证：
+  - 桌面 8× 确定性闸门不变：帧 60/120/180 = `846057676cfed67a` / `c65baebe4730fcbe` /
+    `dc5cb60109dd03cb`（默认关闭路径）。
+  - AVD 全新启动、不设任何属性：日志出现 `vulkan: 3D texture sharpening enabled` +
+    `vulkan: resident HD mirror enabled` + `running Doom.Doom (Doom3D 1.0)`。
+  - 套件：GPU 套件 238/238、软件套件 224/224、`no_statics` OK（92 个目标文件）、
+    `check_android_java` ok。
+
