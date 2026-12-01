@@ -112,7 +112,11 @@ flags 的 bit 5 控制，只有 `NJ_VK_TEX_SHARP=1`（Android 上还可用系统
 ## 发布包实测
 
 - `nj2me-0.5.57-x86_64.apk`（Android 16 / API 36 模拟器，1080x2400，`-gpu host`）
-  覆盖安装成功，`dumpsys package` 报告 `versionCode=557`、`versionName=0.5.57`。
+  覆盖安装成功，`dumpsys package` 报告 `versionCode=557`、`versionName=0.5.57`；
+  发行前最后一次重编的六个 APK 都经 `aapt2` 读出同样的版本、`apksigner` 验证
+  签名证书同为 `17c9c8ec…`。
+- 3D 贴图锐化默认关闭，打开方式：`debug.nj2me.vk_tex_sharp=1`（或
+  `NJ_VK_TEX_SHARP=1`），日志出现 `vulkan: 3D texture sharpening enabled`。
 - 同源码的 x86_64 Vulkan 构建在 AVD 上：8× 直接呈现 `tests/flashdemo`
   351–362 fps（0.5.56 发布包 53.8 fps），3× 422 fps，3×+FSR2 走展开路径；
   三种配置画面都落在 960x1280 @ (60,88)，键区从约 1440 开始；触摸
