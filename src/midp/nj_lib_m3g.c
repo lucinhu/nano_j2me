@@ -15932,19 +15932,34 @@ static int m3g_journal_append(m3g_jr *r, const nj_gfx_triangles *p)
             const char *cap = getenv("NJ_M3G_JOURNAL_MAX");
             j->batch_cap = cap && cap[0] ? (nj_u4)atoi(cap) : 0;
         }
-        j->surface_copy = *p->surface;
-        j->surface = &j->surface_copy;
+        if (r->hd_scale) {
+            /* The HD target is the render mirror's physical surface, which
+             * lives inside the HD store for as long as the binding.  A
+             * resident backend aliases its pixels into the mirror readback
+             * buffer; keeping the pointer (instead of a snapshot) makes that
+             * aliasing visible to the present path that syncs the same
+             * surface.  A non-HD caller may pass a stack surface, so only
+             * that path needs the copy. */
+            j->surface = (nj_surface *)p->surface;
+        } else {
+            j->surface_copy = *p->surface;
+            j->surface = &j->surface_copy;
+        }
         j->depth = p->depth;
         j->depth_stride = p->depth_stride;
         j->hd = r->hd_scale ? 1 : 0;
         vm->m3g_journal = j;
     }
-    if (j->count && (j->surface_copy.pixels != p->surface->pixels ||
-                     j->surface_copy.width != p->surface->width ||
-                     j->surface_copy.height != p->surface->height ||
-                     j->surface_copy.format != p->surface->format ||
-                     j->surface_copy.bpp != p->surface->bpp ||
-                     j->surface_copy.stride != p->surface->stride ||
+    if (j->count && ((j->hd
+                          ? j->surface != p->surface ||
+                                j->surface->width != p->surface->width ||
+                                j->surface->height != p->surface->height
+                          : j->surface_copy.pixels != p->surface->pixels ||
+                                j->surface_copy.width != p->surface->width ||
+                                j->surface_copy.height != p->surface->height ||
+                                j->surface_copy.format != p->surface->format ||
+                                j->surface_copy.bpp != p->surface->bpp ||
+                                j->surface_copy.stride != p->surface->stride) ||
                      j->depth != p->depth ||
                      j->depth_stride != p->depth_stride)) {
         m3g_journal_flush(vm, NJ_M3G_FLUSH_TARGET);
@@ -16422,16 +16437,29 @@ static int jr_hd_target(m3g_jr *r, m3g_jr *hd)
 }
 
 /* A queued physical batch holds mirror pixels by pointer and imports them at
- * flush time; software writers must therefore commit first. */
+ * flush time; software writers must therefore commit first.  The walkers that
+ * write pixels on the CPU (jr_hd_mesh fallback, jr_sprite) run on the logical
+ * walker, whose hd_scale is 0, so the journal is what decides the target. */
 static void jr_hd_flush_queued(m3g_jr *r)
 {
 #if NJ_ENABLE_GFX_ACCEL
     nj_port *port = r->vm->port;
-    if (r->hd_scale && port && port->gfx_hd_journal && r->vm->m3g_journal)
+    if (port && port->gfx_hd_journal && r->vm->m3g_journal)
         m3g_journal_flush(r->vm, NJ_M3G_FLUSH_SOFTWARE);
 #else
     (void)r;
 #endif
+}
+
+/* A resident backend owns the HD target between CPU accesses.  Flush the
+ * queued GPU batches so they are ordered before this CPU write, then export
+ * the GPU result into the CPU target: the writes that follow land on top of
+ * it, and the next GPU batch imports them back instead of overwriting them. */
+static int jr_hd_sync(m3g_jr *r)
+{
+    nj_render_mirror *m;
+    if (!r->sw.surf || !(m = nj_midp_hd_target(r->vm, r->sw.surf)) || !m->sync) return 1;
+    return m->sync(m->sync_ud, m->target) ? 1 : 0;
 }
 
 static int jr_hd_mesh(m3g_jr *r)
@@ -16460,6 +16488,7 @@ static int jr_hd_mesh(m3g_jr *r)
         }
 #endif
         jr_hd_flush_queued(r);
+        jr_hd_sync(r);
         jr_draw_walk(&hd);
         r->drawn += hd.drawn - base;
         return 1;
@@ -16732,6 +16761,14 @@ static nj_u4 jr_sprite(nj_vm *vm, nj_ref self, nj_ref sprite, nj_ref world,
     if (vm->render_quality.scale > 1 || vm->render_quality.ssaa > 1 || vm->render_quality.fsr2) {
         m3g_jr hd;
         if (jr_hd_target(&r, &hd)) {
+            /* A resident backend owns the HD target between CPU accesses.  The
+             * software order is geometry first, the sprite on top, so commit
+             * the queued GPU batches and export their result into the pixels
+             * before the CPU rasteriser writes them: the sprite then lands on
+             * top of the GPU frame, and the next GPU batch imports it back
+             * instead of overwriting it. */
+            jr_hd_flush_queued(&r);
+            jr_hd_sync(&r);
             jr_triangle_v(&hd, &v[0], &v[1], &v[2]);
             jr_triangle_v(&hd, &v[0], &v[2], &v[3]);
         }
