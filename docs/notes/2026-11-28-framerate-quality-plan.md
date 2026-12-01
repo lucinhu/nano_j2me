@@ -583,3 +583,21 @@ dump 后动态找 `Doom3D` 行中心点击，日志校验 `running Doom.Doom (Do
   - 套件：GPU 套件 238/238、软件套件 224/224、`no_statics` OK（92 个目标文件）、
     `check_android_java` ok。
 
+## 8.21 默认配置的 AVD 端到端数字（Round 34）
+
+设备 Medium_Phone_API_36.1 / `-gpu host` / 8× 高清 / x86_64 APK（`/tmp/apk-r33`，含本轮
+所有默认项：resident + swapchain 直呈 + 半尺寸上传 + 静态帧跳过 + 锐化 post pass +
+3D 纹理锐化）。只开了 `debug.nj2me.vk_present_stats` 采集数据，其余全默认。
+
+| 场景 | present 窗口 | 中位 fps | import | blit |
+|---|---:|---:|---:|---:|
+| Doom3D 8×（MENU 进入 3D 场景） | 13 | **27.5** | 2.48 ms | 0.83 ms |
+| 傲世三国志（2D 标题/菜单） | 87 | **183.2** | 0.73 ms | 0.59 ms |
+
+- 日志确认默认组合全部生效：`resident HD mirror enabled`、`3D texture sharpening enabled`、
+  `half the displayed size`、`present post pass ready`。
+- 与改造前同 AVD 对比：Doom3D 8× 在 v0.5.54 时代约 6.9–10.5 fps（GL 上传 CPU 呈现），
+  当前 **27.5 fps（约 2.6–4×）**；2D 游戏早期测量为 19–34 fps（动态对话/滚动场景），
+  现在静态标题/菜单场景可达 183 fps（跳过未变化上传后 present 开销约 1.3 ms/帧）。
+- 注意：183 fps 属静态/菜单场景、游戏自身无帧率上限；动态滚动场景此前测得 30–34 fps。
+
