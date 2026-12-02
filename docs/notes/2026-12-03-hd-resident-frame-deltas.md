@@ -75,13 +75,37 @@ tools/check_hd_resident_frames.py --nj2me /tmp/nj-suite-gpu/nj2me \
 注意 `--deterministic` 下 `--stats` 的 `time=`/`fps=` 是虚拟时钟（两遍一模一样），
 不能用来比较性能；必须用外部墙钟。
 
-## 四、当前结论与下一步
+## 四、模拟器上的实机收益（Android 默认已开启常驻）
+
+需要澄清一点：**Android 构建里常驻高清镜像本来就是默认开启的**（Vulkan 交换链呈现
+直接消费常驻镜像；`src/port/vulkan/nj_gfx_vulkan.c` 的 `want_resident = 1`，
+`debug.nj2me.vk_resident=0` 才回退到旧的 GL/CPU 呈现）。只有桌面 CLI/SDL 仍然用
+`--resident` / `NJ_VK_RESIDENT=1` 作为实验开关。所以上面那张差异表描述的正是
+Android 用户当前看到的路径与旧路径之间的差别。
+
+在 emulator-5554（`-gpu host`，宿主 RTX 5080，Android 16）上以 Doom3 标题动画、
+HD 8×、Vulkan 面片渲染打开做 A/B，用 port 自己的 `stats: N fps` 行（每 5 秒一行，
+`setprop debug.nj2me.stats 1`，启动后读一次属性）取稳定段最后 3 个窗口：
+
+| 路径 | 稳定段 fps |
+| --- | --- |
+| 常驻镜像（Android 默认） | 19.4 / 22.7 / 22.7 / 22.1 / 19.7 |
+| 逐包（`debug.nj2me.vk_resident=0`） | 5.9 / 5.3 / 5.3 / 5.7 |
+
+即模拟器上 8× 约 **3.9–4.3×**（22 → 5.5 fps），与桌面 2.0–2.5× 的方向一致、幅度更大
+（模拟器的 vkQueue 往返更贵）。这是本轮对「整帧镜面 GPU 驻留」目标最直接的实机证据。
+
+注意：Vulkan 交换链呈现路径目前**不打印** `present stats:` 的 draw/swap/frame 三行
+（那套统计在 GLES2 呈现路径里）；Vulkan 下的帧率要看 port 的 `stats: N fps`。
+
+## 五、当前结论与下一步
 
 - 常驻路径的差异是**深度语义差**，幅度小且视觉不可见；不能作为逐位闸门，但可以作为
-  容差闸门。`tools/check_hd_resident_frames.py` 已按此实现，4× Doom3 夹具通过。
-- 保持 opt-in；把它变成默认还缺两件事：
+  容差闸门。`tools/check_hd_resident_frames.py` 已按此实现，4× Doom3 的标题帧与
+  进场后帧（`--keys`）都通过。
+- Android 已默认启用；桌面保持 opt-in。桌面若要默认开启，还缺两件事：
   1. 更多「真正进入 3D 场景」的夹具（目前只有 Doom3 的标题动画与 NEW GAME 后场景；
      另外 5 个 3D 游戏的行测在前 120 帧只有启动 2D 画面，未触发常驻路径）；
-  2. 用户观感 A/B：8× 场内帧率提升明显，但需要确认没有人眼可见的闪烁/层叠错误。
+  2. 桌面 SDL/GL 呈现路径上的观感 A/B（那条路径仍要把镜像导出成 CPU 像素再上传）。
 - 若将来要让两条路径逐位一致，需要在常驻路径每个包边界把 float 深度量化到 24 位
   key 网格（等于每包一次深度 resolve），这会抵消常驻路径的主要收益，因此不推荐。
