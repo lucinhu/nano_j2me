@@ -937,6 +937,10 @@ typedef struct nj_port {
      * presented the frame. */
     int (*hd_present_attach)(void *ud, void *native_window, int width, int height);
     void (*hd_present_detach)(void *ud);
+    /* The HD presenter consumes the physical target on the GPU, so the CPU
+     * does not need it current before a present: skip the export that the
+     * software present path needs (the next CPU draw still syncs). */
+    int hd_present_gpu;
     int (*hd_present_frame)(void *ud, const nj_surface *frame);
     void *hd_present_ud;
     /* Optional: where the next frame belongs inside the native window, in

@@ -283,7 +283,11 @@ static int hd_present_frame(nj_vm *vm, nj_render_mirror *mirror)
 {
     const nj_surface *frame;
     if (!mirror || !mirror->target) return 0;
-    if (mirror->sync && !mirror->sync(mirror->sync_ud, mirror->target)) return 0;
+    /* A GPU presenter reads the physical target itself; a CPU resolve or a
+     * software presenter still needs the pixels exported first. */
+    if (!(vm->port->hd_present_gpu && vm->render_quality.ssaa != 2) &&
+        mirror->sync && !mirror->sync(mirror->sync_ud, mirror->target))
+        return 0;
     frame = mirror->target;
     if (vm->render_quality.ssaa == 2) {
         nj_surface *out = &vm->hd_store->resolve;

@@ -2000,6 +2000,7 @@ int nj_vk_renderer_attach(nj_port *port) {
          * companion) it uploads itself.  FSR2 is excluded by the VM until the
          * combination is verified on a device (render_quality.fsr2). */
         port->hd_present_any_surface = 1;
+        port->hd_present_gpu = 1;
     }
 #endif
     port->gfx_hd_destroy = destroy_owned_renderer;
