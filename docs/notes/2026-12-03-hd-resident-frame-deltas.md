@@ -89,14 +89,24 @@ HD 8×、Vulkan 面片渲染打开做 A/B，用 port 自己的 `stats: N fps` �
 
 | 路径 | 稳定段 fps |
 | --- | --- |
-| 常驻镜像（Android 默认） | 19.4 / 22.7 / 22.7 / 22.1 / 19.7 |
-| 逐包（`debug.nj2me.vk_resident=0`） | 5.9 / 5.3 / 5.3 / 5.7 |
+| 常驻镜像（Android 默认） | 19.7 / 22.6 / 22.7 / 22.1 |
+| 逐包（`debug.nj2me.vk_resident=0`） | 7.4 / 7.8 / 5.9 / 6.2 |
 
-即模拟器上 8× 约 **3.9–4.3×**（22 → 5.5 fps），与桌面 2.0–2.5× 的方向一致、幅度更大
+即模拟器上 8× 约 **3.4–3.8×**（22 → 6.4 fps），与桌面 2.0–2.5× 的方向一致、幅度更大
 （模拟器的 vkQueue 往返更贵）。这是本轮对「整帧镜面 GPU 驻留」目标最直接的实机证据。
 
-注意：Vulkan 交换链呈现路径目前**不打印** `present stats:` 的 draw/swap/frame 三行
-（那套统计在 GLES2 呈现路径里）；Vulkan 下的帧率要看 port 的 `stats: N fps`。
+Vulkan 交换链呈现路径有自己的统计（与 GLES2 的 `present stats:` 不同）：
+`setprop debug.nj2me.vk_present_stats 1` 后每 60 帧打印
+`vulkan: present stats frames=N import=… blit=… acquire=… queue=… ms small=N`。
+8× Doom3 标题、常驻路径实测（两个窗口）：
+
+| import | blit | acquire | queue | 半尺寸上传帧 |
+| --- | --- | --- | --- | --- |
+| 2.77 ms | 1.00 ms | 1.86 ms | 0.28 ms | 465 |
+| 3.03 ms | 1.15 ms | 1.77 ms | 0.38 ms | 525 |
+
+即约 6 ms/帧的呈现成本（22 fps 时帧周期约 45 ms），呈现不是当前瓶颈，`import`
+（半尺寸 CPU 帧导入）是其中最大的一项。
 
 ## 五、当前结论与下一步
 
