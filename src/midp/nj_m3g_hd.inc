@@ -14,6 +14,10 @@ typedef struct {
     m3g_hd_depth depths[M3G_HD_DEPTH_SLOTS];
     nj_size depth_bytes;
     void *temporal;
+    /* Set once the FSR2 temporal path fails: later bindings must keep drawing
+     * through the configured HD backend rather than lose every frame's 3D
+     * content to a dispatch that cannot work. */
+    int temporal_failed;
 } m3g_hd_state;
 
 static m3g_hd_state *m3g_hd_get(nj_vm *vm)

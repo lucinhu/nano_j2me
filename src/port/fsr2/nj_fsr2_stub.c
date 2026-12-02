@@ -14,6 +14,7 @@ NjFsr2 *nj_fsr2_create(int rw, int rh, int ow, int oh, char *error, size_t cap)
 }
 
 void nj_fsr2_destroy(NjFsr2 *ctx) { (void)ctx; }
+int nj_fsr2_ok(const NjFsr2 *ctx) { (void)ctx; return 0; }
 void nj_fsr2_jitter(NjFsr2 *ctx, unsigned frame, float *x, float *y)
 {
     (void)ctx; (void)frame;

@@ -414,6 +414,8 @@ NjFsr2 *nj_fsr2_create(int rw, int rh, int ow, int oh, char *error, size_t cap) 
     return c;
 }
 
+int nj_fsr2_ok(const NjFsr2 *c) { return c && c->created && !c->failed; }
+
 void nj_fsr2_destroy(NjFsr2 *c) {
     if (!c) return;
     auto d = c->vk.device;

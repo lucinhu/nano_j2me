@@ -15,13 +15,17 @@ static int dispatches, current;
 static int hd_packets;
 static int decline_hd(void *ud, const nj_gfx_triangles *packet, nj_u4 *submitted) {
   (void)ud;
-  CHECK(current == 4 && packet->surface->width == TW * SCALE * 2);
+  CHECK((current == 4 && packet->surface->width == TW * SCALE * 2) ||
+        (current == 8 && packet->surface->width == TW * 3));
   ++hd_packets;
   *submitted = 0;
   return NJ_GFX_ACCEL_DECLINE;
 }
 #endif
 static nj_u4 ticks;
+/* Set to make the next dispatch fail: the fallback must then keep drawing the
+ * scene through the spatial HD backend instead of losing it. */
+static int fail_dispatch;
 static nj_u4 test_clock(void *ud) {
   (void)ud;
   return ticks;
@@ -34,6 +38,10 @@ extern int __real_nj_fsr2_dispatch(NjFsr2 *, const NjFsr2Frame *, uint32_t *,
                                    char *, size_t);
 int __wrap_nj_fsr2_dispatch(NjFsr2 *ctx, const NjFsr2Frame *f, uint32_t *out,
                             char *error, size_t cap) {
+  if (fail_dispatch) {
+    ++dispatches;
+    return 0;
+  }
   const int k = TH / 2 * TW + TW / 2;
   CHECK(f->depth[k] > 0 && f->depth[k] < 1);
   CHECK(f->depth[0] == 1 && f->motion_xy[0] == 0 && f->motion_xy[1] == 0);
@@ -73,11 +81,11 @@ int main(void) {
 #if NJ_ENABLE_GFX_ACCEL
   t.port.gfx_hd_triangles = decline_hd;
 #endif
-  for (current = 0; current < 7; current++) {
+  for (current = 0; current < 9; current++) {
     /* The temporal input is logical, but the output is the pre-resolve grid.
      * Enabling four-sample AA makes the actual ratio 4x for this binding. */
     t.vm->render_quality.ssaa = current == 4 ? 2 : 1;
-    t.vm->render_quality.scale = current == 6 ? 3 : SCALE;
+    t.vm->render_quality.scale = current >= 6 ? 3 : SCALE;
     int grid = t.vm->render_quality.scale * t.vm->render_quality.ssaa;
     ticks += 16;
     t.vm->frames++;
@@ -95,6 +103,8 @@ int main(void) {
       for (int i = 0; i < 4; i++)
         coords[i * 3]++;
     memcpy(nj_array_data(t.positions), coords, sizeof(coords));
+    if (current == 7)
+      fail_dispatch = 1;
     render(&t);
 
     nj_surface surface;
@@ -109,7 +119,16 @@ int main(void) {
       memcpy(native, layer->target->pixels, bytes);
     }
     call(&t, t.g3d, C("Graphics3D"), "releaseTarget", "()V", NULL);
-    CHECK(dispatches == (current < 4 ? current + 1 : current));
+    CHECK(dispatches == (current < 4 ? current + 1 : current >= 8 ? 7 : current));
+    if (current == 8) {
+      /* The failed dispatch latched the temporal path off: this frame drew the
+       * same scene spatially, so the 3D content is back in the target. */
+      CHECK(nj_surface_get(layer->target, TW * grid / 2, TH * grid / 2) !=
+            0xff182337u);
+#if NJ_ENABLE_GFX_ACCEL
+      CHECK(hd_packets > 0);
+#endif
+    }
     if (native) {
       CHECK(memcmp(native, layer->target->pixels, bytes) == 0);
       free(native);
@@ -137,7 +156,8 @@ int main(void) {
               nj_surface_get(layer->target, x, y));
   }
   destroy(&t);
-  puts("M3G offscreen FSR2: six AMD dispatches, 2x/3x static/moving/reset history, "
-       "native 4x fallback and HD HUD blit passed");
+  puts("M3G offscreen FSR2: seven AMD dispatches, 2x/3x static/moving/reset "
+       "history, native 4x fallback, a failed dispatch latching the spatial "
+       "HD path and the HD HUD blit passed");
   return 0;
 }

@@ -20,6 +20,15 @@ static int m3g_temporal_trace(void) {
 static int m3g_temporal_trace(void) { return getenv("NJ_FSR2_TRACE") != NULL; }
 #endif
 
+/* A dispatch failure is functional, not diagnostic: the capture holds the
+ * frame's whole 3D content, so report it even without request-level tracing. */
+#if defined(__ANDROID__)
+#define TEMPORAL_FAIL(...) \
+  __android_log_print(ANDROID_LOG_WARN, "nj2me", __VA_ARGS__)
+#else
+#define TEMPORAL_FAIL(...) fprintf(stderr, __VA_ARGS__)
+#endif
+
 typedef struct {
   nj_ref node, vb, ib;
   unsigned draw, index[3];
@@ -54,6 +63,18 @@ static temporal_state *temporal_get(nj_vm *vm) {
   return s ? s->temporal : NULL;
 }
 
+/* True once a temporal dispatch failed on this VM. The binding then draws the
+ * scene through the configured HD backend instead of the capture. */
+static int m3g_temporal_failed(nj_vm *vm) {
+  m3g_hd_state *s = vm->m3g_hd_state;
+  return s && s->temporal_failed;
+}
+
+static void m3g_temporal_latch_failure(nj_vm *vm) {
+  m3g_hd_state *s = vm->m3g_hd_state;
+  if (s) s->temporal_failed = 1;
+}
+
 static void m3g_temporal_dispose(nj_vm *vm) {
   temporal_state *s = temporal_get(vm);
   if (!s)
@@ -75,6 +96,8 @@ static void m3g_temporal_dispose(nj_vm *vm) {
 static void m3g_temporal_bind(nj_vm *vm, const void *target, int w, int h,
                               int ow, int oh, nj_u8 serial) {
   temporal_state *s = temporal_get(vm);
+  if (m3g_temporal_failed(vm))
+    return;
   if (w <= 0 || h <= 0 || ow <= 0 || oh <= 0 || (uint64_t)w * h > 4194304 ||
       (uint64_t)ow * oh > 16777216) {
     m3g_temporal_dispose(vm);
@@ -96,8 +119,10 @@ static void m3g_temporal_bind(nj_vm *vm, const void *target, int w, int h,
     s->ow = ow;
     s->oh = oh;
     s->ctx = nj_fsr2_create(w, h, ow, oh, error, sizeof(error));
-    if (!s->ctx && m3g_temporal_trace())
-      TEMPORAL_TRACE("FSR2 context %dx%d -> %dx%d: %s\n", w, h, ow, oh, error);
+    if (!s->ctx)
+      TEMPORAL_FAIL("FSR2 unavailable for %dx%d -> %dx%d: %s; "
+                    "drawing at native resolution\n",
+                    w, h, ow, oh, error);
     if (!s->ctx)
       return; /* Memoize unsupported dimensions/device. */
     s->scratch.width = w;
@@ -187,7 +212,7 @@ static void m3g_temporal_clear(nj_vm *vm, const nj_surface *logical, int full) {
 
 static int m3g_temporal_mesh(m3g_jr *r) {
   temporal_state *s = temporal_get(r->vm);
-  if (!s || !s->active || !s->valid)
+  if (!s || !s->active || !s->valid || !nj_fsr2_ok(s->ctx))
     return 0;
   const float *p = r->proj;
   /* Conventional finite, centered perspective. FSR2 requires physical
@@ -351,6 +376,32 @@ static void m3g_temporal_triangle(m3g_jr *r, const jr_vtx *a, const jr_vtx *b,
     }
 }
 
+/* A driver that silently fails the dispatch leaves the destination buffer
+ * untouched: the capture has real content but the output is one flat colour.
+ * Publishing that would erase the frame's 3D, so treat it as a failure. */
+static int temporal_degenerate(const temporal_state *s, const nj_surface *hd) {
+  size_t in = (size_t)s->w * s->h, out = (size_t)s->ow * s->oh;
+  size_t step_in = in > 4096 ? in / 4096 : 1;
+  size_t step_out = out > 4096 ? out / 4096 : 1;
+  const nj_u4 *pixels = (const nj_u4 *)hd->pixels;
+  nj_u4 first = s->color[0];
+  int varied_in = 0, varied_out = 0;
+  for (size_t i = step_in; i < in; i += step_in)
+    if (s->color[i] != first) {
+      varied_in = 1;
+      break;
+    }
+  if (!varied_in)
+    return 0;
+  first = pixels[0];
+  for (size_t i = step_out; i < out; i += step_out)
+    if (pixels[i] != first) {
+      varied_out = 1;
+      break;
+    }
+  return !varied_out;
+}
+
 static int m3g_temporal_release(nj_vm *vm, const void *target, nj_surface *hd) {
   temporal_state *s = temporal_get(vm);
   if (!s || !s->active)
@@ -385,10 +436,22 @@ static int m3g_temporal_release(nj_vm *vm, const void *target, nj_surface *hd) {
   f.camera_near = s->near_z;
   f.camera_far = s->far_z;
   f.fov_y = s->fovy;
-  char error[256];
-  /* The SDK bridge finishes GPU work before publishing CPU pixels. On
-   * failure the spatial rendering in this surface is still usable. */
+  char error[256] = "";
+  /* The SDK bridge finishes GPU work before publishing CPU pixels. */
   if (!nj_fsr2_dispatch(s->ctx, &f, (uint32_t *)hd->pixels, error, sizeof(error))) {
+    TEMPORAL_FAIL("FSR2 dispatch %dx%d -> %dx%d failed: %s; "
+                  "keeping spatial rendering\n",
+                  s->w, s->h, s->ow, s->oh,
+                  error[0] ? error : "no detail");
+    m3g_temporal_latch_failure(vm);
+    m3g_temporal_dispose(vm);
+    return 0;
+  }
+  if (temporal_degenerate(s, hd)) {
+    TEMPORAL_FAIL("FSR2 published a flat %dx%d frame from a varied %dx%d "
+                  "capture; keeping spatial rendering\n",
+                  s->ow, s->oh, s->w, s->h);
+    m3g_temporal_latch_failure(vm);
     m3g_temporal_dispose(vm);
     return 0;
   }

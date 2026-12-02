@@ -199,3 +199,25 @@ FSR1、JBenchmark3D 连续 3D、Vulkan 面片渲染有效）：
 - `JBenchmark3D` 现在是游戏内 3D 的可重复素材：欢迎页用 MENU 键启动，场景自动播放，
   不需要点击或输入回放；后续验证 Vulkan 面片与 FSR2 时优先用它，而不是《毁灭战士 3》
   的标题画面。
+
+## 八、dispatch 失败时回退到空间高清
+
+时域路径的捕获阶段已经在前一帧把整帧 3D 内容搬进 FSR2 的输入，`releaseTarget` 的
+dispatch 是唯一把结果写回高清镜像的地方。如果驱动返回失败（设备丢失、显存/参数问题），
+旧代码只是静默跳过，结果镜像里只剩前一帧或纯色——也就是说 3D 会整帧消失，而用户看到的是
+「开了 FSR2 反而黑屏/残影」。
+
+现在的策略是**功能级回退**，只保留一条日志、不刷屏：
+
+- 新增 `nj_fsr2_ok(ctx)`：上下文在 GPU 错误后锁死（`created && !failed`），
+  `m3g_temporal_mesh` 先检查它，失败后不再进入捕获，直接走配置的高清后端。
+- `m3g_temporal_bind` 记录 `temporal_failed` 标记：维度不支持之外的任何 dispatch 失败都会
+  锁定该 VM 的时域路径，后续帧按原生高清绘制，不再反复尝试。
+- dispatch 失败与「输入有内容、输出却是纯色」两种情形都输出 WARN 级日志：
+  `FSR2 dispatch %dx%d -> %dx%d failed: %s; keeping spatial rendering` 与
+  `FSR2 published a flat ... frame from a varied ... capture`；后者是对驱动静默失败的保护
+  （采样输入/输出各 4096 点，输入有变化而输出无变化即判定失败）。
+- 失败路径在 `tests/test_m3g_temporal.c` 里可复现：第 8 帧强制 dispatch 返回失败，断言
+  之后的帧不再增加 dispatch 次数、高清后端收到三角形包、目标里 3D 内容恢复。
+
+验证：FSR2 构建 `ctest` 238/238、软件构建 224/224、`tools/check_android_java.sh` 33/33。
