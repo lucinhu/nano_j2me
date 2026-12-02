@@ -229,3 +229,30 @@ x86_64、Android 16）上安装带该改动的增强包（`--gles2 --vulkan --fs
 共 1380 条，phase 连续递增且全部 `reset=0`，没有一条 `keeping spatial rendering`
 或 flat-frame 告警，说明回退逻辑在正常路径上不误判、不抢走时域放大。
 截图 `.local-tools/debug-runs/fsr-round18-avd.png`。
+
+## 九、FSR2 与常驻高清镜像同时开启（Android 默认组合）
+
+常驻高清镜像在 Android 构建里默认开启（Vulkan 交换链直接消费 GPU 常驻镜像），
+而 FSR2 又是面板上可请求的时域放大，两者是**默认会同时出现**的组合。本轮在
+`emulator-5554`（`-gpu host`，Android 16，x86_64）上验证了这条组合路径：
+
+- 设置：Vulkan 面片渲染「请求启用」、FSR2「请求启用」（面板把高清倍率自动配对到 3×，
+  因为 FSR2 每轴最多 3×）、常驻镜像保持默认开启。
+- 日志（`debug.nj2me.fsr2_trace=1`、`debug.nj2me.stats=1`）：
+  `FSR2 dispatched 240x320 -> 720x960` 共 1044 条，`FSR2 context` 正常创建，
+  `resident HD mirror enabled` 出现；标题动画的转场期（03:27:11–13）有 72 帧
+  `reset=1`（场景切换/加载），**之后 phase 73→1043 全部 `reset=0`**；
+  无 `keeping spatial rendering`、无 flat-frame 告警、无 AndroidRuntime/FATAL。
+- 帧率（`stats: N fps`，稳定段最后 4 个 5 秒窗口）：
+
+| 组合 | fps |
+| --- | --- |
+| 3× + FSR2 + 常驻镜像（默认） | 19.1 / 30.5 / 30.6 |
+| 3× + FSR2，强制关闭常驻（`debug.nj2me.vk_resident=0`） | 23.6 / 22.2 / 25.8 |
+| 8×、无 FSR2、常驻（同一会话早前测量） | 19.7–22.7 |
+| 8×、无 FSR2、关闭常驻 | 5.9–7.8 |
+
+即常驻镜像在 FSR2 组合下仍带来约 **1.35×**（30.5 vs 22.2 fps），在纯高清 8× 下约
+**3.4×**；FSR2 的 3× 配对与常驻并不冲突，时域历史在稳定段没有额外复位。
+截图与日志：`/tmp/r21-fsr2-resident.png`、`/tmp/r21-fsr2-resident.log`、
+`/tmp/r21-fsr2-cpu.log`（临时文件，不入库）。
