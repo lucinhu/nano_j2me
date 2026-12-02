@@ -221,3 +221,11 @@ dispatch 是唯一把结果写回高清镜像的地方。如果驱动返回失�
   之后的帧不再增加 dispatch 次数、高清后端收到三角形包、目标里 3D 内容恢复。
 
 验证：FSR2 构建 `ctest` 238/238、软件构建 224/224、`tools/check_android_java.sh` 33/33。
+
+设备复验（0.5.59 之后的回退改动）：在 `emulator-5554`（Medium_Phone_API_36.1、
+x86_64、Android 16）上安装带该改动的增强包（`--gles2 --vulkan --fsr2-sdk`），把
+高清渲染倍率设为 3×、Vulkan 与 FSR2 都设为「请求启用」，用 `JBenchmark3D`
+（`jb3d.jar`，MENU 键启动）跑 14 秒窗口：`FSR2 dispatched 240x320 -> 720x960`
+共 1380 条，phase 连续递增且全部 `reset=0`，没有一条 `keeping spatial rendering`
+或 flat-frame 告警，说明回退逻辑在正常路径上不误判、不抢走时域放大。
+截图 `.local-tools/debug-runs/fsr-round18-avd.png`。
