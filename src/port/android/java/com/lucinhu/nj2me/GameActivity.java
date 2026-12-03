@@ -1397,7 +1397,14 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         if (presentFilter == 1 || presentFilter < 0 || presentFilter > 4) {
             presentFilter = 0;
         }
-        glPresent = prefs.getInt("gl_present", 0) != 0 ? 1 : 0;
+        /*
+         * The GLES2 window present copies the finished frame with the GPU
+         * instead of locking the window buffer and copying on the CPU, and
+         * its nearest mode is pixel-identical to the software present.  It
+         * is on by default; devices where the window surface cannot be
+         * created fall back to the software path per frame.
+         */
+        glPresent = prefs.getInt("gl_present", 1) != 0 ? 1 : 0;
         glPresentMode = prefs.getInt("gl_present_mode", 0);
         if (glPresentMode != 2 && glPresentMode != 3 && glPresentMode != 4
                 && glPresentMode != 5 && glPresentMode != 6) {
