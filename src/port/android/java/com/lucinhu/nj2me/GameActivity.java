@@ -878,7 +878,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 }
                 nativeSetHd(handle, hdScale, hd.getInt("hd_ssaa", 1),
                         hd.getInt("hd_subdivide", 0) != 0, fsr2,
-                        hd.getInt("hd_vulkan", 0) != 0, hd.getInt("hd_smooth_assets", 0));
+                        hd.getInt("hd_vulkan", DEFAULT_VULKAN_3D) != 0, hd.getInt("hd_smooth_assets", 0));
                 nativeSetGraphicsMode(handle,
                         graphicsSupported() && Settings.gles2Experimental(this) ? 1 : 0);
                 nativeSetSpeed(handle, speed);
@@ -1690,11 +1690,17 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
      * physical resolution. 2x keeps the 3D triangle path (CPU readback on the
      * GLES2 builds) affordable; 3x and above stay available in the panel. */
     private static final int DEFAULT_HD_SCALE = 2;
+    /* Vulkan draws the HD 3D passes against a mirror that stays on the GPU, so
+     * it is several times faster than the GLES2 path at 4x-8x.  Devices without
+     * a working Vulkan driver fall back to the previous renderer (the attach
+     * call reports failure) and present falls through GL to the software path. */
+    private static final int DEFAULT_VULKAN_3D = 1;
 
     private void addHdChoice(LinearLayout box, final String title, final String key,
                              final int base, final String[] labels, boolean available) {
         final SharedPreferences prefs = getSharedPreferences("nano_j2me", MODE_PRIVATE);
-        final int def = "hd_scale".equals(key) ? DEFAULT_HD_SCALE : base;
+        final int def = "hd_scale".equals(key) ? DEFAULT_HD_SCALE
+                : "hd_vulkan".equals(key) ? DEFAULT_VULKAN_3D : base;
         final int current = Math.max(0, Math.min(labels.length - 1, prefs.getInt(key, def) - base));
         Md3.Setting row = new Md3.Setting(this, title + "（下次启动）", labels, current, new Md3.Pick() {
             @Override public void set(int which) {

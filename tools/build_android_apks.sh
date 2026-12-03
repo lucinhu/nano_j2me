@@ -5,8 +5,8 @@
 #     tools/build_android_apks.sh [--out DIR] [--no-legacy] [--skip-native]
 #                                 [--gles2] [--no-gles2] [--fsr2-sdk PREFIX]
 #
-# --fsr2-sdk additionally builds the enhanced arm64-v8a APK for API 28+
-# with Vulkan, AMD FSR2 and JIT. The standard APKs keep their existing defaults.
+# Every standard APK carries the Vulkan 3D backend (API 24 floor) and the
+# enhanced --fsr2-sdk build additionally adds AMD FSR2 and JIT for API 28+.
 #
 # Android releases ship one APK per ABI instead of a universal APK: a merged
 # APK carries four copies of libnj2me.so (about 2.4 MB of dead weight for any
@@ -70,6 +70,12 @@ collect_apk() {
 
 extra=()
 [ "$GLES2" = 1 ] && extra+=(--gles2)
+# Vulkan ships in every modern APK: its resident HD mirror is what makes 4x-8x
+# playable (three times the GLES2 frame rate in the emulator measurements), and
+# a device without a working driver falls back to the previous renderer.  The
+# platform floor for Vulkan is API 24, so the standard APKs move from API 21 to
+# API 24; the legacy ARMv5 APK keeps API 5.
+extra+=(--vulkan)
 for abi in $ABIS; do
     echo "== $abi"
     mkdir -p "$TMP/$abi"
@@ -102,7 +108,7 @@ for name in "${artifacts[@]}"; do
     case $variant in
         legacy) abi=armeabi; api=5; version_name="$VERSION-legacy" ;;
         arm64-v8a-vulkan-fsr2) abi=arm64-v8a; api=28; version_name="$VERSION" ;;
-        *) abi=$variant; api=21; version_name="$VERSION" ;;
+        *) abi=$variant; api=24; version_name="$VERSION" ;;
     esac
     manifest=$("$BT/aapt2" dump badging "$f") || fail "read $name"
     grep -Fq "versionCode='$VERSION_CODE' versionName='$version_name'" <<< "$manifest" || fail "$name version"
