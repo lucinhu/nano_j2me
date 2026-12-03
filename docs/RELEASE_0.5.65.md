@@ -49,3 +49,14 @@
   2× 60 fps、8× 20–30 fps，无 EGL/Vulkan 错误。
 - 细节见 [高清档位帧预算拆分](notes/2026-12-03-hd-budget-split.md) 与
   [Android Vulkan / FSR2 记录](notes/2026-11-27-android-vulkan-fsr2.md)。
+
+## 发布包实测
+
+- 从 Release 重新下载全部 7 个资产并 `sha256sum -c`：全部通过。
+- 在 Android 16 模拟器（1080×2400，`-gpu host`）上全新安装
+  `nj2me-0.5.65-x86_64.apk`：面板默认显示「高清渲染倍率：2×」与
+  「Vulkan 3D 面片渲染：请求启用（设备不支持时回退）」。
+- 启动日志：`vulkan: renderer ready on Goldfish GFXStream (NVIDIA GeForce RTX 5080 Laptop GPU)`、
+  `vulkan: resident HD mirror enabled`、`3D triangles: Vulkan ready`、
+  `vulkan: present ok #1`；无 FATAL / EGL 错误。
+- 帧率（Doom3 标题动画）：2× 60 fps；8× 20–30 fps（0.5.64 GLES2 为 7.3 fps）。
