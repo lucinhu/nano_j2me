@@ -1678,10 +1678,11 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
     }
 
     /* The default HD scale. Scaling up the logical framebuffer is what keeps
-     * text and artwork crisp: at 1x the 240x320 frame is enlarged by the
-     * present filter and glyph edges pick up halos, while a 3x target only
-     * needs a small final enlargement. */
-    private static final int DEFAULT_HD_SCALE = 3;
+     * text crisp: at 1x the 240x320 frame is enlarged by the present filter and
+     * glyph edges pick up halos, while a 2x target already renders text at the
+     * physical resolution. 2x keeps the 3D triangle path (CPU readback on the
+     * GLES2 builds) affordable; 3x and above stay available in the panel. */
+    private static final int DEFAULT_HD_SCALE = 2;
 
     private void addHdChoice(LinearLayout box, final String title, final String key,
                              final int base, final String[] labels, boolean available) {

@@ -8,7 +8,7 @@ the prepared bundles were opened as pull requests from forks:
 * `libretro/docs#1239` — `docs: add nano_j2me (Mobile - J2ME)`
   (branch `add-nano_j2me` in `lucinhu/docs`, commit `3316299`)
 
-The super patch and `.info` in this directory now carry the 0.5.60 release
+The super patch and `.info` in this directory now carry the 0.5.61 release
 metadata. The fork commit recorded above describes the earlier 0.5.48
 submission. The docs patch still corresponds to the recorded docs submission.
 
@@ -41,7 +41,7 @@ nano_j2me_libretro.info  ->  dist/info/nano_j2me_libretro.info
 
 The copy in this directory is byte-identical to
 `src/port/libretro/nano_j2me_libretro.info`
-(SHA-256 `811d29081da8fc129fc2ff298b74a4359e35cf96f61f0553241a5a2df1d58118`, version 0.5.60).
+(SHA-256 `3b75657a1c52b856878c3e6f50c59e2953b0ad64e71982a3cdedd76176b0851a`, version 0.5.61).
 Suggested PR title: `Add nano_j2me core information for J2ME MIDlets`.
 The ready-to-post title, patch commands, body text and checklist are in
 [`PR-libretro-super.md`](PR-libretro-super.md).
