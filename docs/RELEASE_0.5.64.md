@@ -46,3 +46,15 @@
   无 EGL/FATAL 错误；TextDemo 截图文字边缘干净（见发布说明相册）。
 - 全量测试：增强套件 238/238、软件套件 224/224、`tools/check_android_java.sh` 33/33、
   libretro 提交检查 32/0、前端检查 20/0。
+
+## 发布包实测
+
+用从 GitHub Release 重新下载的 `nj2me-0.5.64-x86_64.apk`（SHA-256 与
+`SHA256SUMS-0.5.64.txt` 一致）在模拟器上覆盖安装：
+
+- 包信息 `versionCode=564`、`versionName=0.5.64`；`pm clear` 后全新启动默认档为
+  「高清渲染倍率（下次启动）：2×」「GL 呈现：最近邻（GL）」「GL 放大：自动（填满画面）」。
+- Doom3 标题 2×：`present stats` draw 中位 0.52–0.59 ms、swap 0.80–1.16 ms、
+  frame 17.6–19.5 ms（约 51–57 fps，标题动画阶段波动），无 EGL/FATAL 错误。
+- TextDemo 截图与修改前工作树构建的截图**逐字节相同**（1080×2400，mean 141.76），
+  文字边缘干净、无灰边。
