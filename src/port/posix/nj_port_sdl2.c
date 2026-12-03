@@ -4492,6 +4492,9 @@ nj_status nj_port_sdl2_ex(nj_port *out, const char *title, int graphics_mode)
             out->gfx_triangles_end = sdl2_gles2_triangles_end;
             out->gfx_triangles_abort = sdl2_gles2_triangles_abort;
             out->gfx_triangles_session_ud = &s->gfx;
+            /* The HD mirror passes go through the same resident session: one
+             * colour/depth readback per batch instead of one per packet. */
+            out->gfx_hd_journal = 1;
             /* Desktop GPUs usually lose this trade against a fast CPU; let the
              * one-time calibration decide instead of guessing. */
             out->gfx_triangles_auto = 1;

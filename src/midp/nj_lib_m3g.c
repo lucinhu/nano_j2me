@@ -16508,7 +16508,9 @@ static int jr_hd_mesh(m3g_jr *r)
          * HD triangle counter used to report only logical raster work. */
         nj_u4 base = r->drawn;
 #if NJ_ENABLE_FSR2
-        jr_hd_flush_queued(r);
+        /* Only a real temporal capture needs the queued batch committed first;
+         * flushing for every HD pass would defeat the journal batching. */
+        if (r->vm->render_quality.fsr2) jr_hd_flush_queued(r);
         hd.hd_temporal = r->vm->render_quality.fsr2 && m3g_temporal_mesh(&hd);
         /* A live capture must visit each original face exactly once. When the
          * binding falls back, draw it through the configured HD backend. */

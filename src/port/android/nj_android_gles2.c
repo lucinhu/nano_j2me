@@ -389,6 +389,10 @@ int nj_android_gles2_bind(nj_android_gles2 *s, nj_port *port)
     port->gfx_triangles_end = triangles_end;
     port->gfx_triangles_abort = triangles_abort;
     port->gfx_triangles_session_ud = s;
+    /* Batch the HD mirror passes: the session reads colour and depth back once
+     * per batch, and the CPU debug paths flush the journal before they touch
+     * the mirror. */
+    port->gfx_hd_journal = 1;
     /* Phone/emulator CPUs vary by an order of magnitude; calibrate once and
      * keep whichever path is faster on this device. */
     port->gfx_triangles_auto = 1;
