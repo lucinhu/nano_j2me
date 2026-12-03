@@ -497,6 +497,28 @@ static int sdl2_gles2_triangles_list(void *ud,
     return rc;
 }
 
+/* Same as sdl2_gles2_triangles_list() without re-validating the batch: the
+ * journal already validated every packet when it was queued. */
+static int sdl2_gles2_triangles_list_trusted(void *ud,
+                                             const nj_gfx_triangles_list *list,
+                                             nj_u4 *submitted)
+{
+    sdl2_gles2 *s = (sdl2_gles2 *)ud;
+    sdl2_gl_binding previous;
+    int rc = NJ_GFX_ACCEL_DECLINE;
+    if (sdl2_gles2_enter(s, &previous)) {
+        rc = nj_gles2_triangles_list_trusted(s->backend, list, submitted);
+        sdl2_gles2_leave(s, previous);
+    }
+    if (rc == NJ_GFX_ACCEL_DONE) {
+        s->triangles += *submitted;
+        ++s->batches;
+    } else {
+        ++s->declines;
+    }
+    return rc;
+}
+
 /* The persistent session keeps the backend framebuffer alive across several
  * submissions, so the context is re-entered per call but the GL objects and
  * their contents persist.  A failed begin/end declines and the core replays the
@@ -4488,6 +4510,8 @@ nj_status nj_port_sdl2_ex(nj_port *out, const char *title, int graphics_mode)
             out->gfx_hd_triangles_ud = &s->gfx;
             out->gfx_triangles_list = sdl2_gles2_triangles_list;
             out->gfx_triangles_list_ud = &s->gfx;
+            out->gfx_triangles_list_trusted = sdl2_gles2_triangles_list_trusted;
+            out->gfx_triangles_list_trusted_ud = &s->gfx;
             out->gfx_triangles_begin = sdl2_gles2_triangles_begin;
             out->gfx_triangles_end = sdl2_gles2_triangles_end;
             out->gfx_triangles_abort = sdl2_gles2_triangles_abort;

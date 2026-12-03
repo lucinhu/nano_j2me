@@ -310,6 +310,29 @@ static int triangles_list(void *ud, const nj_gfx_triangles_list *list,
     return result;
 }
 
+/* Same path as triangles_list() but without re-validating the batch: the
+ * journal validated each packet when it was queued. */
+static int triangles_list_trusted(void *ud, const nj_gfx_triangles_list *list,
+                                  nj_u4 *submitted)
+{
+    nj_android_gles2 *s = (nj_android_gles2 *)ud;
+    int result = NJ_GFX_ACCEL_DECLINE;
+    pthread_mutex_lock(&s->lock);
+    if (s->requested && s->backend && make_current(s)) {
+        result = nj_gles2_triangles_list_trusted(s->backend, list, submitted);
+        (void)usable(s);
+    }
+    if (result == NJ_GFX_ACCEL_DONE) {
+        s->stats.triangles += *submitted;
+        ++s->stats.batches;
+    } else {
+        ++s->stats.declines;
+    }
+    publish(s);
+    pthread_mutex_unlock(&s->lock);
+    return result;
+}
+
 static int triangles_begin(void *ud, const nj_gfx_triangles_session *session)
 {
     nj_android_gles2 *s = (nj_android_gles2 *)ud;
@@ -385,6 +408,8 @@ int nj_android_gles2_bind(nj_android_gles2 *s, nj_port *port)
     port->gfx_triangles_ud = s;
     port->gfx_triangles_list = triangles_list;
     port->gfx_triangles_list_ud = s;
+    port->gfx_triangles_list_trusted = triangles_list_trusted;
+    port->gfx_triangles_list_trusted_ud = s;
     port->gfx_triangles_begin = triangles_begin;
     port->gfx_triangles_end = triangles_end;
     port->gfx_triangles_abort = triangles_abort;

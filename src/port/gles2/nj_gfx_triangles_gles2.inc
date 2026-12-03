@@ -1094,3 +1094,15 @@ int nj_gles2_triangles_list(void *ud,const nj_gfx_triangles_list *list,
     if(s->tri_session)return triangle_session_submit(s,list->packets,list->count,submitted);
     return triangles_run(s,list->packets,list->count,submitted);
 }
+/* Journal entry: every packet was validated when it was queued, so the list
+ * write shape is already known and re-validating the whole batch only costs
+ * CPU (measured ~7 % of the GLES2 replay).  The per-rect/session checks in
+ * triangles_run()/triangle_session_submit() still guard the backend limits. */
+int nj_gles2_triangles_list_trusted(void *ud,const nj_gfx_triangles_list *list,
+                                    nj_u4 *submitted)
+{
+    nj_gles2 *s=(nj_gles2 *)ud;
+    if(!current(s)||!list||!list->count||!submitted)return decline(s);
+    if(s->tri_session)return triangle_session_submit(s,list->packets,list->count,submitted);
+    return triangles_run(s,list->packets,list->count,submitted);
+}

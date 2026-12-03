@@ -58,6 +58,8 @@ int nj_gles2_triangles(void *ud, const nj_gfx_triangles *packet, nj_u4 *submitte
  * transaction. Atomic as a whole; DECLINE writes nothing for any packet. */
 int nj_gles2_triangles_list(void *ud, const nj_gfx_triangles_list *list,
                             nj_u4 *submitted);
+int nj_gles2_triangles_list_trusted(void *ud, const nj_gfx_triangles_list *list,
+                                    nj_u4 *submitted);
 /* Persistent session: seed the rectangle once, submit lists into the resident
  * framebuffer without CPU commits, then read back and commit once. While the
  * session is open the CPU colour/depth buffers are stale (see the session
