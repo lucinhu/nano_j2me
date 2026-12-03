@@ -214,11 +214,15 @@ static unsigned glyph_coverage(const glyph *gl, int x, int y)
 }
 
 /* Keep a solid core in small bitmap strokes while retaining fractional
- * coverage around their edges. The source coverage itself stays intact. */
-static unsigned glyph_filter_weight(nj_s8 position, nj_s8 period, int crisp)
+ * coverage around their edges. The source coverage itself stays intact.
+ *
+ * Text always uses the crisp curve: a 1x bitmap font upscaled by the present
+ * filter (bicubic, FSR1 or the GPU's linear sampler) smears its strokes, and
+ * glyphs carry no photographic detail that a softer ramp would help. The
+ * artwork filter therefore does not apply to glyph coverage. */
+static unsigned glyph_filter_weight(nj_s8 position, nj_s8 period)
 {
     unsigned w = (unsigned)(((position % period) * 256 + period / 2) / period);
-    if (!crisp) return w;
     if (w <= 64) return 0;
     if (w >= 192) return 256;
     return 2 * w - 128;
@@ -229,11 +233,7 @@ static unsigned glyph_filter_weight(nj_s8 position, nj_s8 period, int crisp)
 static void blit_filtered_bitmap(nj_gfx *physical, const nj_gfx *logical, const glyph *gl,
                                  int pen, int baseline, int scale)
 {
-    int mode = logical->mirror->smooth_assets;
-    /* FSR1 sharpens the artwork with a cubic plus clipped contrast, so the
-     * glyph coverage curve gets the same treatment as pixel art instead of
-     * the softer smooth ramp. */
-    int crisp = mode == NJ_ASSET_PIXEL_ART || mode == NJ_ASSET_FSR1;
+    (void)logical;
     nj_s8 left = ((nj_s8)pen + logical->translate_x) * scale;
     nj_s8 top = ((nj_s8)baseline - gl->ascent + logical->translate_y) * scale;
     nj_s8 right = left + (nj_s8)gl->w * scale, bottom = top + (nj_s8)gl->h * scale;
@@ -248,12 +248,12 @@ static void blit_filtered_bitmap(nj_gfx *physical, const nj_gfx *logical, const 
         nj_s8 v = 2 * (y - top) + 1 - scale, den = 2 * (nj_s8)scale;
         if (v < 0) v = 0;
         int ya = (int)(v / den), yb = ya + 1 < gl->h ? ya + 1 : ya;
-        unsigned wy = glyph_filter_weight(v, den, crisp);
+        unsigned wy = glyph_filter_weight(v, den);
         for (int x = x0; x < x1; ++x) {
             nj_s8 u = 2 * (x - left) + 1 - scale;
             if (u < 0) u = 0;
             int xa = (int)(u / den), xb = xa + 1 < gl->w ? xa + 1 : xa;
-            unsigned wx = glyph_filter_weight(u, den, crisp);
+            unsigned wx = glyph_filter_weight(u, den);
             unsigned a = (256 - wx) * glyph_coverage(gl, xa, ya) + wx * glyph_coverage(gl, xb, ya);
             unsigned b = (256 - wx) * glyph_coverage(gl, xa, yb) + wx * glyph_coverage(gl, xb, yb);
             int coverage = (int)(((256 - wy) * a + wy * b + 32768) >> 16);
@@ -362,8 +362,8 @@ void nj_gfx_draw_text(nj_gfx *g, const nj_u2 *s, int len, int x, int y,
         if (scale && gl.outline && blit_outline(&physical, g, gl.outline,
                                                 s[i], pen, baseline, scale)) {
             target = &logical;
-        } else if (scale > 1 && g->mirror->smooth_assets && gl.bits &&
-                   !g->use_xor && g->blend == NJ_BLEND_SRC_OVER) {
+        } else if (scale > 1 && gl.bits && !g->use_xor &&
+                   g->blend == NJ_BLEND_SRC_OVER) {
             blit_filtered_bitmap(&physical, g, &gl, pen, baseline, scale);
             target = &logical;
         }

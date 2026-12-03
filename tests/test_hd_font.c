@@ -70,10 +70,11 @@ static void check_draw(nj_font font, int scale, int smooth)
     for (int i = 0; i < 3; ++i) {
         if (text[i] == 0xffffu) {
             for (int j = 0; j < scale; ++j) for (int x = 0; x < 2 * scale; ++x) {
+                /* Text always samples glyph coverage with the crisp curve,
+                 * whatever the artwork filter is. */
                 double a = 1.5 - (x + .5) / scale;
-                if (smooth == NJ_ASSET_PIXEL_ART) a = 2 * a - .5;
-                int coverage = smooth ? (int)(255 * (a < 0 ? 0 : a > 1 ? 1 : a) + .5) :
-                                        (x < scale ? 255 : 0);
+                a = 2 * a - .5;
+                int coverage = (int)(255 * (a < 0 ? 0 : a > 1 ? 1 : a) + .5);
                 nj_gfx_blend_coverage(&ref, pen * scale + x, (baseline - 1) * scale + j, coverage);
             }
         } else
@@ -123,11 +124,8 @@ static void check_bitmap_formats(int mode)
         nj_gfx_draw_char(&g,'A',0,0);
         CHECK(low[0] == 0xffffffffu && low[1] == 0xff000000u);
         CHECK(high[7] == 0xffffffffu && high[10] == 0xff000000u);
-        if (mode == NJ_ASSET_PIXEL_ART) {
-            CHECK(high[8] == 0xffd5d5d5u && high[9] == 0xff2a2a2au);
-        } else {
-            CHECK(high[8] == 0xffaaaaaau && high[9] == 0xff555555u);
-        }
+        /* Glyph coverage always uses the crisp curve. */
+        CHECK(high[8] == 0xffd5d5d5u && high[9] == 0xff2a2a2au);
         if (n == 0) memcpy(reference,high,sizeof high);
         else CHECK(!memcmp(high,reference,sizeof high));
     }

@@ -867,7 +867,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                  * only carries valid temporal data beside a 2x or 3x HD
                  * scale, so repair the pair here instead of silently
                  * rendering without temporal history. */
-                int hdScale = hd.getInt("hd_scale", 1);
+                int hdScale = hd.getInt("hd_scale", DEFAULT_HD_SCALE);
                 boolean fsr2 = hd.getInt("hd_fsr2", 0) != 0;
                 if (fsr2 && hdScale != 2 && hdScale != 3) {
                     /* 3x is the best temporal quality the FSR2 three-pixel
@@ -1677,10 +1677,17 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         return labels;
     }
 
+    /* The default HD scale. Scaling up the logical framebuffer is what keeps
+     * text and artwork crisp: at 1x the 240x320 frame is enlarged by the
+     * present filter and glyph edges pick up halos, while a 3x target only
+     * needs a small final enlargement. */
+    private static final int DEFAULT_HD_SCALE = 3;
+
     private void addHdChoice(LinearLayout box, final String title, final String key,
                              final int base, final String[] labels, boolean available) {
         final SharedPreferences prefs = getSharedPreferences("nano_j2me", MODE_PRIVATE);
-        final int current = Math.max(0, Math.min(labels.length - 1, prefs.getInt(key, base) - base));
+        final int def = "hd_scale".equals(key) ? DEFAULT_HD_SCALE : base;
+        final int current = Math.max(0, Math.min(labels.length - 1, prefs.getInt(key, def) - base));
         Md3.Setting row = new Md3.Setting(this, title + "（下次启动）", labels, current, new Md3.Pick() {
             @Override public void set(int which) {
                 int value = which + base;
@@ -1690,7 +1697,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                  * HD scale. Keep the pair consistent instead of accepting a
                  * combination that silently renders without temporal history. */
                 if ("hd_fsr2".equals(key) && which != 0) {
-                    int scale = prefs.getInt("hd_scale", 1);
+                    int scale = prefs.getInt("hd_scale", DEFAULT_HD_SCALE);
                     if (scale != 2 && scale != 3) {
                         /* Prefer the finer 3x pair: measured 4-21% closer to
                          * an ideal 8x view than 2x, for ~0.3 ms more. */
