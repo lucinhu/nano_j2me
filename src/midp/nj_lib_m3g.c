@@ -4214,6 +4214,29 @@ static void m3g_background_image(nj_vm *vm, nj_ref self, nj_ref bg, nj_ref targe
         vm->port->hd_mirror_image(vm->port->hd_mirror_image_ud, mirror->target, src, iw, ih, bpp,
                                   cx, cy, cw, ch, (int)vx, (int)vy, (int)vw, (int)vh))
         return;
+    /*
+     * The source column an output column samples does not depend on the row,
+     * but the loop below used to recompute it (two doubles and a divide) for
+     * every pixel.  Materialise the columns once; the expression is the same,
+     * so the chosen texels are identical to the per-pixel arithmetic.  Large
+     * views fall back to the original loop to keep the scratch bounded.
+     */
+    int *cols = NULL;
+    int span = x1 - x0;
+    if (span > 0 && span <= (1 << 20)) {
+        cols = (int *)malloc((nj_size)span * sizeof(int));
+    }
+    if (cols) {
+        int c;
+        for (c = 0; c < span; c++) {
+            double sxf = ((double)(x0 + c) - (double)vx + 0.5) * (double)cw / (double)vw;
+            nj_s8 sx64;
+            if (!(sxf > -2147483649.0 && sxf < 2147483648.0)) { cols[c] = -1; continue; }
+            sx64 = (nj_s8)cx + (nj_s8)(int)sxf;
+            if (mx == 33) { sx64 = ((sx64 % iw) + iw) % iw; }
+            cols[c] = (sx64 < 0 || sx64 >= (nj_s8)iw) ? -1 : (int)sx64;
+        }
+    }
     for (y = y0; y < y1; y++) {
         /*
          * The crop rectangle and the viewport are Java ints, so their sum can
@@ -4235,22 +4258,36 @@ static void m3g_background_image(nj_vm *vm, nj_ref self, nj_ref bg, nj_ref targe
         if (sy64 < 0 || sy64 >= (nj_s8)ih) { continue; }
         sy = (int)sy64;
         row = (nj_u1 *)surface->pixels + (nj_size)y * surface->stride;
-        for (x = x0; x < x1; x++) {
-            double sxf = ((double)x - (double)vx + 0.5) * (double)cw / (double)vw;
-            nj_s8 sx64;
-            int sx;
-            const nj_u1 *p;
+        if (cols) {
+            const nj_u1 *srow = src + (nj_size)sy * ((nj_size)iw * bpp);
+            int c;
+            for (c = 0; c < span; c++) {
+                const nj_u1 *p;
+                int sx = cols[c];
+                if (sx < 0) { continue; }
+                p = srow + (nj_size)sx * bpp;
+                m3g_pixel_write(row + (nj_size)(x0 + c) * dst_bpp, surface->format,
+                    0xFF000000u | ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | p[2]);
+            }
+        } else {
+            for (x = x0; x < x1; x++) {
+                double sxf = ((double)x - (double)vx + 0.5) * (double)cw / (double)vw;
+                nj_s8 sx64;
+                int sx;
+                const nj_u1 *p;
 
-            if (!(sxf > -2147483649.0 && sxf < 2147483648.0)) { continue; }
-            sx64 = (nj_s8)cx + (nj_s8)(int)sxf;
-            if (mx == 33) { sx64 = ((sx64 % iw) + iw) % iw; }
-            if (sx64 < 0 || sx64 >= (nj_s8)iw) { continue; }
-            sx = (int)sx64;
-            p = src + ((nj_size)sy * iw + sx) * bpp;
-            m3g_pixel_write(row + (nj_size)x * dst_bpp, surface->format,
-                0xFF000000u | ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | p[2]);
+                if (!(sxf > -2147483649.0 && sxf < 2147483648.0)) { continue; }
+                sx64 = (nj_s8)cx + (nj_s8)(int)sxf;
+                if (mx == 33) { sx64 = ((sx64 % iw) + iw) % iw; }
+                if (sx64 < 0 || sx64 >= (nj_s8)iw) { continue; }
+                sx = (int)sx64;
+                p = src + ((nj_size)sy * iw + sx) * bpp;
+                m3g_pixel_write(row + (nj_size)x * dst_bpp, surface->format,
+                    0xFF000000u | ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | p[2]);
+            }
         }
     }
+    free(cols);
 }
 
 NJFN(m3g_clear)
