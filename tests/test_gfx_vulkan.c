@@ -1204,6 +1204,30 @@ static void mirror_textures(nj_vk_renderer *r) {
             if (dr < -2 || dr > 2 || dg < -2 || dg > 2 || db < -2 || db > 2)
                 ++near;
         }
+    /* A sub-rectangle upload stages exactly sw x sh texels, so the material is
+     * the rectangle itself and the quad spans it whole.  Indexing it with the
+     * full source dimensions reads past the block for every sub-rectangle. */
+    {
+        enum { SW = 4, SH = 4, CX = 1, CY = 1, CW = 2, CH = 2 };
+        nj_u4 cells[SW * SH];
+        nj_surface subsrc;
+        int i, bad = 0;
+        for (i = 0; i < SW * SH; ++i)
+            cells[i] = 0xff000000u | ((nj_u4)(0x11u * (unsigned)i) << 16) |
+                       ((nj_u4)(0x23u * (unsigned)i) << 8) | (nj_u4)(0x37u * (unsigned)i);
+        subsrc = (nj_surface){cells, SW, SH, SW * 4, NJ_PIXFMT_ARGB8888, 4};
+        CHECK(nj_vk_renderer_mirror_clear(m, background));
+        CHECK(nj_vk_renderer_mirror_texture(m, &subsrc, CX, CY, CW, CH, 0, 0, W, H, 208, 68));
+        CHECK(nj_vk_renderer_mirror_export(m, &dst));
+        for (y = 0; y < H; ++y)
+            for (x = 0; x < W; ++x) {
+                nj_u4 want = cells[(CY + y * CH / H) * SW + CX + x * CW / W];
+                if (got[y * W + x] != want)
+                    ++bad;
+            }
+        printf("mirror sub-rectangle texture: %d mismatched pixels\n", bad);
+        CHECK(bad == 0);
+    }
     printf("mirror textures: %d nearest mismatches, %d blend outliers\n", mismatches, near);
     CHECK(mismatches == 0 && near == 0);
     nj_vk_renderer_mirror_destroy(m);

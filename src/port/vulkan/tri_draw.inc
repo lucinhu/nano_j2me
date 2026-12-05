@@ -1341,6 +1341,13 @@ int nj_vk_renderer_mirror_export(nj_vk_mirror *m, const nj_surface *dst) {
     host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     vkCmdPipelineBarrier(r->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
                          &host, 0, NULL, 0, NULL);
+    /* The staging buffer is cached (non-coherent) memory that the CPU draws
+     * into directly, so its lines may still be dirty when the device writes
+     * it.  Flush the host writes before the copy is submitted: a dirty line
+     * surviving the copy makes the following invalidate undefined and the
+     * exported frame shows stale patches. */
+    if (!sync_buffer(r, &m->stage, 0))
+        return 0;
     if (!mirror_submit(r))
         return 0;
     {
@@ -1519,6 +1526,10 @@ int nj_vk_renderer_mirror_export_rect(nj_vk_mirror *m, const nj_surface *dst, in
     host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     vkCmdPipelineBarrier(r->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
                          &host, 0, NULL, 0, NULL);
+    /* Same rule as the full export: flush the CPU's dirty staging lines
+     * before the device overwrites the range. */
+    if (!sync_buffer(r, &m->stage, 0))
+        return 0;
     if (!mirror_submit(r))
         return 0;
     if (!sync_buffer(r, &m->stage, 1))
@@ -1611,10 +1622,12 @@ int nj_vk_renderer_mirror_texture(nj_vk_mirror *m, const nj_surface *src, int sx
         const float x1 = (float)(dx + dw) * 2.0f / (float)m->width - 1.0f;
         const float y0 = (float)dy * 2.0f / (float)m->height - 1.0f;
         const float y1 = (float)(dy + dh) * 2.0f / (float)m->height - 1.0f;
-        const float u0 = (float)sx / (float)src->width;
-        const float u1 = (float)(sx + sw) / (float)src->width;
-        const float v0 = (float)sy / (float)src->height;
-        const float v1 = (float)(sy + sh) / (float)src->height;
+        /* The staging block holds exactly the sw x sh sub-rectangle, so the
+         * material is the rectangle itself and the quad spans it whole.  Using
+         * the full source dimensions here would index past the uploaded block
+         * for every sub-rectangle draw (the shader would clamp into garbage
+         * texels at the end of the previous row). */
+        const float u0 = 0.0f, u1 = 1.0f, v0 = 0.0f, v1 = 1.0f;
         int k;
         for (k = 0; k < 6; ++k) {
             int corner = (int[]){0, 1, 2, 2, 1, 3}[k];
@@ -1635,8 +1648,8 @@ int nj_vk_renderer_mirror_texture(nj_vk_mirror *m, const nj_surface *src, int sx
             texels[(nj_u8)y * (nj_u8)sw + (nj_u8)x] = mirror_texel_at(row + (nj_u8)x * (nj_u8)bpp, bpp);
     }
     memset(&mat, 0, sizeof mat);
-    mat.width = src->width;
-    mat.height = src->height;
+    mat.width = sw;
+    mat.height = sh;
     mat.function = 228;
     mat.blend = blend;
     mat.flags = (filter != 208 ? 4 : 0) | (bpp == 3 ? 8 : 0) |
