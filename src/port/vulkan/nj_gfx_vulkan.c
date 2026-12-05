@@ -347,6 +347,27 @@ fail:
     release_target(r);
     return 0;
 }
+/*
+ * The emulator's GPU (SwiftShader) reports itself as a CPU device and the port
+ * normally skips those: on a phone a CPU rasterizer loses to the software path.
+ * Testing the Vulkan path - resident mirror, swapchain present - on such an
+ * emulator needs the device selectable, so a debug property can opt in.  It is
+ * never set on a phone, and it changes nothing about a real GPU device.
+ */
+static int allow_cpu_device(void) {
+    const char *env = getenv("NJ_VK_ALLOW_CPU");
+#if defined(__ANDROID__)
+    char prop[PROP_VALUE_MAX];
+#endif
+    if (env)
+        return env[0] == '1';
+#if defined(__ANDROID__)
+    prop[0] = '\0';
+    if (__system_property_get("debug.nj2me.vk_allow_cpu", prop) > 0)
+        return prop[0] == '1';
+#endif
+    return 0;
+}
 static int choose_gpu(nj_vk_renderer *r) {
     VkPhysicalDevice devices[16];
     uint32_t n = 16, i;
@@ -362,10 +383,12 @@ static int choose_gpu(nj_vk_renderer *r) {
         VK_LOG("vulkan: device %u %s type=%d api=%u.%u", i, r->properties.deviceName,
                (int)r->properties.deviceType, r->properties.apiVersion >> 22,
                (r->properties.apiVersion >> 12) & 0x3ffu);
-        if (r->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+        if (r->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !allow_cpu_device()) {
             VK_LOG("vulkan: device %u skipped, cpu", i);
             continue;
         }
+        if (r->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+            VK_LOG("vulkan: device %u cpu, allowed by debug.nj2me.vk_allow_cpu", i);
         vkGetPhysicalDeviceFormatProperties(devices[i], formats[0], &format);
         if (!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT)) {
             VK_LOG("vulkan: device %u skipped, no blend on bgra8", i);

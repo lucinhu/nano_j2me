@@ -5711,6 +5711,28 @@ nj_status nj_port_android_ex(nj_port *out, int screen_w, int screen_h)
     return NJ_OK;
 }
 
+/*
+ * The Vulkan present path takes the window over: one swapchain, presented
+ * every frame.  That only pays off when the engine actually produces HD
+ * frames.  At 1x it hands display_present() the logical screen and the
+ * software path presents it through ANativeWindow locks; a swapchain on the
+ * same window makes every one of those locks fail, and a present that fails
+ * without waiting leaves the frame loop spinning at full speed (observed: a
+ * 1x screen with Vulkan on ran at ~24k presents/s and never showed a frame).
+ *
+ * The scale and the super-sampling grid are both fixed for a run, so this is
+ * a property of the port, not of a frame: a 1x port keeps the software
+ * present path for its whole life.
+ */
+static int android_native_present_wanted(const nj_port *port)
+{
+    int scale = port->render_scale;
+
+    if (scale < 2 || scale > NJ_RENDER_SCALE_MAX)
+        scale = 1;
+    return scale > 1 || port->render_ssaa > 1;
+}
+
 void nj_port_android_set_window(nj_port *port, void *native_window)
 {
 #if NJ_ANDROID_LEGACY
@@ -5762,7 +5784,7 @@ void nj_port_android_set_window(nj_port *port, void *native_window)
     }
     /* Keep a native present path (Vulkan swapchain) in step with the window.
      * A backend without one ignores these hooks. */
-    if (port->hd_present_attach) {
+    if (port->hd_present_attach && android_native_present_wanted(port)) {
         if (s->window && s->win_w > 0 && s->win_h > 0) {
             if (!port->hd_present_attach(port->hd_present_ud, s->window, s->win_w, s->win_h) &&
                 port->hd_present_detach)
@@ -5770,6 +5792,10 @@ void nj_port_android_set_window(nj_port *port, void *native_window)
         } else if (port->hd_present_detach) {
             port->hd_present_detach(port->hd_present_ud);
         }
+    } else if (port->hd_present_detach) {
+        /* A 1x run presents in software; a swapchain here would only take the
+         * buffer queue away from that path. */
+        port->hd_present_detach(port->hd_present_ud);
     }
 #endif
 }
@@ -6234,7 +6260,11 @@ static void *android_main_thread(void *arg)
         int ready = nj_vk_renderer_attach(&a->port);
         android_log(NULL, ready ? 2 : 1, ready ? "3D triangles: Vulkan ready" :
                                                 "Vulkan unavailable; continuing with previous renderer");
-        if (ready && s && s->port && s->port->hd_present_attach) {
+        if (ready && !android_native_present_wanted(&a->port)) {
+            /* 1x frames are handed to the software present path, which locks the
+             * window; a swapchain would make every one of those locks fail. */
+            android_log(NULL, 1, "vulkan: present path off: 1x frames present in software");
+        } else if (ready && s && s->port && s->port->hd_present_attach) {
             ANativeWindow *win = NULL;
             pthread_mutex_lock(&s->lock);
             win = s->window;
