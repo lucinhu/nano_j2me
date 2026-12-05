@@ -785,6 +785,12 @@ if(NJ_BUILD_TESTS)
     target_link_libraries(test_fsr2 PRIVATE nj_fsr2_backend)
     add_test(NAME test_fsr2 COMMAND test_fsr2)
     set_tests_properties(test_fsr2 PROPERTIES SKIP_RETURN_CODE 77)
+    # The shaders target Vulkan 1.1 and the backend keeps a 1.1 device path for
+    # drivers that never report 1.2; run the same frames through it.
+    add_test(NAME test_fsr2_vulkan11 COMMAND test_fsr2)
+    set_tests_properties(test_fsr2_vulkan11 PROPERTIES
+      SKIP_RETURN_CODE 77
+      ENVIRONMENT "NJ_FSR2_FORCE_11=1")
   endif()
 
   # ---- fixtures the tests need, generated at build time ----

@@ -2,18 +2,27 @@
 #include <ffx_fsr2.h>
 #include <vk/ffx_fsr2_vk.h>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <new>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#include <sys/system_properties.h>
+#endif
+
 namespace {
 struct Error {
     char *text;
     size_t cap;
     bool fail(const char *what, int code = 0) const {
-        if (text && cap) std::snprintf(text, cap, "%s (%d)", what, code);
+        if (text && cap) {
+            if (code) std::snprintf(text, cap, "%s (%d)", what, code);
+            else std::snprintf(text, cap, "%s", what);
+        }
         return false;
     }
 };
@@ -47,26 +56,92 @@ struct NjFsr2 {
 };
 
 namespace {
-bool choose_device(NjFsr2 &c, VkPhysicalDevice physical) {
+/* Diagnostic hook: pretend the driver only offers Vulkan 1.1, so the
+ * fallback branch can be exercised on newer hardware (CI, AVD).  The
+ * Android property exists because the replay harness runs in the app. */
+bool force_vulkan11() {
+    const char *env = std::getenv("NJ_FSR2_FORCE_11");
+    if (env && *env && std::strcmp(env, "0") != 0) return true;
+#if defined(__ANDROID__)
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.nj2me.fsr2_force_11", value) > 0 &&
+        std::strcmp(value, "0") != 0) return true;
+#endif
+    return false;
+}
+
+bool trace_enabled() {
+    const char *env = std::getenv("NJ_FSR2_TRACE");
+    if (env && *env && std::strcmp(env, "0") != 0) return true;
+#if defined(__ANDROID__)
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.nj2me.fsr2_trace", value) > 0 &&
+        value[0] && std::strcmp(value, "0") != 0) return true;
+#endif
+    return false;
+}
+
+void trace(const char *format, ...) {
+    if (!trace_enabled()) return;
+    va_list args;
+    va_start(args, format);
+#if defined(__ANDROID__)
+    __android_log_vprint(ANDROID_LOG_INFO, "nj2me", format, args);
+#else
+    std::vfprintf(stderr, format, args);
+#endif
+    va_end(args);
+}
+
+uint32_t loader_version() {
+    auto enumerate = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
+    uint32_t version = VK_API_VERSION_1_0;
+    if (!enumerate || enumerate(&version) != VK_SUCCESS) return VK_API_VERSION_1_0;
+    return version;
+}
+
+bool choose_device(NjFsr2 &c, VkPhysicalDevice physical, const char *&why) {
     VkPhysicalDeviceSubgroupProperties subgroup = {};
     subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
     VkPhysicalDeviceProperties2 props = {};
     props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     props.pNext = &subgroup;
     vkGetPhysicalDeviceProperties2(physical, &props);
-    if (props.properties.apiVersion < VK_API_VERSION_1_2 ||
-        c.output.width > props.properties.limits.maxImageDimension2D ||
+    /* The FSR2 shaders target Vulkan 1.1 (tools/build_fsr2_sdk.py compiles
+     * and validates them with --target-env vulkan1.1).  Vulkan 1.2 is
+     * preferred because the feature promotion is cleaner, but a 1.1 driver
+     * works when it carries the same features through extensions. */
+    if (props.properties.apiVersion < VK_API_VERSION_1_1) {
+        why = "No compatible Vulkan device: driver does not support Vulkan 1.1";
+        return false;
+    }
+    if (c.output.width > props.properties.limits.maxImageDimension2D ||
         c.output.height > props.properties.limits.maxImageDimension2D ||
-        !(subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT)) return false;
+        !(subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT)) {
+        why = "No compatible Vulkan device: no compute stage / image too large";
+        return false;
+    }
+    bool wants12 = props.properties.apiVersion >= VK_API_VERSION_1_2 && !force_vulkan11();
     VkSubgroupFeatureFlags needed = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_QUAD_BIT;
     if ((subgroup.supportedOperations & needed) != needed ||
         props.properties.limits.maxComputeWorkGroupInvocations < 256 ||
-        props.properties.limits.maxComputeWorkGroupSize[0] < 256) return false;
+        props.properties.limits.maxComputeWorkGroupSize[0] < 256) {
+        why = "No compatible Vulkan device: compute needs basic+quad subgroups and 256 threads";
+        return false;
+    }
     uint32_t num_extensions = 0;
-    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &num_extensions, nullptr) != VK_SUCCESS) return false;
+    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &num_extensions, nullptr) != VK_SUCCESS) {
+        why = "No compatible Vulkan device: cannot enumerate extensions";
+        return false;
+    }
     std::unique_ptr<VkExtensionProperties[]> ext(new(std::nothrow) VkExtensionProperties[num_extensions]);
-    if (!ext || vkEnumerateDeviceExtensionProperties(physical, nullptr, &num_extensions, ext.get()) != VK_SUCCESS) return false;
+    if (!ext || vkEnumerateDeviceExtensionProperties(physical, nullptr, &num_extensions, ext.get()) != VK_SUCCESS) {
+        why = "No compatible Vulkan device: cannot enumerate extensions";
+        return false;
+    }
     bool size_control = false;
+    bool float16_ext = false;
     const char *extensions[2];
     uint32_t extension_count = 0;
     for (uint32_t i = 0; i < num_extensions; i++) {
@@ -75,34 +150,64 @@ bool choose_device(NjFsr2 &c, VkPhysicalDevice physical) {
             size_control = true;
             extensions[extension_count++] = name;
         } else if (!std::strcmp(name, VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) {
+            float16_ext = true;
             extensions[extension_count++] = name;
         }
     }
     VkPhysicalDeviceSubgroupSizeControlFeaturesEXT sizes = {};
-    sizes.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT;
+    if (size_control) sizes.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT;
     VkPhysicalDeviceVulkan12Features v12 = {};
-    v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    v12.pNext = size_control ? &sizes : nullptr;
+    VkPhysicalDeviceShaderFloat16Int8Features f16 = {};
     VkPhysicalDeviceFeatures2 features = {};
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    features.pNext = &v12;
+    if (wants12) {
+        v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        v12.pNext = size_control ? &sizes : nullptr;
+        features.pNext = &v12;
+    } else if (float16_ext) {
+        f16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+        f16.pNext = size_control ? &sizes : nullptr;
+        features.pNext = &f16;
+    } else if (size_control) {
+        features.pNext = &sizes;
+    }
     vkGetPhysicalDeviceFeatures2(physical, &features);
-    if (!features.features.shaderStorageImageExtendedFormats || !features.features.shaderStorageImageWriteWithoutFormat) return false;
+    if (!features.features.shaderStorageImageExtendedFormats ||
+        !features.features.shaderStorageImageWriteWithoutFormat) {
+        why = "No compatible Vulkan device: storage image formats unsupported";
+        return false;
+    }
     VkPhysicalDeviceVulkan12Features enable = {};
-    enable.sType = v12.sType;
-    enable.shaderFloat16 = v12.shaderFloat16;
-    enable.shaderSubgroupExtendedTypes = v12.shaderSubgroupExtendedTypes;
-    enable.pNext = v12.pNext;
+    VkPhysicalDeviceShaderFloat16Int8Features enable16 = {};
+    void *next = nullptr;
+    if (wants12) {
+        enable.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        enable.shaderFloat16 = v12.shaderFloat16;
+        enable.shaderSubgroupExtendedTypes = v12.shaderSubgroupExtendedTypes;
+        enable.pNext = size_control ? &sizes : nullptr;
+        next = &enable;
+    } else if (float16_ext) {
+        enable16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+        enable16.shaderFloat16 = f16.shaderFloat16;
+        enable16.pNext = size_control ? &sizes : nullptr;
+        next = &enable16;
+    } else if (size_control) {
+        next = &sizes;
+    }
     uint32_t n = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &n, nullptr);
     std::unique_ptr<VkQueueFamilyProperties[]> families(new(std::nothrow) VkQueueFamilyProperties[n]);
-    if (!families) return false;
+    if (!families) {
+        why = "No compatible Vulkan device: cannot enumerate queues";
+        return false;
+    }
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &n, families.get());
     for (uint32_t i = 0; i < n; i++) {
         if (!(families[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) continue;
         VkPhysicalDeviceFeatures required = {};
         required.shaderStorageImageExtendedFormats = VK_TRUE;
         required.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+        required.shaderInt16 = features.features.shaderInt16;
         float priority = 1;
         VkDeviceQueueCreateInfo qi = {};
         qi.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -114,16 +219,21 @@ bool choose_device(NjFsr2 &c, VkPhysicalDevice physical) {
         di.queueCreateInfoCount = 1;
         di.pQueueCreateInfos = &qi;
         di.pEnabledFeatures = &required;
-        di.pNext = &enable;
+        di.pNext = next;
         di.enabledExtensionCount = extension_count;
         di.ppEnabledExtensionNames = extensions;
-        required.shaderInt16 = features.features.shaderInt16;
         if (vkCreateDevice(physical, &di, nullptr, &c.vk.device) != VK_SUCCESS) continue;
         c.vk.physical = physical;
         c.vk.queue_family = i;
         vkGetDeviceQueue(c.vk.device, i, 0, &c.vk.queue);
+        trace("FSR2: Vulkan %s device (api %u.%u, fp16 %s)\n",
+              wants12 ? "1.2" : "1.1 fallback",
+              VK_VERSION_MAJOR(props.properties.apiVersion),
+              VK_VERSION_MINOR(props.properties.apiVersion),
+              (wants12 ? v12.shaderFloat16 : f16.shaderFloat16) ? "on" : "off");
         return true;
     }
+    why = "No compatible Vulkan device: no compute queue family";
     return false;
 }
 
@@ -131,7 +241,12 @@ bool init(NjFsr2 &c, Error err) {
     VkApplicationInfo app = {};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "nano_j2me FSR2";
-    app.apiVersion = VK_API_VERSION_1_2;
+    /* Vulkan 1.1 instances are enough to query the 1.1 properties and to
+     * create a 1.2 device (the feature structs are device level), so ask the
+     * loader for the lowest version that keeps the old drivers happy. */
+    uint32_t loader = loader_version();
+    if (loader < VK_API_VERSION_1_1) return err.fail("No compatible Vulkan loader (needs 1.1)");
+    app.apiVersion = loader < VK_API_VERSION_1_2 ? loader : VK_API_VERSION_1_2;
     VkInstanceCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     info.pApplicationInfo = &app;
@@ -141,8 +256,9 @@ bool init(NjFsr2 &c, Error err) {
     std::unique_ptr<VkPhysicalDevice[]> devices(new(std::nothrow) VkPhysicalDevice[n]);
     if (!devices) return err.fail("No memory for device enumeration");
     CHECK_RESULT(vkEnumeratePhysicalDevices(c.vk.instance, &n, devices.get()));
-    for (uint32_t i = 0; i < n && !c.vk.device; i++) choose_device(c, devices[i]);
-    if (!c.vk.device) return err.fail("No compatible Vulkan 1.2 compute device");
+    const char *why = "No compatible Vulkan compute device";
+    for (uint32_t i = 0; i < n && !c.vk.device; i++) choose_device(c, devices[i], why);
+    if (!c.vk.device) return err.fail(why);
     VkCommandPoolCreateInfo pi = {};
     pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
