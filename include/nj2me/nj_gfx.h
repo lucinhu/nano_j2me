@@ -284,6 +284,12 @@ typedef struct nj_render_mirror {
      * the pure software path. */
     int (*sync)(void *ud, nj_surface *target);
     void *sync_ud;
+    /* Set while `target` holds the final, CPU-authored copy of the frame.
+     * The CPU rasteriser (FSR2 temporal capture, its software fallback and
+     * Sprite3D) writes the physical pixels directly; a resident backend must
+     * then not export its stale GPU copy over them. The next GPU batch clears
+     * the flag before it imports the pixels it needs. */
+    int cpu_final;
 } nj_render_mirror;
 
 struct nj_gfx_accel;

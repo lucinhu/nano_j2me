@@ -16496,6 +16496,8 @@ static int jr_hd_sync(m3g_jr *r)
 {
     nj_render_mirror *m;
     if (!r->sw.surf || !(m = nj_midp_hd_target(r->vm, r->sw.surf)) || !m->sync) return 1;
+    /* The CPU owns the pixels: exporting now would overwrite its frame. */
+    if (m->cpu_final) return 1;
     return m->sync(m->sync_ud, m->target) ? 1 : 0;
 }
 
@@ -16503,10 +16505,14 @@ static int jr_hd_mesh(m3g_jr *r)
 {
     m3g_jr hd;
     if (jr_hd_target(r, &hd)) {
+        nj_render_mirror *mirror = nj_midp_hd_target(r->vm, r->sw.surf);
         /* hd is a copy that walks the physical target, so its triangle counter
          * starts at the logical count and must be folded back: --stats and the
          * HD triangle counter used to report only logical raster work. */
         nj_u4 base = r->drawn;
+        /* A frame starts with the GPU copy authoritative; only the CPU
+         * rasteriser paths below hand the pixels to the CPU. */
+        if (mirror) mirror->cpu_final = 0;
 #if NJ_ENABLE_FSR2
         /* Only a real temporal capture needs the queued batch committed first;
          * flushing for every HD pass would defeat the journal batching. */
@@ -16516,6 +16522,7 @@ static int jr_hd_mesh(m3g_jr *r)
          * binding falls back, draw it through the configured HD backend. */
         if (hd.hd_temporal) {
             jr_draw_walk(&hd);
+            if (mirror) mirror->cpu_final = 1;
             r->drawn += hd.drawn - base;
             return 1;
         }
@@ -16529,6 +16536,7 @@ static int jr_hd_mesh(m3g_jr *r)
         jr_hd_flush_queued(r);
         jr_hd_sync(r);
         jr_draw_walk(&hd);
+        if (mirror) mirror->cpu_final = 1;
         r->drawn += hd.drawn - base;
         return 1;
     }
@@ -16810,6 +16818,12 @@ static nj_u4 jr_sprite(nj_vm *vm, nj_ref self, nj_ref sprite, nj_ref world,
             jr_hd_sync(&r);
             jr_triangle_v(&hd, &v[0], &v[1], &v[2]);
             jr_triangle_v(&hd, &v[0], &v[2], &v[3]);
+            /* The sprite now owns the pixels on top of the exported GPU
+               frame; the presenter must show this copy, not the GPU one. */
+            {
+                nj_render_mirror *mirror = nj_midp_hd_target(vm, r.sw.surf);
+                if (mirror) mirror->cpu_final = 1;
+            }
         }
     }
     jr_triangle_v(&r, &v[0], &v[1], &v[2]);

@@ -125,6 +125,7 @@ static void hd_bind(hd_entry *e, struct nj_hd_store *store, const nj_surface *s,
     e->mirror.lookup = hd_lookup;
     e->mirror.sync = NULL;
     e->mirror.sync_ud = NULL;
+    e->mirror.cpu_final = 0;
 }
 
 static void hd_quality(nj_vm *vm, int scale, int aa, const char *reason)
@@ -224,10 +225,12 @@ nj_render_mirror *nj_midp_hd_target(nj_vm *vm, const nj_surface *s)
     }
     e->mirror.smooth_assets = vm->render_quality.smooth_assets;
     /* A resident GPU backend keeps the physical target up to date; it must be
-       asked before the CPU draws on it. */
-    /* FSR2 renders the HD target on the CPU (temporal mesh walk), so a GPU
-     * resident copy must not take part in that pipeline. */
-    e->mirror.sync = vm->port && !vm->render_quality.fsr2 ? vm->port->hd_mirror_sync : NULL;
+       asked before the CPU draws on it.  FSR2 can hand the frame to the CPU
+       rasteriser, but it is only a request: when the temporal capture is
+       unavailable the GPU path runs instead and still has to export.  The
+       `cpu_final` flag, set by the rasteriser itself, decides which copy the
+       presenter may show. */
+    e->mirror.sync = vm->port ? vm->port->hd_mirror_sync : NULL;
     e->mirror.sync_ud = e->mirror.sync ? vm->port->hd_mirror_sync_ud : NULL;
     if (!e->valid) hd_seed(e, s);
     return &e->mirror;
@@ -284,8 +287,10 @@ static int hd_present_frame(nj_vm *vm, nj_render_mirror *mirror)
     const nj_surface *frame;
     if (!mirror || !mirror->target) return 0;
     /* A GPU presenter reads the physical target itself; a CPU resolve or a
-     * software presenter still needs the pixels exported first. */
-    if (!(vm->port->hd_present_gpu && vm->render_quality.ssaa != 2) &&
+     * software presenter still needs the pixels exported first.  When the
+     * target already holds the CPU-authored frame, exporting would replace it
+     * with the stale GPU copy. */
+    if (!mirror->cpu_final && !(vm->port->hd_present_gpu && vm->render_quality.ssaa != 2) &&
         mirror->sync && !mirror->sync(mirror->sync_ud, mirror->target))
         return 0;
     frame = mirror->target;

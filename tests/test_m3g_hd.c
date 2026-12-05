@@ -464,7 +464,51 @@ static void check_queue(nj_vm *vm, nj_port *port, canvas *c)
     port->gfx_triangles= NULL;
     port->gfx_triangles_list= NULL;
 }
+
 #endif
+
+static int sync_calls, present_calls;
+static int fake_mirror_sync(void *ud, nj_surface *target)
+{
+    (void)ud; (void)target; ++sync_calls;
+    return 1;
+}
+static void fake_display_hd(void *ud, const nj_surface *frame)
+{
+    (void)ud; (void)frame; ++present_calls;
+}
+
+/* Requesting an FSR2 capture used to remove the resident export hook outright.
+ * The request is not a promise: when the temporal path cannot run the GPU
+ * frame still has to be exported, or the presenter shows a stale CPU copy.
+ * The `cpu_final` flag then protects a frame the CPU rasteriser authored. */
+static void check_mirror_sync(nj_vm *vm, nj_port *port)
+{
+    nj_render_mirror *mirror;
+    const nj_surface *screen = nj_midp_screen(vm);
+    port->display_hd = fake_display_hd;
+    port->hd_mirror_sync = fake_mirror_sync;
+    port->hd_mirror_sync_ud = NULL;
+    vm->render_quality.fsr2 = 1;
+    mirror = screen ? nj_midp_hd_target(vm, screen) : NULL;
+    check(mirror && mirror->sync == fake_mirror_sync,
+          "a requested FSR2 capture keeps the resident HD export hook");
+    if (mirror) {
+        vm->render_quality.fsr2 = 0;
+        sync_calls = present_calls = 0;
+        mirror->cpu_final = 1;
+        check(nj_midp_hd_present(vm) && sync_calls == 0 && present_calls == 1,
+              "a CPU-authored frame is presented without being overwritten");
+        mirror->cpu_final = 0;
+        check(nj_midp_hd_present(vm) && sync_calls == 1 && present_calls == 2,
+              "a GPU frame is exported before it is presented");
+        mirror->cpu_final = 0;
+    }
+    vm->render_quality.fsr2 = 0;
+    port->display_hd = NULL;
+    port->hd_mirror_sync = NULL;
+    port->hd_mirror_sync_ud = NULL;
+}
 
 static void check_weak_depth(nj_vm *vm, canvas *c)
 {
@@ -560,6 +604,7 @@ int main(int argc, char **argv)
         release(vm,&small);
     }
     vm->render_quality.scale=2; vm->render_quality.ssaa=1;
+    check_mirror_sync(vm,&port);
 #if NJ_ENABLE_GFX_ACCEL
     check_physical(vm,&port,&c,&ref,baseline,logical_z,&backend);
 #endif
