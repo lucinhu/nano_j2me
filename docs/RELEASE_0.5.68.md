@@ -34,6 +34,19 @@ material 用的是整图尺寸，纹理坐标又按整图偏移，于是着色�
 坐标覆盖整个矩形 `[0, 1]`，着色器 clamp 后只在块内采样。`resident_image()`
 固定使用最近邻过滤（208），不会采到矩形外的相邻像素。
 
+## 缺陷三：1x 倍率 + Vulkan 时画面黑屏、CPU 空转
+
+安卓上打开「Vulkan 3D 面片渲染」但高清倍率保持 1x（未开超采样）时，Vulkan
+交换链占住了窗口，而 1x 引擎走的是软件 `display_present()`，每帧
+`ANativeWindow_lock` 都失败、失败又不等待，循环约每秒 2.4 万次空转，屏幕上没有
+画面（logcat 刷 `BufferQueueProducer: connect: already connected`）。
+
+修复：只有真正会产出高清帧（`render_scale > 1` 或 SSAA 2）时才挂上 Vulkan
+呈现器，1x 继续走软件呈现；三角形渲染路径不变（1x 仍是 Vulkan 单包面片）。
+另加 `debug.nj2me.vk_allow_cpu` 开关，便于在模拟器的 CPU Vulkan 设备上验证。
+AVD 实测：1x 修复后正常出画面、呈现调用 0 次、无空转；2x/1x+SSAA 交换链呈现
+与画面均正常，旋转后仍稳定。
+
 ## 验证
 
 - `Doom3D` 3x 常驻、400 帧、`--deterministic --dump-every 60`：修复前第二次运行
