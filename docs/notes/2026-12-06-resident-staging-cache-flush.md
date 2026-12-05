@@ -57,3 +57,14 @@ coherent memory was measured as a fix but is 10-13x slower on the CPU side
   measurable.
 - Suites: canonical 229/229, software 218/218, `tools/check_android_java.sh`
   33/33, `tools/check_no_statics.sh` clean.
+
+## The journal path had the same bug
+
+The multi-packet journal (`NJ_VK_SESSION=1`) was also found to be
+non-deterministic in the 8x verification runs of 0.5.64-0.5.67: three runs of
+`Doom3D`, 8x, 400 frames, `--deterministic --dump-every 60` produced different
+checksums.  That is the same staging cache-maintenance bug through the journal
+list import/export path.  With this fix the same three runs are byte-identical
+at every dumped frame (frames 60-360), so the journal path no longer needs the
+"unreproducible pixels" warning; it remains opt-in because it is slower than
+the single-packet path.

@@ -1903,15 +1903,17 @@ int nj_vk_renderer_attach(nj_port *port) {
     port->gfx_hd_triangles = port->gfx_triangles = nj_vk_renderer_triangles;
     port->gfx_hd_triangles_ud = port->gfx_triangles_ud = r;
     /* The default is the exact single-packet path with the journal off.  A
-     * multi-packet list transaction produced unreproducible pixels at 1x and
-     * 8x even when the recorded packet stream and the imported colour/depth
-     * were bit-identical, and it was slower than the single-packet path.
+     * multi-packet list transaction used to produce unreproducible pixels at
+     * 1x and 8x even though the recorded packet stream and the imported
+     * colour/depth were bit-identical: the staging buffer's dirty cache lines
+     * survived the export invalidate (see nj_vk_renderer_mirror_export).  That
+     * is fixed, so the journal path is deterministic now, but it is still
+     * slower than the single-packet path and stays off by default.
      *
      * The persistent session path is the remaining lever on the 8x colour and
      * depth round trip: it keeps the attachments resident across submissions
      * and pays import/export once per session instead of once per packet. It
-     * is still opt-in (NJ_VK_SESSION=1) until the deterministic gates and the
-     * timing comparison clear it. */
+     * is still opt-in (NJ_VK_SESSION=1) until the timing comparison clears it. */
     port->gfx_triangles_list = NULL;
     port->gfx_triangles_list_ud = NULL;
     port->gfx_hd_journal = 0;
