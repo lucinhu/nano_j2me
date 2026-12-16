@@ -142,12 +142,14 @@ static int fc_resolve(nj_vm *vm, const char *url, char *out, nj_size cap)
     if (!root || !url || !out || cap < 2u) {
         return -1;
     }
-    /* Only "file:///root/..." is addressable.  Anything else is refused rather
-     * than guessed at. */
-    if (strncmp(url, "file:///root", 12u) != 0) {
+    /* Accept both "file:///root/..." and "file://localhost/root/...". */
+    if (strncmp(url, "file:///root", 12u) == 0) {
+        p = url + 12;
+    } else if (strncmp(url, "file://localhost/root", 21u) == 0) {
+        p = url + 21;
+    } else {
         return -1;
     }
-    p = url + 12;
     if (*p == '/') {
         p++;
     }
@@ -205,9 +207,10 @@ static int fc_resolve(nj_vm *vm, const char *url, char *out, nj_size cap)
     return 0;
 }
 
-static int fc_stat(const char *path, int *is_dir, nj_u4 *size, nj_s8 *mtime)
+static int fc_stat(nj_vm *vm, const char *path, int *is_dir, nj_u4 *size, nj_s8 *mtime)
 {
 #if NJ_USE_LIBC && defined(_WIN32)
+    NJ_UNUSED(vm);
     nj_win32_file_info info;
     if (!nj_win32_stat(path, &info)) {
         return 0;
@@ -217,6 +220,7 @@ static int fc_stat(const char *path, int *is_dir, nj_u4 *size, nj_s8 *mtime)
     if (mtime)   { *mtime = (nj_s8)info.mtime_ms; }
     return 1;
 #elif NJ_USE_LIBC
+    NJ_UNUSED(vm);
     struct stat st;
     if (stat(path, &st) != 0) {
         return 0;
@@ -226,7 +230,36 @@ static int fc_stat(const char *path, int *is_dir, nj_u4 *size, nj_s8 *mtime)
     if (mtime)   { *mtime = (nj_s8)st.st_mtime * 1000; }
     return 1;
 #else
-    NJ_UNUSED(path); NJ_UNUSED(is_dir); NJ_UNUSED(size); NJ_UNUSED(mtime);
+    if (!vm || !vm->port || !path || !path[0]) {
+        return 0;
+    }
+    if (vm->port->dir_open && vm->port->dir_close) {
+        void *h = NULL;
+        if (vm->port->dir_open(vm->port->ud, path, &h) == 0) {
+            vm->port->dir_close(vm->port->ud, h);
+            if (is_dir) { *is_dir = 1; }
+            if (size)   { *size = 0u; }
+            if (mtime)  { *mtime = 0; }
+            return 1;
+        }
+    }
+    if (vm->port->file_open && vm->port->file_close) {
+        nj_file f;
+        if (vm->port->file_open(vm->port->ud, path, "rb", &f) == NJ_OK) {
+            nj_u4 sz = f.size;
+            vm->port->file_close(vm->port->ud, &f);
+            if (is_dir) { *is_dir = 0; }
+            if (size)   { *size = sz; }
+            if (mtime)  { *mtime = 0; }
+            return 1;
+        }
+    }
+    if (vm->port->file_exists && vm->port->file_exists(vm->port->ud, path)) {
+        if (is_dir) { *is_dir = 0; }
+        if (size)   { *size = 0u; }
+        if (mtime)  { *mtime = 0; }
+        return 1;
+    }
     return 0;
 #endif
 }
@@ -298,8 +331,14 @@ static void fc_path_of(const nj_u2 *c, int n, nj_u2 *out, int *out_n)
         i++;                                /* the ':' itself, or the "///"
                                              * is copied as part of the path */
     }
-    while (i < n && c[i] == (nj_u2)'/') {   /* "///"  */
+    while (i < n && c[i] == (nj_u2)'/') {   /* "///" or "//" */
         i++;
+    }
+    if (i + 10 <= n &&
+        c[i+0]=='l' && c[i+1]=='o' && c[i+2]=='c' && c[i+3]=='a' &&
+        c[i+4]=='l' && c[i+5]=='h' && c[i+6]=='o' && c[i+7]=='s' &&
+        c[i+8]=='t' && c[i+9]=='/') {
+        i += 10;                            /* optional "localhost/" host */
     }
     while (i < n && c[i] != (nj_u2)'/') {   /* the authority, e.g. "root" */
         i++;
@@ -356,7 +395,7 @@ NJFN(fc_getName)
         }
         if (nj_string_to_utf8(url, path, (int)sizeof(path)) > 0 &&
             fc_resolve(vm, path, host, sizeof(host)) == 0 &&
-            fc_stat(host, &d, NULL, NULL)) {
+            fc_stat(vm, host, &d, NULL, NULL)) {
             is_dir = d;
         }
     }
@@ -398,7 +437,7 @@ NJFN(fc_exists)
     {
         char host[NJ_FC_PATHMAX];
         ret->i = (fc_resolve(vm, path, host, sizeof(host)) == 0 &&
-                  fc_stat(host, NULL, NULL, NULL)) ? 1 : 0;
+                  fc_stat(vm, host, NULL, NULL, NULL)) ? 1 : 0;
     }
     return NJ_OK;
 }
@@ -420,7 +459,7 @@ NJFN(fc_isDirectory)
         fc_resolve(vm, path, host, sizeof(host)) != 0) {
         return nj_throw(vm, "java/io/IOException", "path is not accessible");
     }
-    (void)fc_stat(host, &is_dir, NULL, NULL);
+    (void)fc_stat(vm, host, &is_dir, NULL, NULL);
     ret->i = is_dir;
     return NJ_OK;
 }
@@ -439,7 +478,7 @@ NJFN(fc_fileSize)
     }
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
-        !fc_stat(host, &is_dir, &size, NULL)) {
+        !fc_stat(vm, host, &is_dir, &size, NULL)) {
         /* JSR 75: -1 when the target does not exist or is not accessible.
          * Throwing here made a missing file indistinguishable from a real
          * I/O error and forced callers to catch where the API promises a
@@ -482,7 +521,7 @@ static nj_s8 fc_dir_size_walk(nj_vm *vm, const char *host, int include_hidden,
         child[n++] = '/';
         { nj_size k = 0; while (name[k] && n + 1u < sizeof(child)) child[n++] = name[k++]; }
         child[n] = '\0';
-        if (!fc_stat(child, &cdir, &size, NULL)) continue;
+        if (!fc_stat(vm, child, &cdir, &size, NULL)) continue;
         if (cdir) {
             nj_s8 sub = fc_dir_size_walk(vm, child, include_hidden, depth + 1);
             if (sub > 0) total += sub;
@@ -509,7 +548,7 @@ NJFN(fc_directorySize)
     if (st != NJ_OK) return st;
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
-        !fc_stat(host, &is_dir, NULL, NULL))
+        !fc_stat(vm, host, &is_dir, NULL, NULL))
         return nj_throw(vm, "java/io/IOException", "directorySize on a missing path");
     if (!is_dir)
         return nj_throw(vm, "java/io/IOException", "directorySize on a file");
@@ -575,7 +614,7 @@ NJFN(fc_lastModified)
     }
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
-        !fc_stat(host, NULL, NULL, &mt)) {
+        !fc_stat(vm, host, NULL, NULL, &mt)) {
         /* JSR 75: 0L when there is no time to report (missing target, I/O
          * error, or a host that does not track modification times). */
         ret->j = 0;
@@ -602,7 +641,7 @@ static nj_status fc_permissions(nj_vm *vm, nj_value *args, nj_value *ret,
     url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
-        !fc_stat(host, &is_dir, NULL, NULL)) {
+        !fc_stat(vm, host, &is_dir, NULL, NULL)) {
         ret->i = 0;
         return NJ_OK;
     }
@@ -677,7 +716,7 @@ NJFN(fc_openInputStream)
         fc_resolve(vm, path, host, sizeof(host)) != 0) {
         return nj_throw(vm, "java/io/IOException", "path is not accessible");
     }
-    if (fc_stat(host, &is_dir, NULL, NULL) && is_dir) {
+    if (fc_stat(vm, host, &is_dir, NULL, NULL) && is_dir) {
         return nj_throw(vm, "java/io/IOException", "cannot read a directory");
     }
     /* FileConnection owns sandbox resolution; the stream only retains this
@@ -766,7 +805,7 @@ NJFN(fc_openOutputStream_offset)
     if (fget_int(vm, NJ_THIS(args), F_CLOSED, "Z")) return fc_throw_closed(vm);
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
-        !fc_stat(host, &is_dir, &size, NULL) || is_dir) {
+        !fc_stat(vm, host, &is_dir, &size, NULL) || is_dir) {
         return nj_throw(vm, "java/io/IOException", "cannot open the file");
     }
     if (offset > size) offset = size;
@@ -993,7 +1032,7 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
     }
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
-        !fc_stat(host, &is_dir, NULL, NULL)) {
+        !fc_stat(vm, host, &is_dir, NULL, NULL)) {
         return nj_throw(vm, "java/io/IOException", "cannot list");
     }
     if (!is_dir) {
@@ -1077,7 +1116,7 @@ NJFN(fc_create)
         fc_resolve(vm, path, host, sizeof(host)) != 0) {
         return nj_throw(vm, "java/io/IOException", "path is not accessible");
     }
-    if (fc_stat(host, NULL, NULL, NULL)) {
+    if (fc_stat(vm, host, NULL, NULL, NULL)) {
         return nj_throw(vm, "java/io/IOException", "already exists");
     }
 #if NJ_USE_LIBC && defined(_WIN32)
@@ -1099,7 +1138,14 @@ NJFN(fc_create)
         return NJ_OK;
     }
 #else
-    return nj_throw(vm, "java/io/IOException", "needs a hosted C library");
+    if (vm->port && vm->port->file_open && vm->port->file_close) {
+        nj_file f;
+        if (vm->port->file_open(vm->port->ud, host, "wb", &f) == NJ_OK) {
+            vm->port->file_close(vm->port->ud, &f);
+            return NJ_OK;
+        }
+    }
+    return nj_throw(vm, "java/io/IOException", "cannot create");
 #endif
 }
 
@@ -1158,7 +1204,7 @@ NJFN(fc_rename)
     }
     if (nj_string_to_utf8(url, old_url, (int)sizeof(old_url)) <= 0 ||
         fc_resolve(vm, old_url, old_host, sizeof(old_host)) != 0 ||
-        !fc_stat(old_host, &is_dir, NULL, NULL)) {
+        !fc_stat(vm, old_host, &is_dir, NULL, NULL)) {
         return nj_throw(vm, "java/io/IOException", "cannot rename the file");
     }
     end = strlen(old_url);
@@ -1174,7 +1220,7 @@ NJFN(fc_rename)
     if (is_dir) new_url[prefix + n++] = '/';
     new_url[prefix + n] = '\0';
     if (fc_resolve(vm, new_url, new_host, sizeof(new_host)) != 0 ||
-        fc_stat(new_host, NULL, NULL, NULL)) {
+        fc_stat(vm, new_host, NULL, NULL, NULL)) {
         return nj_throw(vm, "java/io/IOException", "rename target is not available");
     }
     updated = nj_string_new(vm, new_url);
@@ -1221,7 +1267,11 @@ NJFN(fc_delete)
     }
     return NJ_OK;
 #else
-    return nj_throw(vm, "java/io/IOException", "needs a hosted C library");
+    if (vm->port && vm->port->file_remove &&
+        vm->port->file_remove(vm->port->ud, host) == NJ_OK) {
+        return NJ_OK;
+    }
+    return nj_throw(vm, "java/io/IOException", "cannot delete");
 #endif
 }
 
@@ -1298,7 +1348,7 @@ nj_ref nj_fc_new(nj_vm *vm, const char *url)
     fset_ref(vm, o, F_URL, "Ljava/lang/String;", nj_string_new(vm, url));
     fset_int(vm, o, F_CLOSED, "Z", 0);
     fset_int(vm, o, F_MODE, "I", 3);
-    (void)fc_stat(host, &is_dir, NULL, NULL);
+    (void)fc_stat(vm, host, &is_dir, NULL, NULL);
     fset_int(vm, o, F_ISDIR, "Z", is_dir);
     return o;
 }

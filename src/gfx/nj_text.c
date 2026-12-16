@@ -172,6 +172,60 @@ static void blit_glyph(nj_gfx *g, const glyph *gl,
         return;
     }
 
+    if (!g->use_xor && !g->mirror
+#if NJ_ENABLE_GFX_ACCEL
+        && !g->accel
+#endif
+        && g->surf && g->surf->pixels
+        && (g->blend != NJ_BLEND_SRC_OVER || (g->color >> 24) == 255u)) {
+        int bpp = g->surf->format == NJ_PIXFMT_RGB565 ? 2 :
+                  (g->surf->format == NJ_PIXFMT_ARGB8888 ? 4 : 0);
+        if (bpp != 0) {
+            int gx0 = pen_x + g->translate_x;
+            int gy0 = top + g->translate_y;
+            int gx1 = gx0 + gl->w;
+            int gy1 = gy0 + gl->h;
+            int cx0 = g->clip_x > 0 ? g->clip_x : 0;
+            int cy0 = g->clip_y > 0 ? g->clip_y : 0;
+            int cx1 = g->clip_x + g->clip_w;
+            int cy1 = g->clip_y + g->clip_h;
+            if (cx1 > g->surf->width)  cx1 = g->surf->width;
+            if (cy1 > g->surf->height) cy1 = g->surf->height;
+            if (gx0 > cx0) cx0 = gx0;
+            if (gy0 > cy0) cy0 = gy0;
+            if (gx1 < cx1) cx1 = gx1;
+            if (gy1 < cy1) cy1 = gy1;
+            if (cx0 < cx1 && cy0 < cy1) {
+                nj_u4 packed = nj_surface_format_color(g->surf->format, g->color);
+                int sx0 = cx0 - gx0;
+                int sx1 = cx1 - gx0;
+                for (int dy = cy0; dy < cy1; dy++) {
+                    int sy = dy - gy0;
+                    const nj_u1 *row = gl->bits + (nj_size)sy * (nj_size)row_bytes;
+                    nj_u1 *dp = (nj_u1 *)g->surf->pixels
+                              + (nj_size)dy * (nj_size)g->surf->stride;
+                    if (bpp == 2) {
+                        nj_u2 c16 = (nj_u2)packed;
+                        nj_u2 *d2 = (nj_u2 *)dp + cx0;
+                        for (int sx = sx0, dx = 0; sx < sx1; sx++, dx++) {
+                            if ((row[sx >> 3] >> (7 - (sx & 7))) & 1u) {
+                                d2[dx] = c16;
+                            }
+                        }
+                    } else {
+                        nj_u4 *d4 = (nj_u4 *)dp + cx0;
+                        for (int sx = sx0, dx = 0; sx < sx1; sx++, dx++) {
+                            if ((row[sx >> 3] >> (7 - (sx & 7))) & 1u) {
+                                d4[dx] = packed;
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+    }
+
     for (y = 0; y < gl->h; y++) {
         const nj_u1 *row = gl->bits + (nj_size)y * row_bytes;
         int x = 0;

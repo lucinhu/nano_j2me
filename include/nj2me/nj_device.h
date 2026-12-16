@@ -47,7 +47,7 @@
 extern "C" {
 #endif
 
-typedef struct nj_vm nj_vm;
+/* nj_vm forward-declared by nj_types.h */
 
 /* One System.getProperty() entry.  Both strings are borrowed, never freed. */
 typedef struct nj_device_prop {

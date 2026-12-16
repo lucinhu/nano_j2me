@@ -373,64 +373,73 @@ static nj_ref mk_tile_atlas(nj_vm *vm)
     return img;
 }
 
-static nj_u4 *img_px(nj_vm *vm, nj_ref img)
+static int img_surface(nj_vm *vm, nj_ref img, nj_surface *s)
 {
-    return nj_midp_image_pixels(vm, img);
+    nj_image view;
+
+    if (!nj_midp_image_view(vm, img, &view)) {
+        return 0;
+    }
+    memset(s, 0, sizeof(*s));
+    s->pixels = view.pixels;
+    s->width = view.width;
+    s->height = view.height;
+    s->format = view.format;
+    s->bpp = view.format == NJ_PIXFMT_RGB565 ? 2 : 4;
+    s->stride = s->width * s->bpp;
+    return 1;
 }
 
 static nj_u4 px_at(nj_vm *vm, nj_ref img, int x, int y)
 {
-    nj_u4 *p = img_px(vm, img);
-    int w = 0, h = 0;
+    nj_surface s;
 
-    if (!p || !nj_midp_image_size(vm, img, &w, &h)) {
+    if (!img_surface(vm, img, &s)) {
         return 0u;
     }
-    if (x < 0 || y < 0 || x >= w || y >= h) {
-        return 0u;
-    }
-    return p[(nj_size)y * w + x];
+    return nj_surface_get(&s, x, y);
 }
 
 static void px_set(nj_vm *vm, nj_ref img, int x, int y, nj_u4 argb)
 {
-    nj_u4 *p = img_px(vm, img);
-    int w = 0, h = 0;
+    nj_surface s;
 
-    if (!p || !nj_midp_image_size(vm, img, &w, &h)) {
+    if (!img_surface(vm, img, &s)) {
         return;
     }
-    if (x < 0 || y < 0 || x >= w || y >= h) {
-        return;
-    }
-    p[(nj_size)y * w + x] = argb;
+    nj_surface_set(&s, x, y, argb);
 }
 
 static void img_wipe(nj_vm *vm, nj_ref img, nj_u4 argb)
 {
-    nj_u4 *p = img_px(vm, img);
-    int w = 0, h = 0, i;
+    nj_surface s;
+    int x, y;
 
-    if (!p || !nj_midp_image_size(vm, img, &w, &h)) {
+    if (!img_surface(vm, img, &s)) {
         return;
     }
-    for (i = 0; i < w * h; i++) {
-        p[i] = argb;
+    for (y = 0; y < s.height; y++) {
+        for (x = 0; x < s.width; x++) {
+            nj_surface_set(&s, x, y, argb);
+        }
     }
 }
 
 /* Pixels that are neither the sentinel nor fully transparent. */
 static int count_painted(nj_vm *vm, nj_ref img)
 {
-    nj_u4 *p = img_px(vm, img);
-    int w = 0, h = 0, i, n = 0;
+    nj_surface s;
+    int x, y, n = 0;
 
-    if (!p || !nj_midp_image_size(vm, img, &w, &h)) {
+    if (!img_surface(vm, img, &s)) {
         return -1;
     }
-    for (i = 0; i < w * h; i++) {
-        if (p[i] != C_SENT && ((p[i] >> 24) & 0xFFu) != 0u) {
-            n++;
+    for (y = 0; y < s.height; y++) {
+        for (x = 0; x < s.width; x++) {
+            nj_u4 p = nj_surface_get(&s, x, y);
+            if (p != C_SENT && ((p >> 24) & 0xFFu) != 0u) {
+                n++;
+            }
         }
     }
     return n;

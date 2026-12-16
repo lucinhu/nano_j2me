@@ -322,8 +322,9 @@ int nj_gfx_mirror_context(const nj_gfx *g, nj_gfx *physical);
 void nj_gfx_set_accel(nj_gfx *g, const struct nj_gfx_accel *backend, void *ud);
 
 /* Initialize `g` for `surf`; clip becomes the whole surface, color black,
- * font = MEDIUM PLAIN. */
+ * font = MEDIUM PLAIN (or NULL for nj_gfx_init_nofont). */
 void nj_gfx_init(nj_gfx *g, nj_surface *surf);
+void nj_gfx_init_nofont(nj_gfx *g, nj_surface *surf);
 
 /* Coordinate helpers: user -> device. */
 int nj_gfx_dev_x(const nj_gfx *g, int x);

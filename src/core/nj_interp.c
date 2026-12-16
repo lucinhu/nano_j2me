@@ -56,6 +56,10 @@
 #  include <math.h>
 #endif
 
+typedef union { double d; nj_s8 j; } nj_dbl_bits;
+static inline double nj_j2d(nj_s8 j) { nj_dbl_bits u; u.j = j; return u.d; }
+static inline nj_s8  nj_d2j(double d) { nj_dbl_bits u; u.d = d; return u.j; }
+
 /* ------------------------------------------------------------------ */
 /* Exception unwinding                                                 */
 /* ------------------------------------------------------------------ */
@@ -158,6 +162,39 @@ static int interp_unwind(nj_vm *vm, nj_thread *th, nj_u4 throw_pc,
  * On return, `ret[0]` (and `ret[1]` for a wide return) holds the result.
  * NJ_ERR_TIMEOUT means the native blocked and already set the thread state.
  */
+static inline nj_status interp_frame_push_native(nj_vm *vm, nj_thread *th,
+                                                 nj_method *m, nj_value *argbase,
+                                                 nj_u2 total_slots)
+{
+    nj_frame *f;
+    nj_value *stk;
+    nj_u2 i;
+
+    if (th->nframes >= NJ_MAX_FRAMES) {
+        return nj_throw(vm, "java/lang/StackOverflowError", m->name);
+    }
+    stk = argbase + m->max_locals;
+    if (stk + m->max_stack + 4 > th->stack_end) {
+        return nj_throw(vm, "java/lang/StackOverflowError", m->name);
+    }
+    f = &th->frames[th->nframes++];
+    f->m = m;
+    f->pc = 0u;
+    f->locals = argbase;
+    f->stack = stk;
+    f->sp = stk;
+    f->stack_limit = stk + m->max_stack;
+    f->argbase = argbase;
+    f->total_slots = total_slots;
+    f->monitor = NULL;
+    f->is_native = 1u;
+    for (i = total_slots; i < m->max_locals; i++) {
+        argbase[i].j = 0;
+    }
+    th->top = stk + m->max_stack;
+    return NJ_OK;
+}
+
 nj_status nj_invoke_native(nj_vm *vm, nj_thread *th, nj_method *target,
                            nj_value *argbase, nj_u2 total, nj_value *ret)
 {
@@ -168,15 +205,18 @@ nj_status nj_invoke_native(nj_vm *vm, nj_thread *th, nj_method *target,
     vm->native_calls++;
 
     /*
-     * Clear BOTH slots completely.  `ret[0].bits = 0` only writes four of the
-     * eight bytes of an nj_value, so a native that returns without setting
-     * `ret` (every void method) would hand the caller an nj_value whose upper
-     * half is whatever was on the stack - which is a wild pointer the moment
-     * anything reads it as a reference.
+     * Clear return slots only as needed; wait: clear ret[0] for all non-void
+     * natives (and ret[1] for 64-bit returns) so uninitialized native returns
+     * cannot leak wild pointers.
      */
-    memset(ret, 0, 2u * sizeof(nj_value));
+    if (target->ret_ptype != NJ_PT_VOID) {
+        ret[0].j = 0;
+        if (target->ret_ptype == NJ_PT_LONG || target->ret_ptype == NJ_PT_DOUBLE) {
+            ret[1].j = 0;
+        }
+    }
 
-    st = nj_frame_push(vm, th, target, argbase, total);
+    st = interp_frame_push_native(vm, th, target, argbase, total);
     if (st != NJ_OK) {
         return st;
     }
@@ -346,8 +386,14 @@ static nj_status interp_invoke(nj_vm *vm, nj_thread *th, nj_method *target,
 /* ------------------------------------------------------------------ */
 /* multianewarray                                                      */
 /* ------------------------------------------------------------------ */
-static nj_ref interp_multianew(nj_vm *vm, nj_class *arr_cls,
-                               const nj_s4 *lens, int dims, int level)
+#if defined(__GNUC__)
+#define NJ_NOINLINE __attribute__((noinline))
+#else
+#define NJ_NOINLINE
+#endif
+
+static NJ_NOINLINE nj_ref interp_multianew(nj_vm *vm, nj_class *arr_cls,
+                                           const nj_s4 *lens, int dims, int level)
 {
     nj_u4 mark;
     nj_ref a;
@@ -380,6 +426,173 @@ static nj_ref interp_multianew(nj_vm *vm, nj_class *arr_cls,
     return a;
 }
 
+static NJ_NOINLINE nj_status interp_op_newarray(nj_vm *vm, nj_u1 atype, nj_s4 len,
+                                               nj_ref *out)
+{
+    const char *d = NULL;
+    nj_ref a;
+    if (len < 0) {
+        (void)nj_throw(vm, "java/lang/NegativeArraySizeException", NULL);
+        return NJ_ERR;
+    }
+    switch (atype) {
+    case 4:  d = "Z"; break;
+    case 5:  d = "C"; break;
+    case 6:  d = "F"; break;
+    case 7:  d = "D"; break;
+    case 8:  d = "B"; break;
+    case 9:  d = "S"; break;
+    case 10: d = "I"; break;
+    case 11: d = "J"; break;
+    default:
+        (void)nj_throw(vm, "java/lang/VerifyError", "bad newarray type");
+        return NJ_ERR;
+    }
+    a = nj_array_new_of(vm, d, (nj_u4)len);
+    if (!a) return NJ_ERR;
+    *out = a;
+    return NJ_OK;
+}
+
+static NJ_NOINLINE nj_status interp_op_anewarray(nj_vm *vm, nj_method *m,
+                                                nj_u2 idx, nj_s4 len, nj_ref *out)
+{
+    const char *cn = nj_cp_class_name(m->owner, idx);
+    char buf[288];
+    nj_u4 n = 0u;
+    nj_ref a;
+    if (len < 0) {
+        (void)nj_throw(vm, "java/lang/NegativeArraySizeException", NULL);
+        return NJ_ERR;
+    }
+    if (!cn) {
+        (void)nj_throw(vm, "java/lang/NoClassDefFoundError", NULL);
+        return NJ_ERR;
+    }
+    buf[n++] = '[';
+    if (cn[0] == '[') {
+        while (*cn && n + 1u < (nj_u4)sizeof(buf)) { buf[n++] = *cn++; }
+    } else {
+        buf[n++] = 'L';
+        while (*cn && n + 2u < (nj_u4)sizeof(buf)) { buf[n++] = *cn++; }
+        buf[n++] = ';';
+    }
+    buf[n] = '\0';
+    a = nj_array_new_of(vm, buf, (nj_u4)len);
+    if (!a) return NJ_ERR;
+    *out = a;
+    return NJ_OK;
+}
+
+static NJ_NOINLINE nj_status interp_op_typecheck(nj_vm *vm, nj_method *m,
+                                                 nj_u2 idx, nj_ref o,
+                                                 int is_cast, nj_s4 *res_out)
+{
+    const char *cn;
+    nj_class *c;
+    if (!nj_heap_owns_object_fast(vm, o)) {
+        (void)nj_throw(vm, "java/lang/VerifyError",
+                       is_cast ? "checkcast operand is not an object reference"
+                               : "instanceof operand is not an object reference");
+        return NJ_ERR;
+    }
+    cn = nj_cp_class_name(m->owner, idx);
+    c = cn ? nj_class_resolve(vm, cn) : NULL;
+    if (!c) {
+        (void)nj_throw(vm, "java/lang/NoClassDefFoundError", cn);
+        return NJ_ERR;
+    }
+    if (is_cast) {
+        if (!nj_class_is_assignable(o->cls, c)) {
+            (void)nj_throw(vm, "java/lang/ClassCastException", cn);
+            return NJ_ERR;
+        }
+        return NJ_OK;
+    }
+    *res_out = nj_class_is_assignable(o->cls, c) ? 1 : 0;
+    return NJ_OK;
+}
+
+static inline nj_s4 interp_read_s4(const nj_u1 *code, nj_u4 p)
+{
+    return (nj_s4)(((nj_u4)code[p] << 24) | ((nj_u4)code[p + 1u] << 16) |
+                   ((nj_u4)code[p + 2u] << 8) | (nj_u4)code[p + 3u]);
+}
+
+static NJ_NOINLINE nj_u4 interp_tableswitch(const nj_u1 *code, nj_u4 pc,
+                                            nj_u4 base, nj_s4 idx)
+{
+    nj_s4 def, lo, hi;
+    while ((pc & 3u) != 0u) {
+        pc++;
+    }
+    def = interp_read_s4(code, pc);
+    lo = interp_read_s4(code, pc + 4u);
+    hi = interp_read_s4(code, pc + 8u);
+    if (idx < lo || idx > hi) {
+        return base + (nj_u4)def;
+    }
+    return base + (nj_u4)interp_read_s4(code, pc + 12u + 4u * (nj_u4)(idx - lo));
+}
+
+static NJ_NOINLINE nj_u4 interp_lookupswitch(const nj_u1 *code, nj_u4 pc,
+                                             nj_u4 base, nj_s4 idx)
+{
+    nj_s4 def, npairs, i;
+    nj_u4 table;
+    while ((pc & 3u) != 0u) {
+        pc++;
+    }
+    def = interp_read_s4(code, pc);
+    npairs = interp_read_s4(code, pc + 4u);
+    table = pc + 8u;
+    for (i = 0; i < npairs; i++) {
+        nj_u4 at = table + 8u * (nj_u4)i;
+        if (interp_read_s4(code, at) == idx) {
+            return base + (nj_u4)interp_read_s4(code, at + 4u);
+        }
+    }
+    return base + (nj_u4)def;
+}
+
+static const char *nj_recv_type_name(const nj_object *o, char *buf, nj_u4 buflen);
+
+static NJ_NOINLINE void interp_throw_missing_method(nj_vm *vm, nj_method *m,
+                                                    nj_u4 op_pc, nj_ref recv,
+                                                    nj_method *target,
+                                                    const char *mid_txt,
+                                                    const char *err_cls)
+{
+    if (!vm->exception) {
+        char mbuf[256];
+        char cbuf[8];
+        nj_u4 mn = 0u;
+        const char *q = nj_recv_type_name(recv, cbuf, (nj_u4)sizeof(cbuf));
+        while (q && *q && mn + 1u < sizeof(mbuf)) {
+            mbuf[mn++] = *q++;
+        }
+        q = mid_txt;
+        while (*q && mn + 1u < sizeof(mbuf)) {
+            mbuf[mn++] = *q++;
+        }
+        q = target->owner ? target->owner->name : "?";
+        while (q && *q && mn + 1u < sizeof(mbuf)) {
+            mbuf[mn++] = *q++;
+        }
+        if (mn + 1u < sizeof(mbuf)) {
+            mbuf[mn++] = '.';
+        }
+        q = target->name;
+        while (q && *q && mn + 1u < sizeof(mbuf)) {
+            mbuf[mn++] = *q++;
+        }
+        mbuf[mn] = '\0';
+        vm->exception_method = m;
+        vm->exception_pc = op_pc;
+        (void)nj_throw(vm, err_cls, mbuf);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* The main loop                                                       */
 /* ------------------------------------------------------------------ */
@@ -410,7 +623,11 @@ static nj_ref interp_multianew(nj_vm *vm, nj_class *arr_cls,
  * divides by zero.  The throw itself is left to the caller because THROW
  * jumps to do_unwind, which only exists inside the interpreter loop.
  */
+#ifdef __GNUC__
+static inline __attribute__((always_inline)) int nj_interp_const_arith(nj_value *sp, nj_u1 op, nj_s4 v)
+#else
 static int nj_interp_const_arith(nj_value *sp, nj_u1 op, nj_s4 v)
+#endif
 {
     switch (op) {
     case 0x60: sp[-1].i = (nj_s4)((nj_u4)sp[-1].i + (nj_u4)v); break; /* iadd */
@@ -448,7 +665,11 @@ static int nj_interp_const_arith(nj_value *sp, nj_u1 op, nj_s4 v)
  * expansion that hurts the I-cache on the phone build.  JVM float division by
  * zero is IEEE (inf/NaN), not an exception, so there is nothing to report.
  */
+#ifdef __GNUC__
+static inline __attribute__((always_inline)) float nj_interp_farith(nj_u1 op, float a, float b)
+#else
 static float nj_interp_farith(nj_u1 op, float a, float b)
+#endif
 {
     switch (op) {
     case 0x62: return a + b;                                       /* fadd */
@@ -664,12 +885,9 @@ static float nj_interp_farith(nj_u1 op, float a, float b)
                 sp->f = ((float *)njla_arr_->u.bytes)[njla_idx_];         \
                 sp++;                                                     \
                 break;                                                    \
-            case 0x31: {                                                  \
-                nj_s8 njla_b_;                                            \
-                memcpy(&njla_b_,                                          \
-                       &((double *)njla_arr_->u.bytes)[njla_idx_], 8u);   \
-                PUSH_W(njla_b_);                                          \
-            } break;                                                      \
+            case 0x31:                                                    \
+                PUSH_W(((const nj_s8 *)njla_arr_->u.bytes)[njla_idx_]);   \
+                break;                                                    \
             case 0x32:                                                    \
                 sp->r = (njla_arr_->aflags == NJ_ARRAY_T_REF)             \
                             ? njla_arr_->u.refs[njla_idx_] : NULL;        \
@@ -1147,13 +1365,15 @@ static float nj_interp_farith(nj_u1 op, float a, float b)
                               : "getfield names a static field");         \
         }                                                                 \
         if (njgf_e_->kind == NJ_LINK_FIELD_STATIC) {                      \
-            SAVE();                                                       \
-            if (nj_class_init_lazy(vm, njgf_f_->owner) != NJ_OK) {        \
-                if (!vm->exception) {                                     \
-                    (void)nj_throw(vm, "java/lang/NoClassDefFoundError",  \
-                                   njgf_f_->owner->name);                 \
+            if (!(njgf_f_->owner && njgf_f_->owner->state == NJ_CLASS_READY)) { \
+                SAVE();                                                   \
+                if (nj_class_init_lazy(vm, njgf_f_->owner) != NJ_OK) {    \
+                    if (!vm->exception) {                                 \
+                        (void)nj_throw(vm, "java/lang/NoClassDefFoundError", \
+                                       njgf_f_->owner->name);             \
+                    }                                                     \
+                    goto do_unwind;                                       \
                 }                                                         \
-                goto do_unwind;                                           \
             }                                                             \
         }                                                                 \
         switch (njgf_f_->ptype) {                                         \
@@ -1226,6 +1446,55 @@ static const char *nj_recv_type_name(const nj_object *o, char *buf, nj_u4 buflen
     return "?";
 }
 
+#if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
+/* Out-of-line JIT probe/execute loop so replicated DISPATCH() paths and
+ * nj_interp_run register allocation stay compact on embedded I-caches. */
+static inline int interp_try_jit(
+    nj_vm *vm, nj_frame *fr, const nj_method *m,
+    nj_u4 *pc_p, nj_value **sp_p, nj_u4 *quantum_p,
+    nj_u4 *insns_p, nj_u4 *probe_mask_p)
+{
+    const nj_u1 *code = m->code;
+    nj_u4 code_len = m->code_len;
+    nj_u4 pc = *pc_p;
+    nj_value *sp = *sp_p;
+    nj_u4 quantum = *quantum_p;
+    nj_jit_ticket ticket;
+
+    while (pc < code_len && nj_jit_opcode_candidate(code[pc]) &&
+           nj_jit_probe(vm, fr, pc, sp, quantum, &ticket)) {
+        nj_u4 n;
+        fr->pc = pc;
+        fr->sp = sp;
+        if (*insns_p) {
+            vm->insns += (nj_u8)*insns_p;
+            *insns_p = 0u;
+        }
+        n = nj_jit_execute(vm, fr, &pc, &sp, quantum, &ticket);
+        if (!n) {
+            *probe_mask_p = nj_jit_method_probe_mask(vm, m);
+            break;
+        }
+        *insns_p += n;
+        quantum -= n;
+        if (quantum == 0u) {
+            fr->pc = pc;
+            fr->sp = sp;
+            vm->insns += (nj_u8)*insns_p;
+            *insns_p = 0u;
+            *pc_p = pc;
+            *sp_p = sp;
+            *quantum_p = 0u;
+            return 1;
+        }
+    }
+    *pc_p = pc;
+    *sp_p = sp;
+    *quantum_p = quantum;
+    return 0;
+}
+#endif
+
 nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 {
     nj_frame *fr;
@@ -1237,8 +1506,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
     nj_value *sp;
     nj_u4 pc;
     nj_u4 quantum = (nj_u4)NJ_SCHED_QUANTUM;
+    const char *throw_cls = NULL, *throw_msg = NULL;
     nj_value *stack_limit;   /* cached fr->stack_limit; refreshed by RELOAD() */
-    nj_u8 insns_ = 0u;       /* bytecodes dispatched by this activation */
+    nj_u4 insns_ = 0u;       /* bytecodes dispatched by this activation */
 
     if (!vm || !th) {
         return NJ_ERR;
@@ -1338,7 +1608,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
  * A caller that can observe vm->insns (stats are read between nj_exec calls,
  * never from inside the loop) therefore always sees the exact count.
  */
-#define INSN_FLUSH() do { vm->insns += insns_; insns_ = 0u; } while (0)
+#define INSN_FLUSH() do { vm->insns += (nj_u8)insns_; insns_ = 0u; } while (0)
 #define SAVE() do { fr->pc = pc; fr->sp = sp; INSN_FLUSH(); } while (0)
 #define RELOAD() do {                                                  \
         fr = &th->frames[th->nframes - 1];                             \
@@ -1361,9 +1631,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
  * byte.  Sync it here, where the true pc is still in scope.
  */
 #define THROW(cls, msg) do {                                           \
-        fr->pc = pc;                                                   \
-        if (!vm->exception) { (void)nj_throw(vm, (cls), (msg)); }      \
-        goto do_unwind;                                                \
+        throw_cls = (cls);                                             \
+        throw_msg = (msg);                                             \
+        goto do_throw_err;                                             \
     } while (0)
 
 #define PUSH_W(w) do { sp->j = (w); (sp + 1)->bits = 0u; sp += 2; } while (0)
@@ -1709,22 +1979,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
  * can continue interpreting with pc/sp in registers until the next safepoint. */
 #if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
 #define NJ_TRY_JIT() do {                                              \
-        if (vm->jit) {                                                 \
-            nj_jit_ticket _jit_ticket;                                 \
-            while (pc < code_len && nj_jit_opcode_candidate(code[pc]) && \
-                   nj_jit_probe(vm, fr, pc, sp, quantum, &_jit_ticket)) { \
-                nj_u4 _jit_n;                                          \
-                SAVE();                                                \
-                _jit_n = nj_jit_execute(vm, fr, &pc, &sp, quantum,      \
-                                         &_jit_ticket);                \
-                if (!_jit_n) {                                        \
-                    jit_probe_mask = nj_jit_method_probe_mask(vm, m);   \
-                    break;                                            \
-                }                                                      \
-                insns_ += _jit_n;                                      \
-                quantum -= _jit_n;                                     \
-                if (quantum == 0u) { SAVE(); return NJ_ERR_YIELD; }      \
-            }                                                          \
+        if (vm->jit && interp_try_jit(vm, fr, m, &pc, &sp, &quantum,   \
+                                      &insns_, &jit_probe_mask)) {     \
+            return NJ_ERR_YIELD;                                       \
         }                                                              \
     } while (0)
 /* Probe frame entries and potential block boundaries. During allocation
@@ -1737,13 +1994,24 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #define NJ_JIT_AT_BOUNDARY()                                            \
     (jit_probe_mask && (pc == 0u || nj_jit_probe_boundary(op)))
 #define NJ_PROBE_PC() do {                                              \
-        if (jit_probe_mask & ((nj_u4)1u << (pc & 31u))) NJ_TRY_JIT();   \
+        if ((jit_probe_mask & ((nj_u4)1u << (pc & 31u))) && vm->jit &&  \
+            pc < code_len && nj_jit_opcode_candidate(code[pc])) {       \
+            NJ_TRY_JIT();                                               \
+        }                                                               \
     } while (0)
 #else
 #define NJ_JIT_REFRESH() ((void)0)
 #define NJ_JIT_AT_BOUNDARY() 0
 #define NJ_PROBE_PC() ((void)0)
 #endif
+#if defined(__clang__) || (defined(__GNUC__) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6)))
+#define NJ_PEDANTIC_PUSH _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wpedantic\"")
+#define NJ_PEDANTIC_POP  _Pragma("GCC diagnostic pop")
+#else
+#define NJ_PEDANTIC_PUSH
+#define NJ_PEDANTIC_POP
+#endif
+
 #define NJ_FETCH_OP() do {                                             \
         if (pc >= code_len) {                                          \
             goto invalid_pc;                                           \
@@ -1765,11 +2033,10 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         if (sp > stack_limit) {                                        \
             goto stack_overflow;                                       \
         }                                                              \
-        _Pragma("GCC diagnostic push")                                 \
-        _Pragma("GCC diagnostic ignored \"-Wpedantic\"")                \
+        NJ_PEDANTIC_PUSH                                               \
         op_pc = pc;                                                    \
         op = code[pc++];                                               \
-        _Pragma("GCC diagnostic pop")                                  \
+        NJ_PEDANTIC_POP                                                \
         (void)op_pc;                                                   \
         insns_++;                                                      \
     } while (0)
@@ -1781,10 +2048,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
      */
 #if NJ_THREADED_DISPATCH
 #define NJ_GOTO_HANDLER() do {                                         \
-        _Pragma("GCC diagnostic push")                                 \
-        _Pragma("GCC diagnostic ignored \"-Wpedantic\"")               \
+        NJ_PEDANTIC_PUSH                                               \
         goto *nj_dispatch[op];                                         \
-        _Pragma("GCC diagnostic pop")                                  \
+        NJ_PEDANTIC_POP                                                \
     } while (0)
 #define DISPATCH() do {                                                \
         CHECK_QUANTUM();                                               \
@@ -1996,8 +2262,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         L_0x30: case 0x30: { ARRAY_HEAD();                        /* faload */
             sp->f = ((float *)arr_->u.bytes)[idx_]; sp++; DISPATCH(); }
         L_0x31: case 0x31: { ARRAY_HEAD();                        /* daload */
-            { nj_s8 b; memcpy(&b, &((double *)arr_->u.bytes)[idx_], 8u);
-              PUSH_W(b); } DISPATCH(); }
+            PUSH_W(((const nj_s8 *)arr_->u.bytes)[idx_]); DISPATCH(); }
         L_0x32: case 0x32: { ARRAY_HEAD();                        /* aaload */
             sp->r = (arr_->aflags == NJ_ARRAY_T_REF) ? arr_->u.refs[idx_] : NULL;
             sp++; DISPATCH(); }
@@ -2061,7 +2326,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
              * integer 1065353216 read as a float.  tests/m3gdemo found it the
              * moment a fixture stored a float in an array.
              */
-            case 0x51: memcpy(&((float *)a_->u.bytes)[i_], &v_, 4u); break;
+            case 0x51: ((nj_s4 *)a_->u.bytes)[i_] = v_; break;
             case 0x54: ((nj_s1 *)a_->u.bytes)[i_] = (nj_s1)v_; break;
             case 0x55: ((nj_u2 *)a_->u.bytes)[i_] = (nj_u2)(v_ & 0xFFFF); break;
             default:   ((nj_s2 *)a_->u.bytes)[i_] = (nj_s2)v_; break;
@@ -2085,7 +2350,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
               if (!a_ || !nj_heap_owns_object_fast(vm, a_)) THROW("java/lang/NullPointerException", NULL);
               if (a_->kind != NJ_OBJ_ARRAY || (nj_u4)i_ >= a_->length)
                   THROW("java/lang/ArrayIndexOutOfBoundsException", NULL);
-              memcpy(&((double *)a_->u.bytes)[i_], &v_, 8u); }
+              ((nj_s8 *)a_->u.bytes)[i_] = v_; }
             DISPATCH(); }
         L_0x53: case 0x53: {                                       /* aastore */
             nj_ref v_ = (--sp)->r;
@@ -2159,9 +2424,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #endif
                      sp->f = r_; sp++; DISPATCH(); }
         L_0x63: case 0x63: { double a, b; sp -= 2;
-                     memcpy(&b, &sp[0].j, 8u); sp -= 2;
-                     memcpy(&a, &sp[0].j, 8u);
-                     a += b; memcpy(&sp[0].j, &a, 8u);
+                     b = nj_j2d(sp[0].j); sp -= 2;
+                     a = nj_j2d(sp[0].j);
+                     sp[0].j = nj_d2j(a + b);
                      sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x64: case 0x64: { nj_s4 b = (--sp)->i, a = (--sp)->i;
                      sp->i = (nj_s4)((nj_u4)a - (nj_u4)b); sp++; DISPATCH(); }
@@ -2175,9 +2440,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #endif
                      sp->f = r_; sp++; DISPATCH(); }
         L_0x67: case 0x67: { double a, b; sp -= 2;
-                     memcpy(&b, &sp[0].j, 8u); sp -= 2;
-                     memcpy(&a, &sp[0].j, 8u);
-                     a -= b; memcpy(&sp[0].j, &a, 8u);
+                     b = nj_j2d(sp[0].j); sp -= 2;
+                     a = nj_j2d(sp[0].j);
+                     sp[0].j = nj_d2j(a - b);
                      sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x68: case 0x68: { nj_s4 b = (--sp)->i, a = (--sp)->i;
                      sp->i = (nj_s4)((nj_u4)a * (nj_u4)b); sp++; DISPATCH(); }
@@ -2191,9 +2456,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #endif
                      sp->f = r_; sp++; DISPATCH(); }
         L_0x6b: case 0x6b: { double a, b; sp -= 2;
-                     memcpy(&b, &sp[0].j, 8u); sp -= 2;
-                     memcpy(&a, &sp[0].j, 8u);
-                     a *= b; memcpy(&sp[0].j, &a, 8u);
+                     b = nj_j2d(sp[0].j); sp -= 2;
+                     a = nj_j2d(sp[0].j);
+                     sp[0].j = nj_d2j(a * b);
                      sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x6c: case 0x6c: { nj_s4 b = (--sp)->i, a = (--sp)->i;
                      if (b == 0) THROW("java/lang/ArithmeticException", "/ by zero");
@@ -2214,9 +2479,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #endif
                      sp->f = r_; sp++; DISPATCH(); }
         L_0x6f: case 0x6f: { double a, b; sp -= 2;
-                     memcpy(&b, &sp[0].j, 8u); sp -= 2;
-                     memcpy(&a, &sp[0].j, 8u);
-                     a /= b; memcpy(&sp[0].j, &a, 8u);
+                     b = nj_j2d(sp[0].j); sp -= 2;
+                     a = nj_j2d(sp[0].j);
+                     sp[0].j = nj_d2j(a / b);
                      sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x70: case 0x70: { nj_s4 b = (--sp)->i, a = (--sp)->i;
                      if (b == 0) THROW("java/lang/ArithmeticException", "/ by zero");
@@ -2228,15 +2493,14 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         L_0x72: case 0x72: { float b = (--sp)->f, a = (--sp)->f;
                      sp->f = (float)fmod((double)a, (double)b); sp++; DISPATCH(); }
         L_0x73: case 0x73: { double a, b; sp -= 2;
-                     memcpy(&b, &sp[0].j, 8u); sp -= 2;
-                     memcpy(&a, &sp[0].j, 8u);
-                     a = fmod(a, b); memcpy(&sp[0].j, &a, 8u);
+                     b = nj_j2d(sp[0].j); sp -= 2;
+                     a = nj_j2d(sp[0].j);
+                     sp[0].j = nj_d2j(fmod(a, b));
                      sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x74: case 0x74: sp[-1].i = -sp[-1].i; DISPATCH();            /* ineg */
         L_0x75: case 0x75: sp[-2].j = -sp[-2].j; DISPATCH();            /* lneg */
         L_0x76: case 0x76: sp[-1].f = -sp[-1].f; DISPATCH();            /* fneg */
-        L_0x77: case 0x77: { double d; memcpy(&d, &sp[-2].j, 8u);
-                     d = -d; memcpy(&sp[-2].j, &d, 8u); DISPATCH(); }
+        L_0x77: case 0x77: { sp[-2].j = nj_d2j(-nj_j2d(sp[-2].j)); DISPATCH(); }
 
         L_0x78: case 0x78: { nj_s4 n = (--sp)->i, v = (--sp)->i;
                      sp->i = (nj_s4)((nj_u4)v << ((nj_u4)n & 31u)); sp++; DISPATCH(); }
@@ -2274,12 +2538,12 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         /* ================= conversions ================= */
         L_0x85: case 0x85: { nj_s4 v = (--sp)->i; PUSH_W((nj_s8)v); DISPATCH(); }
         L_0x86: case 0x86: { nj_s4 v = (--sp)->i; sp->f = (float)v; sp++; DISPATCH(); }
-        L_0x87: case 0x87: { nj_s4 v = (--sp)->i; double d = (double)v;
-                     memcpy(&sp->j, &d, 8u); sp[1].bits = 0u; sp += 2; DISPATCH(); }
+        L_0x87: case 0x87: { nj_s4 v = (--sp)->i;
+                     sp->j = nj_d2j((double)v); sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x88: case 0x88: { sp -= 2; sp->i = (nj_s4)sp[0].j; sp++; DISPATCH(); }
         L_0x89: case 0x89: { sp -= 2; sp->f = (float)sp[0].j; sp++; DISPATCH(); }
-        L_0x8a: case 0x8a: { sp -= 2; { double d = (double)sp[0].j;
-                     memcpy(&sp[0].j, &d, 8u); sp[1].bits = 0u; sp += 2; } DISPATCH(); }
+        L_0x8a: case 0x8a: { sp -= 2;
+                     sp[0].j = nj_d2j((double)sp[0].j); sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x8b: case 0x8b: { float f = (--sp)->f;                  /* f2i */
                      if (f != f) sp->i = 0;
                      else if (f >= 2147483648.0f) sp->i = 0x7FFFFFFF;
@@ -2293,22 +2557,22 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                      else if (f <= -9223372036854775808.0f) r = (-0x7FFFFFFFFFFFFFFFLL - 1);
                      else r = (nj_s8)f;
                      PUSH_W(r); DISPATCH(); }
-        L_0x8d: case 0x8d: { float f = (--sp)->f; double d = (double)f;
-                     memcpy(&sp->j, &d, 8u); sp[1].bits = 0u; sp += 2; DISPATCH(); }
-        L_0x8e: case 0x8e: { double d; sp -= 2; memcpy(&d, &sp[0].j, 8u);
+        L_0x8d: case 0x8d: { float f = (--sp)->f;
+                     sp->j = nj_d2j((double)f); sp[1].bits = 0u; sp += 2; DISPATCH(); }
+        L_0x8e: case 0x8e: { double d; sp -= 2; d = nj_j2d(sp[0].j);
                      if (d != d) sp->i = 0;
                      else if (d >= 2147483648.0) sp->i = 0x7FFFFFFF;
                      else if (d <= -2147483649.0) sp->i = (nj_s4)0x80000000;
                      else sp->i = (nj_s4)d;
                      sp++; DISPATCH(); }
-        L_0x8f: case 0x8f: { double d; sp -= 2; memcpy(&d, &sp[0].j, 8u);
+        L_0x8f: case 0x8f: { double d; sp -= 2; d = nj_j2d(sp[0].j);
                      if (d != d) sp[0].j = 0;                 /* d2l: NaN -> 0 */
                      else if (d >= 9223372036854775808.0) sp[0].j = 0x7FFFFFFFFFFFFFFFLL;
                      else if (d <= -9223372036854775808.0) sp[0].j = (-0x7FFFFFFFFFFFFFFFLL - 1);
                      else sp[0].j = (nj_s8)d;
                      sp[1].bits = 0u; sp += 2; DISPATCH(); }
-        L_0x90: case 0x90: { double d; sp -= 2; memcpy(&d, &sp[0].j, 8u);
-                     sp->f = (float)d; sp++; DISPATCH(); }
+        L_0x90: case 0x90: { sp -= 2;
+                     sp->f = (float)nj_j2d(sp[0].j); sp++; DISPATCH(); }
         L_0x91: case 0x91: sp[-1].i = (nj_s4)(nj_s1)sp[-1].i; DISPATCH();   /* i2b */
         L_0x92: case 0x92: sp[-1].i = (nj_s4)(nj_u2)sp[-1].i; DISPATCH();   /* i2c */
         L_0x93: case 0x93: sp[-1].i = (nj_s4)(nj_s2)sp[-1].i; DISPATCH();   /* i2s */
@@ -2329,8 +2593,8 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             sp++; DISPATCH(); }
         L_0x97: case 0x97: case 0x98: {                            /* dcmpl / dcmpg */
             double a, b;
-            sp -= 2; memcpy(&b, &sp[0].j, 8u);
-            sp -= 2; memcpy(&a, &sp[0].j, 8u);
+            sp -= 2; b = nj_j2d(sp[0].j);
+            sp -= 2; a = nj_j2d(sp[0].j);
             if (a > b) sp->i = 1;
             else if (a < b) sp->i = -1;
             else if (a == b) sp->i = 0;
@@ -2383,57 +2647,12 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             pc = (nj_u4)locals[i].i;
             DISPATCH(); }
         L_0xaa: case 0xaa: {                                        /* tableswitch */
-            nj_u4 base = op_pc;
-            nj_s4 def, lo, hi, idx;
-            /*
-             * The padding aligns `default` to a multiple of four FROM THE
-             * START OF THE METHOD, not from the opcode.
-             *
-             * The spec says the padding makes defaultbyte1 "begin at an address
-             * that is a multiple of four bytes from the start of the current
-             * method", and the code array is the method, so the test is on the
-             * ABSOLUTE offset.  This used to test (pc - op_pc), which lands one
-             * to three bytes late whenever the opcode is not itself 4-aligned:
-             * every operand is then read shifted, the jump offsets are garbage,
-             * and pc leaves the method.  A game with a dense switch hit it as
-             * "code runs past the end of the method @ Game15Canvas.move+26880".
-             */
-            while ((pc & 3u) != 0u) { pc++; }
-            def = S4(); lo = S4(); hi = S4();
-            idx = (--sp)->i;
-            if (idx < lo || idx > hi) {
-                JUMP_ABS(base + (nj_u4)def);
-            } else {
-                nj_u4 at = pc + 4u * (nj_u4)(idx - lo);
-                nj_u4 save = pc;
-                pc = at;
-                { nj_s4 off = S4(); (void)save; JUMP_ABS(base + (nj_u4)off); }
-            }
+            nj_u4 target_pc = interp_tableswitch(code, pc, op_pc, (--sp)->i);
+            JUMP_ABS(target_pc);
             DISPATCH(); }
         L_0xab: case 0xab: {                                        /* lookupswitch */
-            nj_u4 base = op_pc;
-            nj_s4 def, npairs, idx, i;
-            /* Absolute alignment, for the same reason as tableswitch above. */
-            while ((pc & 3u) != 0u) { pc++; }
-            def = S4();
-            npairs = S4();
-            idx = (--sp)->i;
-            {
-                nj_u4 table = pc;
-                nj_u4 hit = 0u;
-                int found = 0;
-                for (i = 0; i < npairs; i++) {
-                    nj_s4 key;
-                    pc = table + 8u * (nj_u4)i;
-                    key = S4();
-                    if (key == idx) {
-                        hit = (nj_u4)S4();
-                        found = 1;
-                        break;
-                    }
-                }
-                JUMP_ABS(base + (found ? hit : (nj_u4)def));
-            }
+            nj_u4 target_pc = interp_lookupswitch(code, pc, op_pc, (--sp)->i);
+            JUMP_ABS(target_pc);
             DISPATCH(); }
 
         /* ================= returns ================= */
@@ -2553,13 +2772,15 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             /* Writing one is an active use too, and the value is left on the
              * operand stack across the initialiser so the GC can see it. */
             if (e->kind == NJ_LINK_FIELD_STATIC) {
-                SAVE();
-                if (nj_class_init_lazy(vm, f->owner) != NJ_OK) {
-                    if (!vm->exception) {
-                        (void)nj_throw(vm, "java/lang/NoClassDefFoundError",
-                                       f->owner->name);
+                if (!(f->owner && f->owner->state == NJ_CLASS_READY)) {
+                    SAVE();
+                    if (nj_class_init_lazy(vm, f->owner) != NJ_OK) {
+                        if (!vm->exception) {
+                            (void)nj_throw(vm, "java/lang/NoClassDefFoundError",
+                                           f->owner->name);
+                        }
+                        goto do_unwind;
                     }
-                    goto do_unwind;
                 }
             }
             switch (f->ptype) {
@@ -2819,37 +3040,12 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                          * the class that failed to override it, and which is
                          * which is the whole diagnosis.
                          */
-                        if (!vm->exception) {
-                            char mbuf[256];
-                            char cbuf[8];
-                            nj_u4 mn = 0u;
-                            const char *q = nj_recv_type_name(recv, cbuf,
-                                                             (nj_u4)sizeof(cbuf));
-                            const char *w = " does not implement ";
-                            while (q && *q && mn + 1u < sizeof(mbuf)) {
-                                mbuf[mn++] = *q++;
-                            }
-                            while (*w && mn + 1u < sizeof(mbuf)) {
-                                mbuf[mn++] = *w++;
-                            }
-                            q = target->owner ? target->owner->name : "?";
-                            while (*q && *q && mn + 1u < sizeof(mbuf)) {
-                                mbuf[mn++] = *q++;
-                            }
-                            if (mn + 1u < sizeof(mbuf)) { mbuf[mn++] = '.'; }
-                            q = target->name;
-                            while (q && *q && mn + 1u < sizeof(mbuf)) {
-                                mbuf[mn++] = *q++;
-                            }
-                            mbuf[mn] = '\0';
-                            vm->exception_method = m;
-                            vm->exception_pc = op_pc;
-                            (void)nj_throw(vm,
-                                ((target->flags & NJ_ACC_ABSTRACT) != 0u)
-                                    ? "java/lang/AbstractMethodError"
-                                    : "java/lang/NoSuchMethodError",
-                                mbuf);
-                        }
+                        interp_throw_missing_method(
+                            vm, m, op_pc, recv, target,
+                            " does not implement ",
+                            ((target->flags & NJ_ACC_ABSTRACT) != 0u)
+                                ? "java/lang/AbstractMethodError"
+                                : "java/lang/NoSuchMethodError");
                         goto do_unwind;
                     }
                     e->recv_cls = recv->cls;
@@ -2860,34 +3056,10 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                  * native has code == NULL too, but interp_invoke binds and
                  * runs it (and reports UnsatisfiedLinkError if unbound). */
                 if (!target->code && (target->flags & NJ_ACC_ABSTRACT) != 0u) {
-                    if (!vm->exception) {
-                        char mbuf[256];
-                        char cbuf[8];
-                        nj_u4 mn = 0u;
-                        const char *q = nj_recv_type_name(recv, cbuf,
-                                                         (nj_u4)sizeof(cbuf));
-                        while (q && *q && mn + 1u < sizeof(mbuf)) {
-                            mbuf[mn++] = *q++;
-                        }
-                        q = " resolved to the abstract ";
-                        while (*q && mn + 1u < sizeof(mbuf)) {
-                            mbuf[mn++] = *q++;
-                        }
-                        q = target->owner ? target->owner->name : "?";
-                        while (*q && mn + 1u < sizeof(mbuf)) {
-                            mbuf[mn++] = *q++;
-                        }
-                        if (mn + 1u < sizeof(mbuf)) { mbuf[mn++] = '.'; }
-                        q = target->name;
-                        while (q && *q && mn + 1u < sizeof(mbuf)) {
-                            mbuf[mn++] = *q++;
-                        }
-                        mbuf[mn] = '\0';
-                        vm->exception_method = m;
-                        vm->exception_pc = op_pc;
-                        (void)nj_throw(vm, "java/lang/AbstractMethodError",
-                                       mbuf);
-                    }
+                    interp_throw_missing_method(
+                        vm, m, op_pc, recv, target,
+                        " resolved to the abstract ",
+                        "java/lang/AbstractMethodError");
                     goto do_unwind;
                 }
             } else {
@@ -2895,13 +3067,15 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                  * SAVE() first for the same reason as the `new` case below:
                  * the init can run Java code, and the bridge needs a current
                  * saved sp to place its frame above the live stack. */
-                SAVE();
-                if (nj_class_init_lazy(vm, target->owner) != NJ_OK) {
-                    if (!vm->exception) {
-                        (void)nj_throw(vm, "java/lang/NoClassDefFoundError",
-                                       target->owner->name);
+                if (!(target->owner && target->owner->state == NJ_CLASS_READY)) {
+                    SAVE();
+                    if (nj_class_init_lazy(vm, target->owner) != NJ_OK) {
+                        if (!vm->exception) {
+                            (void)nj_throw(vm, "java/lang/NoClassDefFoundError",
+                                           target->owner->name);
+                        }
+                        goto do_unwind;
                     }
-                    goto do_unwind;
                 }
             }
 
@@ -2952,8 +3126,10 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
              * DoorKey.<clinit>, whose frame landed on top of the live operand
              * stack of the calling method and destroyed the array reference
              * and loop counter sitting there. */
-            SAVE();
-            if (nj_class_init_lazy(vm, c) != NJ_OK) goto do_unwind;
+            if (!(c->state == NJ_CLASS_READY)) {
+                SAVE();
+                if (nj_class_init_lazy(vm, c) != NJ_OK) goto do_unwind;
+            }
             o = nj_new_instance(vm, c);
             if (!o) THROW("java/lang/OutOfMemoryError", NULL);
             sp->r = o; sp++;
@@ -2961,44 +3137,17 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         L_0xbc: case 0xbc: {                                       /* newarray */
             nj_u1 atype = U1();
             nj_s4 len = (--sp)->i;
-            const char *d = NULL;
-            nj_ref a;
-            if (len < 0) THROW("java/lang/NegativeArraySizeException", NULL);
-            switch (atype) {
-            case 4:  d = "Z"; break;
-            case 5:  d = "C"; break;
-            case 6:  d = "F"; break;
-            case 7:  d = "D"; break;
-            case 8:  d = "B"; break;
-            case 9:  d = "S"; break;
-            case 10: d = "I"; break;
-            case 11: d = "J"; break;
-            default: THROW("java/lang/VerifyError", "bad newarray type");
-            }
-            a = nj_array_new_of(vm, d, (nj_u4)len);
-            if (!a) goto do_unwind;
+            nj_ref a = NULL;
+            SAVE();
+            if (interp_op_newarray(vm, atype, len, &a) != NJ_OK) goto do_unwind;
             sp->r = a; sp++;
             DISPATCH(); }
         L_0xbd: case 0xbd: {                                       /* anewarray */
             nj_u2 idx = U2();
             nj_s4 len = (--sp)->i;
-            const char *cn = nj_cp_class_name(m->owner, idx);
-            char buf[288];
-            nj_u4 n = 0u;
-            nj_ref a;
-            if (len < 0) THROW("java/lang/NegativeArraySizeException", NULL);
-            if (!cn) THROW("java/lang/NoClassDefFoundError", NULL);
-            buf[n++] = '[';
-            if (cn[0] == '[') {
-                while (*cn && n + 1u < (nj_u4)sizeof(buf)) { buf[n++] = *cn++; }
-            } else {
-                buf[n++] = 'L';
-                while (*cn && n + 2u < (nj_u4)sizeof(buf)) { buf[n++] = *cn++; }
-                buf[n++] = ';';
-            }
-            buf[n] = '\0';
-            a = nj_array_new_of(vm, buf, (nj_u4)len);
-            if (!a) goto do_unwind;
+            nj_ref a = NULL;
+            SAVE();
+            if (interp_op_anewarray(vm, m, idx, len, &a) != NJ_OK) goto do_unwind;
             sp->r = a; sp++;
             DISPATCH(); }
         L_0xbe: case 0xbe: {                                       /* arraylength */
@@ -3025,36 +3174,21 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             nj_u2 idx = U2();
             nj_ref o = sp[-1].r;
             if (o) {
-                const char *cn;
-                if (!nj_heap_owns_object_fast(vm, o)) {
-                    THROW("java/lang/VerifyError",
-                          "checkcast operand is not an object reference");
-                }
-                cn = nj_cp_class_name(m->owner, idx);
-                nj_class *c = cn ? nj_class_resolve(vm, cn) : NULL;
-                if (!c) THROW("java/lang/NoClassDefFoundError", cn);
-                if (!nj_class_is_assignable(o->cls, c)) {
-                    THROW("java/lang/ClassCastException", cn);
+                if (interp_op_typecheck(vm, m, idx, o, 1, NULL) != NJ_OK) {
+                    SAVE();
+                    goto do_unwind;
                 }
             }
             DISPATCH(); }
         L_0xc1: case 0xc1: {                                       /* instanceof */
             nj_u2 idx = U2();
             nj_ref o = (--sp)->r;
-            if (!o) {
-                sp->i = 0; sp++;
-            } else {
-                const char *cn;
-                if (!nj_heap_owns_object_fast(vm, o)) {
-                    THROW("java/lang/VerifyError",
-                          "instanceof operand is not an object reference");
-                }
-                cn = nj_cp_class_name(m->owner, idx);
-                nj_class *c = cn ? nj_class_resolve(vm, cn) : NULL;
-                if (!c) THROW("java/lang/NoClassDefFoundError", cn);
-                sp->i = nj_class_is_assignable(o->cls, c) ? 1 : 0;
-                sp++;
+            nj_s4 res = 0;
+            if (o && interp_op_typecheck(vm, m, idx, o, 0, &res) != NJ_OK) {
+                SAVE();
+                goto do_unwind;
             }
+            sp->i = res; sp++;
             DISPATCH(); }
         L_0xc2: case 0xc2: {                                       /* monitorenter */
             nj_ref o = (--sp)->r;
@@ -3173,6 +3307,10 @@ invalid_pc:
         THROW("java/lang/VerifyError", "code runs past the end of the method");
 stack_overflow:
         THROW("java/lang/VerifyError", "operand stack overflow");
+
+do_throw_err:
+        fr->pc = pc;
+        if (!vm->exception) { (void)nj_throw(vm, throw_cls, throw_msg); }
 
 do_unwind:
         SAVE();

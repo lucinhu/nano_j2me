@@ -798,8 +798,18 @@
 #else
 #  define NJ_JIT_HOST_X86_64 0
 #endif
+#if defined(__mips__) && defined(__MIPSEL__) && !defined(__mips64) && \
+    defined(_ABIO32) && defined(_MIPS_SIM) && (_MIPS_SIM == _ABIO32) && \
+    (!defined(_MIPS_SZPTR) || _MIPS_SZPTR == 32)
+#  define NJ_JIT_HOST_MIPS32 1
+#else
+#  define NJ_JIT_HOST_MIPS32 0
+#endif
+#ifndef NJ_JIT_MIPS32_REG_CACHE
+#  define NJ_JIT_MIPS32_REG_CACHE 1
+#endif
 #define NJ_JIT_HOST_SUPPORTED \
-    (NJ_JIT_HOST_RV32 || NJ_JIT_HOST_ARM64 || NJ_JIT_HOST_X86_64)
+    (NJ_JIT_HOST_RV32 || NJ_JIT_HOST_ARM64 || NJ_JIT_HOST_X86_64 || NJ_JIT_HOST_MIPS32)
 
 /* Mascot Capsule triangle rasteriser: write the attribute combinations that
  * dominate real scenes (textured and untextured, flat and smooth shaded,

@@ -166,13 +166,39 @@ static nj_s4 fget(nj_vm *vm, nj_ref o, const char *cls, const char *name,
 
 /* fget() for the fields the text path reads on every line: the field pointer
  * is resolved once per VM instead of once per call. */
-static nj_s4 fget_hot(nj_vm *vm, nj_ref o, int slot, const char *cls,
-                      const char *name, const char *desc)
+static inline int gfx_obj_has_slot(nj_vm *vm, nj_ref o, const nj_field *f,
+                                   nj_u4 size)
 {
-    nj_field *f;
-    (void)slot; /* only used by the memo build */
-    f = nj_hot_field(vm, slot, cls, name, desc);
-    return f ? nj_field_read_int(vm, o, f) : 0;
+    return o != NULL && (f->flags & NJ_ACC_STATIC) == 0 &&
+           nj_heap_owns_object_fast(vm, o) && o->cls != NULL &&
+           (nj_u4)f->offset + size <= o->cls->instance_size;
+}
+
+static inline nj_s4 fget_hot(nj_vm *vm, nj_ref o, int slot, const char *cls,
+                             const char *name, const char *desc)
+{
+    nj_field *f = nj_hot_field(vm, slot, cls, name, desc);
+    if (!f) {
+        return 0;
+    }
+    if (f->ptype == NJ_PT_INT && gfx_obj_has_slot(vm, o, f, 4u)) {
+        return *(const nj_s4 *)((const nj_u1 *)o + f->offset);
+    }
+    return nj_field_read_int(vm, o, f);
+}
+
+static inline void fput_hot(nj_vm *vm, nj_ref o, int slot, const char *cls,
+                            const char *name, const char *desc, nj_s4 v)
+{
+    nj_field *f = nj_hot_field(vm, slot, cls, name, desc);
+    if (!f) {
+        return;
+    }
+    if (f->ptype == NJ_PT_INT && gfx_obj_has_slot(vm, o, f, 4u)) {
+        *(nj_s4 *)((nj_u1 *)o + f->offset) = v;
+        return;
+    }
+    nj_field_write_int(vm, o, f, v);
 }
 
 static void fput(nj_vm *vm, nj_ref o, const char *cls, const char *name,
@@ -191,13 +217,18 @@ static nj_ref rget(nj_vm *vm, nj_ref o, const char *cls, const char *name,
     return f ? nj_field_read_ref(vm, o, f) : NULL;
 }
 
-static nj_ref rget_hot(nj_vm *vm, nj_ref o, int slot, const char *cls,
-                       const char *name, const char *desc)
+static inline nj_ref rget_hot(nj_vm *vm, nj_ref o, int slot, const char *cls,
+                              const char *name, const char *desc)
 {
-    nj_field *f;
-    (void)slot; /* only used by the memo build */
-    f = nj_hot_field(vm, slot, cls, name, desc);
-    return f ? nj_field_read_ref(vm, o, f) : NULL;
+    nj_field *f = nj_hot_field(vm, slot, cls, name, desc);
+    if (!f) {
+        return NULL;
+    }
+    if (f->ptype == NJ_PT_OBJECT &&
+        gfx_obj_has_slot(vm, o, f, (nj_u4)sizeof(nj_ref))) {
+        return *(const nj_ref *)((const nj_u1 *)o + f->offset);
+    }
+    return nj_field_read_ref(vm, o, f);
 }
 
 static void rput(nj_vm *vm, nj_ref o, const char *cls, const char *name,
@@ -206,6 +237,15 @@ static void rput(nj_vm *vm, nj_ref o, const char *cls, const char *name,
     nj_field *f = fld(vm, cls, name, desc, 0);
     if (f) {
         nj_field_write_ref(vm, o, f, v);
+    }
+}
+
+static inline void rput_hot(nj_vm *vm, nj_ref o, int slot, const char *cls,
+                            const char *name, const char *desc, nj_ref v)
+{
+    nj_field *f = nj_hot_field(vm, slot, cls, name, desc);
+    if (f) {
+        nj_field_write_ref_fast(vm, o, f, v);
     }
 }
 
@@ -308,7 +348,7 @@ static int img_pixels_fit(int w, int h)
            (nj_u8)(nj_u4)w * (nj_u8)(nj_u4)h <= 0x7FFFFFFFu;
 }
 
-static nj_ref img_alloc(nj_vm *vm, int w, int h, int mutable)
+static nj_ref img_alloc_fmt(nj_vm *vm, int w, int h, int mutable, int fmt)
 {
     nj_ref img;
     nj_ref px;
@@ -327,27 +367,14 @@ static nj_ref img_alloc(nj_vm *vm, int w, int h, int mutable)
         (void)nj_throw_oom(vm);
         return NULL;
     }
-    fw = fld(vm, NJ_C_IMAGE, F_IMG_W, D_INT, 0);
-    fh = fld(vm, NJ_C_IMAGE, F_IMG_H, D_INT, 0);
-    fp = fld(vm, NJ_C_IMAGE, F_IMG_PX, D_INTARR, 0);
+    fw = nj_hot_field(vm, NJ_HF_IMG_W, NJ_C_IMAGE, F_IMG_W, D_INT);
+    fh = nj_hot_field(vm, NJ_HF_IMG_H, NJ_C_IMAGE, F_IMG_H, D_INT);
+    fp = nj_hot_field(vm, NJ_HF_IMG_PX, NJ_C_IMAGE, F_IMG_PX, D_INTARR);
     fm = fld(vm, NJ_C_IMAGE, F_IMG_MUT, D_BOOL, 0);
     if (!fw || !fh || !fp || !fm) {
         (void)nj_throw(vm, "java/lang/InternalError", "Image layout");
         return NULL;
     }
-    /*
-     * The pixel array is w*h ints: a 295x279 Image asks for 329 KB, which is
-     * enough that allocating it runs a collection.  The half-built Image
-     * exists only in this C local until it is returned, so it has to be
-     * rooted across that call - otherwise the sweep frees it and writes a
-     * free-list link over its first word, and the caller gets a dangling
-     * Image whose `cls` is not an nj_class at all.  The symptom is nowhere
-     * near here: storing that Image into an Image[] throws
-     * ArrayStoreException (the assignability test dereferences the bogus
-     * cls), and a game that catches its own loader failure then paints a
-     * null Image every frame - 火影忍者-终极格斗_6604 lost its first frame
-     * that way, at e.paint+376.
-     */
     mark = nj_root_mark(vm);
     img = nj_object_new(vm, NJ_C_IMAGE);
     if (!img) {
@@ -360,7 +387,9 @@ static nj_ref img_alloc(nj_vm *vm, int w, int h, int mutable)
         (void)nj_throw_oom(vm);
         return NULL;
     }
-    px = nj_int_array_new(vm, (nj_u4)w * (nj_u4)h);
+    px = (fmt == NJ_PIXFMT_RGB565)
+         ? nj_short_array_new(vm, (nj_u4)w * (nj_u4)h)
+         : nj_int_array_new(vm, (nj_u4)w * (nj_u4)h);
     if (!px) {
         nj_root_release(vm, mark);
         return NULL;
@@ -372,22 +401,14 @@ static nj_ref img_alloc(nj_vm *vm, int w, int h, int mutable)
         return NULL;
     }
     if (mutable) {
-        /*
-         * MIDP 2.0, Image.createImage(int width, int height): "Every pixel
-         * within the newly created image is white", and of the class: "Every
-         * pixel within a mutable image is always fully opaque."  A Java int[]
-         * arrives zeroed, which is transparent BLACK.  A title builds its
-         * scenery in one of these: it draws a background into part of it,
-         * blends sprites over it, then blits it - and against black the
-         * sprites come out dark while the pixels it never touched see through
-         * to whatever is behind the image.  合金弹头2013BT版_678 re-blends
-         * into the same buffer every frame, so that read as scenery that
-         * flickers between the two.
-         */
-        nj_u4 *mp = (nj_u4 *)px->u.bytes;
-        nj_size n = (nj_size)w * (nj_size)h, k;
-        for (k = 0; k < n; k++) {
-            mp[k] = 0xFFFFFFFFu;
+        if (fmt == NJ_PIXFMT_RGB565) {
+            nj_u2 *mp2 = (nj_u2 *)px->u.bytes;
+            nj_size n = (nj_size)w * (nj_size)h, k;
+            for (k = 0; k < n; k++) mp2[k] = 0xFFFFu;
+        } else {
+            nj_u4 *mp = (nj_u4 *)px->u.bytes;
+            nj_size n = (nj_size)w * (nj_size)h, k;
+            for (k = 0; k < n; k++) mp[k] = 0xFFFFFFFFu;
         }
     }
     nj_field_write_int(vm, img, fw, w);
@@ -398,28 +419,46 @@ static nj_ref img_alloc(nj_vm *vm, int w, int h, int mutable)
     return img;
 }
 
+static nj_ref img_alloc(nj_vm *vm, int w, int h, int mutable)
+{
+    return img_alloc_fmt(vm, w, h, mutable, NJ_PIXFMT_ARGB8888);
+}
+
+static inline int img_pixel_store(nj_vm *vm, nj_ref img, void **out_px,
+                                  int *out_fmt, int *out_w, int *out_h)
+{
+    nj_field *fw = nj_hot_field(vm, NJ_HF_IMG_W, NJ_C_IMAGE, F_IMG_W, D_INT);
+    nj_field *fh = nj_hot_field(vm, NJ_HF_IMG_H, NJ_C_IMAGE, F_IMG_H, D_INT);
+    nj_field *fp = nj_hot_field(vm, NJ_HF_IMG_PX, NJ_C_IMAGE, F_IMG_PX, D_INTARR);
+    nj_ref px;
+    if (!fw || !fh || !fp) return 0;
+    px = nj_field_read_ref(vm, img, fp);
+    if (!px || px->kind != NJ_OBJ_ARRAY) return -1;
+    if (px->aflags == NJ_ARRAY_T_SHORT) *out_fmt = NJ_PIXFMT_RGB565;
+    else if (px->aflags == NJ_ARRAY_T_INT) *out_fmt = NJ_PIXFMT_ARGB8888;
+    else return -1;
+    *out_px = px->u.bytes;
+    *out_w = nj_field_read_int(vm, img, fw);
+    *out_h = nj_field_read_int(vm, img, fh);
+    return 1;
+}
+
 /* Build a stack nj_image view over an Image for the blitters. */
 int nj_midp_image_view(nj_vm *vm, nj_ref img, nj_image *out)
 {
-    int w = 0, h = 0;
-    nj_u4 *px;
+    int w = 0, h = 0, fmt = NJ_PIXFMT_ARGB8888;
+    void *px = NULL;
 
-    if (!img || !img_dims(vm, img, &w, &h) || w <= 0 || h <= 0) {
+    if (!img || !out) {
         return 0;
     }
-    px = nj_midp_image_pixels(vm, img);
-    if (!px) {
+    if (img_pixel_store(vm, img, &px, &fmt, &w, &h) <= 0 || w <= 0 || h <= 0) {
         return 0;
     }
     out->width = w;
     out->height = h;
-    out->format = NJ_PIXFMT_ARGB8888;
+    out->format = fmt;
     out->pixels = px;
-    /* NOT measured.  The rasteriser decides per pixel whether to copy or to
-       blend, so the only thing a pre-scan buys is the scan itself - and for a
-       full-screen image that is 76,800 reads per blit, every frame (23% of the
-       sampled time in a 1200-frame run of 合金弹头4(完美汉化版)_4053, whose
-       whole screen is one opaque image).  Nothing reads this field. */
     out->has_alpha = 0;
     return 1;
 }
@@ -427,6 +466,15 @@ int nj_midp_image_view(nj_vm *vm, nj_ref img, nj_image *out)
 nj_ref nj_midp_image_new(nj_vm *vm, int w, int h, int mutable)
 {
     return img_alloc(vm, w, h, mutable);
+}
+
+nj_ref nj_midp_image_new_screen_fmt(nj_vm *vm, int w, int h, int mutable)
+{
+    int fmt = (vm && vm->screen.format == NJ_PIXFMT_RGB565 &&
+               vm->render_quality.scale <= 1 &&
+               vm->render_quality.ssaa <= 1)
+              ? NJ_PIXFMT_RGB565 : NJ_PIXFMT_ARGB8888;
+    return img_alloc_fmt(vm, w, h, mutable, fmt);
 }
 
 nj_ref nj_midp_image_adopt(nj_vm *vm, nj_u4 *pixels, int w, int h)
@@ -480,14 +528,16 @@ nj_u4 *nj_midp_image_pixels(nj_vm *vm, nj_ref image_obj)
 }
 
 /*
- * Expose an Image's Java int[] as an nj_surface without copying: the
- * rasterizer writes straight into the Java heap, which is what makes
- * double-buffered MIDlets cheap.  Images are always ARGB8888 internally.
+ * Expose an Image's Java int[] or short[] pixel store as an nj_surface
+ * without copying: the rasterizer writes straight into the Java heap, which
+ * is what makes double-buffered MIDlets cheap.  Public Images are ARGB8888;
+ * Canvas and GameCanvas backing Images may use RGB565 where the display does.
  */
 nj_surface *nj_midp_surface(nj_vm *vm, nj_ref image_obj, nj_surface *scratch)
 {
-    nj_u4 *px;
-    int w = 0, h = 0;
+    void *px = NULL;
+    int w = 0, h = 0, fmt = NJ_PIXFMT_ARGB8888;
+    int st;
 
     if (!vm || !scratch) {
         return NULL;
@@ -495,12 +545,12 @@ nj_surface *nj_midp_surface(nj_vm *vm, nj_ref image_obj, nj_surface *scratch)
     if (!image_obj) {
         return nj_midp_screen(vm);
     }
-    if (!img_dims(vm, image_obj, &w, &h)) {
+    st = img_pixel_store(vm, image_obj, &px, &fmt, &w, &h);
+    if (st == 0 || w <= 0 || h <= 0) {
         (void)nj_throw(vm, "java/lang/NullPointerException", "image is null");
         return NULL;
     }
-    px = nj_midp_image_pixels(vm, image_obj);
-    if (!px) {
+    if (st < 0 || !px) {
         (void)nj_throw(vm, "java/lang/IllegalStateException",
                        "image has no pixel store");
         return NULL;
@@ -508,9 +558,15 @@ nj_surface *nj_midp_surface(nj_vm *vm, nj_ref image_obj, nj_surface *scratch)
     scratch->pixels = px;
     scratch->width = w;
     scratch->height = h;
-    scratch->stride = w * 4;
-    scratch->format = NJ_PIXFMT_ARGB8888;
-    scratch->bpp = 4;
+    if (fmt == NJ_PIXFMT_RGB565) {
+        scratch->stride = w * 2;
+        scratch->format = NJ_PIXFMT_RGB565;
+        scratch->bpp = 2;
+    } else {
+        scratch->stride = w * 4;
+        scratch->format = NJ_PIXFMT_ARGB8888;
+        scratch->bpp = 4;
+    }
     return scratch;
 }
 
@@ -771,18 +827,39 @@ void nj_midp_present(nj_vm *vm)
             nj_image view;
 
             if (scr && buf && nj_midp_image_view(vm, buf, &view)) {
-                nj_gfx blit;
-                direct = !video_active && present_canvas_direct(vm, scr, &view);
-                nj_midp_gfx_init(vm, &blit, scr);
-                if (direct) {
-                    /* Only the logical screen; the physical frame is the
-                       canvas' own companion, presented below. */
-                    direct_view = view;
-                    blit.mirror = NULL;
+                int unchanged = (!vm->painted_in_frame && !video_active &&
+                                 cur == vm->present_canvas &&
+                                 vm->gfx_calls == vm->present_gfx_calls &&
+                                 vm->heap.gc_count == vm->present_gc &&
+                                 view.width == vm->present_w &&
+                                 view.height == vm->present_h &&
+                                 vm->render_quality.scale <= 1 &&
+                                 vm->render_quality.ssaa <= 1);
+                if (unchanged && vm->port && vm->port->display_idle) {
+                    vm->port->display_idle(vm->port->ud);
+                    return;
                 }
-                nj_gfx_draw_image(&blit, &view, 0, 0, 0, 0, view.width,
-                                  view.height);
+                if (!unchanged) {
+                    nj_gfx blit;
+                    direct = !video_active && present_canvas_direct(vm, scr, &view);
+                    nj_midp_gfx_init(vm, &blit, scr);
+                    if (direct) {
+                        /* Only the logical screen; the physical frame is the
+                           canvas' own companion, presented below. */
+                        direct_view = view;
+                        blit.mirror = NULL;
+                    }
+                    nj_gfx_draw_image(&blit, &view, 0, 0, 0, 0, view.width,
+                                      view.height);
+                    vm->present_canvas = cur;
+                    vm->present_gfx_calls = vm->gfx_calls;
+                    vm->present_gc = vm->heap.gc_count;
+                    vm->present_w = view.width;
+                    vm->present_h = view.height;
+                }
             }
+        } else {
+            vm->present_canvas = NULL;
         }
     }
     /*
@@ -877,33 +954,83 @@ const nj_font *nj_midp_font_for(nj_vm *vm, nj_ref font_obj)
  */
 #define G_CLS NJ_C_GRAPHICS
 
-static const nj_font *gfx_font_of(nj_vm *vm, nj_ref g_obj)
+#if defined(__GNUC__)
+#  define GFX_NOINLINE __attribute__((noinline))
+#else
+#  define GFX_NOINLINE
+#endif
+
+static GFX_NOINLINE void gfx_warm_hot(nj_vm *vm)
 {
-    nj_ref fo = rget_hot(vm, g_obj, NJ_HF_G_FONT, G_CLS, F_G_FONT,
-                        D_FONT);
-    return nj_midp_font_for(vm, fo);
+    (void)nj_hot_field(vm, NJ_HF_G_TGT, G_CLS, F_G_TGT, D_IMAGE);
+    (void)nj_hot_field(vm, NJ_HF_G_TX, G_CLS, F_G_TX, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_TY, G_CLS, F_G_TY, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_CX, G_CLS, F_G_CX, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_CY, G_CLS, F_G_CY, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_CW, G_CLS, F_G_CW, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_CH, G_CLS, F_G_CH, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_BLEND, G_CLS, F_G_BLEND, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_STROKE, G_CLS, F_G_STROKE, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_FONT, G_CLS, F_G_FONT, D_FONT);
+    (void)nj_hot_field(vm, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT);
+    (void)nj_hot_field(vm, NJ_HF_G_XORC, G_CLS, F_G_XORC, D_INT);
+}
+
+#if NJ_ENABLE_HOT_FIELDS
+#define GFX_FLD(vm, slot, cls, name, desc) ((vm)->hot_field[(slot)])
+#else
+#define GFX_FLD(vm, slot, cls, name, desc) nj_hot_field((vm), (slot), (cls), (name), (desc))
+#endif
+
+static inline nj_s4 gfx_hot_i(nj_ref o, nj_u4 isz, const nj_field *f)
+{
+    return (f && (f->flags & NJ_ACC_STATIC) == 0 && f->ptype == NJ_PT_INT &&
+            (nj_u4)f->offset + 4u <= isz)
+         ? *(const nj_s4 *)((const nj_u1 *)o + f->offset)
+         : 0;
+}
+
+static inline nj_ref gfx_hot_r(nj_ref o, nj_u4 isz, const nj_field *f)
+{
+    return (f && (f->flags & NJ_ACC_STATIC) == 0 && f->ptype == NJ_PT_OBJECT &&
+            (nj_u4)f->offset + (nj_u4)sizeof(nj_ref) <= isz)
+         ? *(const nj_ref *)((const nj_u1 *)o + f->offset)
+         : NULL;
 }
 
 /*
  * Load the Java state into `g`.  `surf_scratch` must outlive the call; it
  * receives the target Image's pixels when the Graphics is bound to one.
  */
-static int gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch)
+static int gfx_load_ex(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch,
+                       int need_font)
 {
     nj_ref target;
     nj_surface *s;
-    int tx, ty, cx, cy, cw, ch;
+    nj_u4 isz;
+    int cx, cy, cw, ch;
 
-    if (!vm || !g_obj) {
+    if (!vm || !g_obj || !nj_heap_owns_object_fast(vm, g_obj)) {
         return 0;
     }
+#if NJ_ENABLE_HOT_FIELDS
+    if (!vm->hot_field[NJ_HF_G_TGT] || !vm->hot_field[NJ_HF_G_XORC]) {
+        gfx_warm_hot(vm);
+    }
+#else
+    (void)gfx_warm_hot;
+#endif
+    isz = g_obj->cls ? g_obj->cls->instance_size : 0u;
     /* A deferred Graphics3D batch may still be queued for this very surface;
      * any Graphics call can draw over it or read it back. */
 #ifdef NJ_GFX_2D_STATS
     nj_gfx_2d_stats_start_interval(nj_m3g_pending(vm));
 #endif
+#if NJ_ENABLE_M3G
     nj_m3g_flush_why(vm, NJ_M3G_FLUSH_GFX);
-    target = rget_hot(vm, g_obj, NJ_HF_G_TGT, G_CLS, F_G_TGT, D_IMAGE);
+#endif
+    target = gfx_hot_r(g_obj, isz, GFX_FLD(vm, NJ_HF_G_TGT, G_CLS, F_G_TGT, D_IMAGE));
     s = nj_midp_surface(vm, target, surf_scratch);
     if (!s) {
         return 0;
@@ -915,21 +1042,19 @@ static int gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch
      * paints rising while this does not.
      */
     vm->gfx_calls++;
-    nj_midp_gfx_init(vm, g, s);
+    nj_midp_gfx_init_ex(vm, g, s, need_font);
     if (vm->port) {
         g->fill_rect = vm->port->gfx_fill_rect;
         g->fill_ud = vm->port->ud;
     }
 
-    tx = (int)fget_hot(vm, g_obj, NJ_HF_G_TX, G_CLS, F_G_TX, D_INT);
-    ty = (int)fget_hot(vm, g_obj, NJ_HF_G_TY, G_CLS, F_G_TY, D_INT);
-    g->translate_x = tx;
-    g->translate_y = ty;
+    g->translate_x = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_TX, G_CLS, F_G_TX, D_INT));
+    g->translate_y = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_TY, G_CLS, F_G_TY, D_INT));
 
-    cx = (int)fget_hot(vm, g_obj, NJ_HF_G_CX, G_CLS, F_G_CX, D_INT);
-    cy = (int)fget_hot(vm, g_obj, NJ_HF_G_CY, G_CLS, F_G_CY, D_INT);
-    cw = (int)fget_hot(vm, g_obj, NJ_HF_G_CW, G_CLS, F_G_CW, D_INT);
-    ch = (int)fget_hot(vm, g_obj, NJ_HF_G_CH, G_CLS, F_G_CH, D_INT);
+    cx = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_CX, G_CLS, F_G_CX, D_INT));
+    cy = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_CY, G_CLS, F_G_CY, D_INT));
+    cw = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_CW, G_CLS, F_G_CW, D_INT));
+    ch = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_CH, G_CLS, F_G_CH, D_INT));
     /*
      * No fallback here on purpose.  A non-positive size is an EMPTY clip, which
      * is what setClip() asked for, and gfx_new() has already written the whole
@@ -947,15 +1072,22 @@ static int gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch
      */
     nj_gfx_set_clip(g, cx, cy, cw, ch);
 
-    nj_gfx_set_color(g, (nj_u4)fget_hot(vm, g_obj, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT));
-    g->blend = (int)fget_hot(vm, g_obj, NJ_HF_G_BLEND, G_CLS, F_G_BLEND, D_INT);
-    g->stroke = (int)fget_hot(vm, g_obj, NJ_HF_G_STROKE, G_CLS, F_G_STROKE, D_INT);
-    g->font = gfx_font_of(vm, g_obj);
-    if (fget_hot(vm, g_obj, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT) != 0) {
+    nj_gfx_set_color(g, (nj_u4)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT)));
+    g->blend = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_BLEND, G_CLS, F_G_BLEND, D_INT));
+    g->stroke = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_STROKE, G_CLS, F_G_STROKE, D_INT));
+    if (need_font) {
+        g->font = nj_midp_font_for(vm, gfx_hot_r(g_obj, isz, GFX_FLD(vm, NJ_HF_G_FONT, G_CLS, F_G_FONT, D_FONT)));
+    }
+    if (gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT)) != 0) {
         g->use_xor = 1;
-        g->xor_color = (nj_u4)fget_hot(vm, g_obj, NJ_HF_G_XORC, G_CLS, F_G_XORC, D_INT);
+        g->xor_color = (nj_u4)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_XORC, G_CLS, F_G_XORC, D_INT));
     }
     return 1;
+}
+
+static int gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch)
+{
+    return gfx_load_ex(vm, g_obj, g, surf_scratch, 1);
 }
 
 /* Write the mutated nj_gfx state back into the Java object. */
@@ -1026,6 +1158,14 @@ int nj_midp_gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *scratch)
         return 0;
     }
     return gfx_load(vm, g_obj, g, scratch);
+}
+
+int nj_midp_gfx_load_nofont(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *scratch)
+{
+    if (!g || !scratch) {
+        return 0;
+    }
+    return gfx_load_ex(vm, g_obj, g, scratch, 0);
 }
 
 
@@ -1208,7 +1348,7 @@ NJFN(g_translate)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_translate(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1));
@@ -1218,13 +1358,13 @@ NJFN(g_translate)
 
 NJFN(g_getTranslateX)
 {
-    ret->i = fget(vm, NJ_THIS(args), G_CLS, F_G_TX, D_INT);
+    ret->i = fget_hot(vm, NJ_THIS(args), NJ_HF_G_TX, G_CLS, F_G_TX, D_INT);
     return NJ_OK;
 }
 
 NJFN(g_getTranslateY)
 {
-    ret->i = fget(vm, NJ_THIS(args), G_CLS, F_G_TY, D_INT);
+    ret->i = fget_hot(vm, NJ_THIS(args), NJ_HF_G_TY, G_CLS, F_G_TY, D_INT);
     return NJ_OK;
 }
 
@@ -1246,7 +1386,7 @@ NJFN(g_setClip)
      * once per frame (~1600 lines between them), and the throw aborted paint().
      * nj_gfx_set_clip() already turns a non-positive size into an empty clip.
      */
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     /* User space in, user space stored: nj_gfx_set_clip() does the offset. */
@@ -1261,7 +1401,7 @@ NJFN(g_clipRect)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_clip_rect(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
@@ -1270,63 +1410,45 @@ NJFN(g_clipRect)
     return NJ_OK;
 }
 
-NJFN(g_getClipX) { ret->i = fget(vm, NJ_THIS(args), G_CLS, F_G_CX, D_INT); return NJ_OK; }
-NJFN(g_getClipY) { ret->i = fget(vm, NJ_THIS(args), G_CLS, F_G_CY, D_INT); return NJ_OK; }
+NJFN(g_getClipX) { ret->i = fget_hot(vm, NJ_THIS(args), NJ_HF_G_CX, G_CLS, F_G_CX, D_INT); return NJ_OK; }
+NJFN(g_getClipY) { ret->i = fget_hot(vm, NJ_THIS(args), NJ_HF_G_CY, G_CLS, F_G_CY, D_INT); return NJ_OK; }
 NJFN(g_getClipWidth)
 {
-    ret->i = fget(vm, NJ_THIS(args), G_CLS, F_G_CW, D_INT);
+    ret->i = fget_hot(vm, NJ_THIS(args), NJ_HF_G_CW, G_CLS, F_G_CW, D_INT);
     return NJ_OK;
 }
 NJFN(g_getClipHeight)
 {
-    ret->i = fget(vm, NJ_THIS(args), G_CLS, F_G_CH, D_INT);
+    ret->i = fget_hot(vm, NJ_THIS(args), NJ_HF_G_CH, G_CLS, F_G_CH, D_INT);
     return NJ_OK;
 }
 
 /* ---- colour ---- */
 NJFN(g_setColor)
 {
-    nj_ref self = NJ_THIS(args);
-    nj_gfx g;
-    nj_surface sc;
-
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    /* MIDP defines setColor(int) as OPAQUE: only setAlpha may lower the alpha,
-         * so a game writing 0x00FF0000 must still get a visible red.  Passing
-         * the raw 0x00RRGGBB through leaves alpha at zero and makes every Java
-         * drawing call invisible - the single most confusing possible failure,
-         * because nothing errors and the screen is simply blank. */
-        nj_gfx_set_color(&g, (nj_u4)NJ_ARG_INT(args, 0) | 0xFF000000u);
-    gfx_store(vm, self, &g);
+    fput_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT,
+             (nj_s4)((nj_u4)NJ_ARG_INT(args, 0) | 0xFF000000u));
     return NJ_OK;
 }
 
 NJFN(g_setColorRGB)
 {
-    nj_ref self = NJ_THIS(args);
     nj_s4 r = NJ_ARG_INT(args, 0);
     nj_s4 gg = NJ_ARG_INT(args, 1);
     nj_s4 b = NJ_ARG_INT(args, 2);
-    nj_gfx g;
-    nj_surface sc;
 
     if (r < 0 || r > 255 || gg < 0 || gg > 255 || b < 0 || b > 255) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "colour component out of range");
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    nj_gfx_set_color_rgb(&g, (int)r, (int)gg, (int)b);
-    gfx_store(vm, self, &g);
+    fput_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT,
+             (nj_s4)(0xFF000000u | ((nj_u4)r << 16) | ((nj_u4)gg << 8) | (nj_u4)b));
     return NJ_OK;
 }
 
 NJFN(g_getColor)
 {
-    ret->i = (nj_s4)((nj_u4)fget(vm, NJ_THIS(args), G_CLS, F_G_COLOR, D_INT) &
+    ret->i = (nj_s4)((nj_u4)fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT) &
                      0x00FFFFFFu);
     return NJ_OK;
 }
@@ -1372,25 +1494,22 @@ NJFN(g_setAlpha)
 {
     nj_ref self = NJ_THIS(args);
     nj_s4 a = NJ_ARG_INT(args, 0);
-    nj_gfx g;
-    nj_surface sc;
+    nj_u4 c;
 
     if (a < 0 || a > 255) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "alpha out of range");
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    nj_gfx_set_alpha(&g, (int)a);
-    gfx_store(vm, self, &g);
+    c = (nj_u4)fget_hot(vm, self, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT);
+    fput_hot(vm, self, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT,
+             (nj_s4)((c & 0x00FFFFFFu) | ((nj_u4)a << 24)));
     return NJ_OK;
 }
 
 NJFN(g_getAlpha)
 {
     /* The alpha is part of the colour field, so this needs no pixel access. */
-    nj_s4 c = fget(vm, NJ_THIS(args), G_CLS, F_G_COLOR, D_INT);
+    nj_s4 c = fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT);
     ret->i = (c >> 24) & 0xFF;
     return NJ_OK;
 }
@@ -1398,7 +1517,7 @@ NJFN(g_getAlpha)
 /* getGrayScale(): the luminance of the current colour. */
 NJFN(g_getGrayScale)
 {
-    nj_u4 c = (nj_u4)fget(vm, NJ_THIS(args), G_CLS, F_G_COLOR, D_INT);
+    nj_u4 c = (nj_u4)fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT);
     int r = (int)((c >> 16) & 0xFFu);
     int g_ = (int)((c >> 8) & 0xFFu);
     int b = (int)(c & 0xFFu);
@@ -1411,82 +1530,64 @@ NJFN(g_setXORModeFlag)
 {
     nj_ref self = NJ_THIS(args);
     if (NJ_ARG_INT(args, 0)) {
-        fput(vm, self, G_CLS, F_G_XOR, D_INT, 1);
-        fput(vm, self, G_CLS, F_G_XORC, D_INT, 0x00FFFFFF);
+        fput_hot(vm, self, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT, 1);
+        fput_hot(vm, self, NJ_HF_G_XORC, G_CLS, F_G_XORC, D_INT, 0x00FFFFFF);
     } else {
-        fput(vm, self, G_CLS, F_G_XOR, D_INT, 0);
+        fput_hot(vm, self, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT, 0);
     }
     return NJ_OK;
 }
 
 NJFN(g_setGrayScale)
 {
-    nj_ref self = NJ_THIS(args);
     nj_s4 v = NJ_ARG_INT(args, 0);
-    nj_gfx g;
-    nj_surface sc;
 
     if (v < 0 || v > 255) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "grayscale value out of range");
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    nj_gfx_set_color_rgb(&g, (int)v, (int)v, (int)v);
-    gfx_store(vm, self, &g);
+    fput_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT,
+             (nj_s4)(0xFF000000u | ((nj_u4)v << 16) | ((nj_u4)v << 8) | (nj_u4)v));
     return NJ_OK;
 }
 
 NJFN(g_setBlendMode)
 {
-    nj_ref self = NJ_THIS(args);
     nj_s4 mode = NJ_ARG_INT(args, 0);
-    nj_gfx g;
-    nj_surface sc;
 
     /* MIDP 2.0: 0 = SRC_OVER, 1 = SRC. */
     if (mode != 0 && mode != 1) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "unknown blend mode");
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    nj_gfx_set_blend(&g, (mode == 0) ? NJ_BLEND_SRC_OVER : NJ_BLEND_NONE);
-    gfx_store(vm, self, &g);
+    fput_hot(vm, NJ_THIS(args), NJ_HF_G_BLEND, G_CLS, F_G_BLEND, D_INT,
+             (mode == 0) ? NJ_BLEND_SRC_OVER : NJ_BLEND_NONE);
     return NJ_OK;
 }
 
 NJFN(g_getBlendMode)
 {
-    nj_s4 b = fget(vm, NJ_THIS(args), G_CLS, F_G_BLEND, D_INT);
+    nj_s4 b = fget_hot(vm, NJ_THIS(args), NJ_HF_G_BLEND, G_CLS, F_G_BLEND, D_INT);
     ret->i = (b == NJ_BLEND_NONE) ? 1 : 0;
     return NJ_OK;
 }
 
 NJFN(g_setStrokeStyle)
 {
-    nj_ref self = NJ_THIS(args);
     nj_s4 s = NJ_ARG_INT(args, 0);
-    nj_gfx g;
-    nj_surface sc;
 
     if (s != 0 && s != 1) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "unknown stroke style");
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    nj_gfx_set_stroke(&g, (s == 0) ? NJ_STROKE_SOLID : NJ_STROKE_DOTTED);
-    gfx_store(vm, self, &g);
+    fput_hot(vm, NJ_THIS(args), NJ_HF_G_STROKE, G_CLS, F_G_STROKE, D_INT,
+             (s == 0) ? NJ_STROKE_SOLID : NJ_STROKE_DOTTED);
     return NJ_OK;
 }
 
 NJFN(g_getStrokeStyle)
 {
-    nj_s4 s = fget(vm, NJ_THIS(args), G_CLS, F_G_STROKE, D_INT);
+    nj_s4 s = fget_hot(vm, NJ_THIS(args), NJ_HF_G_STROKE, G_CLS, F_G_STROKE, D_INT);
     ret->i = (s == NJ_STROKE_DOTTED) ? 1 : 0;
     return NJ_OK;
 }
@@ -1499,14 +1600,14 @@ NJFN(g_setFont)
     if (!f) {
         return nj_throw(vm, "java/lang/NullPointerException", "font is null");
     }
-    rput(vm, self, G_CLS, F_G_FONT, D_FONT, f);
+    rput_hot(vm, self, NJ_HF_G_FONT, G_CLS, F_G_FONT, D_FONT, f);
     return NJ_OK;
 }
 
 NJFN(g_getFont)
 {
     nj_ref self = NJ_THIS(args);
-    nj_ref f = rget(vm, self, G_CLS, F_G_FONT, D_FONT);
+    nj_ref f = rget_hot(vm, self, NJ_HF_G_FONT, G_CLS, F_G_FONT, D_FONT);
 
     if (!f) {
         f = rgets(vm, NJ_C_FONT, "sDefault", D_FONT);
@@ -1522,7 +1623,7 @@ NJFN(g_getFont)
             ret->r = NULL;
             return vm->exception ? NJ_ERR : NJ_OK;
         }
-        rput(vm, self, G_CLS, F_G_FONT, D_FONT, f);
+        rput_hot(vm, self, NJ_HF_G_FONT, G_CLS, F_G_FONT, D_FONT, f);
     }
     ret->r = f;
     return NJ_OK;
@@ -1535,10 +1636,10 @@ NJFN(g_setXORMode)
     nj_s4 argb = 0x00FFFFFF;
 
     if (c) {
-        argb = fget(vm, c, G_CLS, F_G_COLOR, D_INT);
+        argb = fget_hot(vm, c, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT);
     }
-    fput(vm, self, G_CLS, F_G_XOR, D_INT, 1);
-    fput(vm, self, G_CLS, F_G_XORC, D_INT, argb);
+    fput_hot(vm, self, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT, 1);
+    fput_hot(vm, self, NJ_HF_G_XORC, G_CLS, F_G_XORC, D_INT, argb);
     return NJ_OK;
 }
 
@@ -1549,12 +1650,11 @@ NJFN(g_drawLine)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_line(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                 NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1564,12 +1664,11 @@ NJFN(g_drawRect)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_rect(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                 NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1579,12 +1678,11 @@ NJFN(g_fillRect)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_fill_rect(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                      NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1594,13 +1692,12 @@ NJFN(g_drawRoundRect)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_round_rect(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                       NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3),
                       NJ_ARG_INT(args, 4), NJ_ARG_INT(args, 5));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1610,13 +1707,12 @@ NJFN(g_fillRoundRect)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_fill_round_rect(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                            NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3),
                            NJ_ARG_INT(args, 4), NJ_ARG_INT(args, 5));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1626,13 +1722,12 @@ NJFN(g_drawArc)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_arc(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3),
                NJ_ARG_INT(args, 4), NJ_ARG_INT(args, 5));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1642,13 +1737,12 @@ NJFN(g_fillArc)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_fill_arc(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                     NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3),
                     NJ_ARG_INT(args, 4), NJ_ARG_INT(args, 5));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1658,13 +1752,12 @@ NJFN(g_drawTriangle)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_triangle(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                     NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3),
                     NJ_ARG_INT(args, 4), NJ_ARG_INT(args, 5), 0);
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1674,13 +1767,12 @@ NJFN(g_fillTriangle)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_triangle(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                     NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3),
                     NJ_ARG_INT(args, 4), NJ_ARG_INT(args, 5), 1);
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1767,7 +1859,6 @@ NJFN(g_drawString)
     }
     nj_gfx_draw_text(&g, nj_string_chars(s), (int)nj_string_len(s),
                      (int)x, (int)y, midp_anchor(anchor));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1788,7 +1879,6 @@ NJFN(g_drawString3)
     }
     nj_gfx_draw_text(&g, nj_string_chars(s), (int)nj_string_len(s),
                      (int)x, (int)y, NJ_ANCHOR_LEFT | NJ_ANCHOR_TOP);
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1815,7 +1905,6 @@ NJFN(g_drawSubstring)
     }
     nj_gfx_draw_text(&g, nj_string_chars(s) + off, (int)len, (int)x, (int)y,
                      midp_anchor(anchor));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1842,7 +1931,6 @@ NJFN(g_drawChars)
     }
     nj_gfx_draw_text(&g, (const nj_u2 *)arr->u.bytes + off, (int)len,
                      (int)x, (int)y, midp_anchor(anchor));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1860,7 +1948,6 @@ NJFN(g_drawChar)
         return NJ_ERR;
     }
     nj_gfx_draw_text(&g, &ch, 1, (int)x, (int)y, midp_anchor(anchor));
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1929,13 +2016,12 @@ NJFN(g_drawImage)
         if (a & NJ_ANCHOR_VCENTER) { y -= view.height / 2; }
         else if (a & NJ_ANCHOR_BOTTOM) { y -= view.height; }
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_draw_region(&g, &view, 0, 0, view.width, view.height,
                        NJ_TRANS_NONE, g.use_xor, g.xor_color, NULL,
                        (int)x, (int)y, NJ_ROP_PAINT);
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -1995,13 +2081,12 @@ NJFN(g_drawRegion)
         if (a & NJ_ANCHOR_VCENTER) { y -= dh / 2; }
         else if (a & NJ_ANCHOR_BOTTOM) { y -= dh; }
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     nj_gfx_draw_region(&g, &view, (int)sx, (int)sy, (int)sw, (int)sh,
                        (int)transform, g.use_xor, g.xor_color, NULL,
                        (int)x, (int)y, NJ_ROP_PAINT);
-    gfx_store(vm, self, &g);
     return NJ_OK;
 }
 
@@ -2052,7 +2137,7 @@ NJFN(g_drawRGB)
     }
 
     nj_render_mirror raw_mirror;
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     /* Every drawRGB sample comes from this int[], even when it also backs a
@@ -2076,6 +2161,70 @@ NJFN(g_drawRGB)
                               : (nj_u8)(src - dst) >= dst_bytes;
     }
     if (disjoint) {
+        if (!alpha && !g.use_xor && !g.mirror &&
+            g.surf->format == NJ_PIXFMT_RGB565 && g.clip_w > 0 && g.clip_h > 0 &&
+            ((uintptr_t)g.surf->pixels & 1u) == 0u &&
+            ((nj_u4)g.surf->stride & 1u) == 0u &&
+            scan >= w && w > 0 && h > 0) {
+            nj_s8 ux0 = (nj_s8)x + g.translate_x;
+            nj_s8 uy0 = (nj_s8)y + g.translate_y;
+            nj_s8 cx0 = g.clip_x > 0 ? g.clip_x : 0;
+            nj_s8 cy0 = g.clip_y > 0 ? g.clip_y : 0;
+            nj_s8 cx1 = (nj_s8)g.clip_x + g.clip_w - 1;
+            nj_s8 cy1 = (nj_s8)g.clip_y + g.clip_h - 1;
+            if (cx1 >= g.surf->width) cx1 = g.surf->width - 1;
+            if (cy1 >= g.surf->height) cy1 = g.surf->height - 1;
+            if (ux0 > cx0) cx0 = ux0;
+            if (uy0 > cy0) cy0 = uy0;
+            if (ux0 + w - 1 < cx1) cx1 = ux0 + w - 1;
+            if (uy0 + h - 1 < cy1) cy1 = uy0 + h - 1;
+            if (cx0 <= cx1 && cy0 <= cy1) {
+                int sx0 = (int)(cx0 - ux0);
+                int sy0 = (int)(cy0 - uy0);
+                int cw = (int)(cx1 - cx0 + 1);
+                int ch = (int)(cy1 - cy0 + 1);
+                const nj_u4 *row_src = direct + (nj_s8)offset + (nj_s8)sy0 * scan + sx0;
+                nj_u1 *row_dst = (nj_u1 *)g.surf->pixels + (nj_size)cy0 * (nj_size)g.surf->stride + (nj_size)cx0 * 2u;
+                for (int r = 0; r < ch; r++) {
+                    const nj_u4 *s = row_src;
+                    nj_u2 *d2 = (nj_u2 *)row_dst;
+                    int n = cw;
+                    if (((uintptr_t)d2 & 2u) != 0u && n > 0) {
+                        nj_u4 c = *s++;
+                        *d2++ = (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+                        n--;
+                    }
+                    if (n >= 2) {
+                        nj_u4 *d4 = (nj_u4 *)d2;
+                        while (n >= 4) {
+                            nj_u4 c0 = s[0], c1 = s[1], c2 = s[2], c3 = s[3];
+                            nj_u4 p0 = ((c0 >> 8) & 0xF800u) | ((c0 >> 5) & 0x07E0u) | ((c0 >> 3) & 0x001Fu);
+                            nj_u4 p1 = ((c1 >> 8) & 0xF800u) | ((c1 >> 5) & 0x07E0u) | ((c1 >> 3) & 0x001Fu);
+                            nj_u4 p2 = ((c2 >> 8) & 0xF800u) | ((c2 >> 5) & 0x07E0u) | ((c2 >> 3) & 0x001Fu);
+                            nj_u4 p3 = ((c3 >> 8) & 0xF800u) | ((c3 >> 5) & 0x07E0u) | ((c3 >> 3) & 0x001Fu);
+                            d4[0] = p0 | (p1 << 16);
+                            d4[1] = p2 | (p3 << 16);
+                            s += 4; d4 += 2; n -= 4;
+                        }
+                        while (n >= 2) {
+                            nj_u4 c0 = s[0], c1 = s[1];
+                            nj_u4 p0 = ((c0 >> 8) & 0xF800u) | ((c0 >> 5) & 0x07E0u) | ((c0 >> 3) & 0x001Fu);
+                            nj_u4 p1 = ((c1 >> 8) & 0xF800u) | ((c1 >> 5) & 0x07E0u) | ((c1 >> 3) & 0x001Fu);
+                            *d4++ = p0 | (p1 << 16);
+                            s += 2; n -= 2;
+                        }
+                        d2 = (nj_u2 *)d4;
+                    }
+                    if (n > 0) {
+                        nj_u4 c = *s;
+                        *d2 = (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+                    }
+                    row_src += scan;
+                    row_dst += g.surf->stride;
+                }
+            }
+            return NJ_OK;
+        }
         int rop = alpha ? NJ_ROP_PAINT : NJ_ROP_OPAQUE;
         nj_s4 base;
         nj_gfx draw_g = g;
@@ -2099,7 +2248,6 @@ NJFN(g_drawRGB)
                                    NJ_TRANS_NONE, 0, 0, NULL,
                                    (int)x, (int)dest_y, rop);
         }
-        gfx_store(vm, self, &g);
         return NJ_OK;
     }
 
@@ -2144,7 +2292,6 @@ NJFN(g_drawRGB)
                                    (int)x, (int)dest_y, NJ_ROP_PAINT);
         }
     }
-    gfx_store(vm, self, &g);
     nj_host_free(vm, rgb);
     return st;
 }
@@ -2199,7 +2346,7 @@ NJFN(g_copyArea)
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "bad horizontal anchor");
     }
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     xs += g.translate_x; ys += g.translate_y;
@@ -2757,10 +2904,27 @@ NJFN(img_createRGBImage)
     if (!dst) {
         return nj_throw(vm, "java/lang/InternalError", "created image has no pixels");
     }
-    for (i = 0; i < n; i++) {
-        nj_u4 p = (nj_u4)nj_array_get_int(arr, (nj_u4)i);
-        nj_u4 a = process_alpha ? ((p >> 24) & 0xFFu) : 0xFFu;
-        dst[i] = (a << 24) | (p & 0x00FFFFFFu);
+    if (arr->kind == NJ_OBJ_ARRAY && arr->aflags == NJ_ARRAY_T_INT) {
+        const nj_u4 *src = (const nj_u4 *)arr->u.bytes;
+        if (process_alpha) {
+            memcpy(dst, src, (nj_size)n * sizeof(nj_u4));
+        } else {
+            for (i = 0; i + 4 <= n; i += 4) {
+                dst[i]     = src[i]     | 0xFF000000u;
+                dst[i + 1] = src[i + 1] | 0xFF000000u;
+                dst[i + 2] = src[i + 2] | 0xFF000000u;
+                dst[i + 3] = src[i + 3] | 0xFF000000u;
+            }
+            for (; i < n; i++) {
+                dst[i] = src[i] | 0xFF000000u;
+            }
+        }
+    } else {
+        for (i = 0; i < n; i++) {
+            nj_u4 p = (nj_u4)nj_array_get_int(arr, (nj_u4)i);
+            nj_u4 a = process_alpha ? ((p >> 24) & 0xFFu) : 0xFFu;
+            dst[i] = (a << 24) | (p & 0x00FFFFFFu);
+        }
     }
     ret->r = out;
     return NJ_OK;
@@ -2856,6 +3020,30 @@ NJFN(img_getRGB)
     px = nj_midp_image_pixels(vm, self);
     if (!px) {
         return nj_throw(vm, "java/lang/IllegalStateException", "image has no pixels");
+    }
+    if (w == 0 || h == 0) {
+        return NJ_OK;
+    }
+    if (dst->kind == NJ_OBJ_ARRAY && dst->aflags == NJ_ARRAY_T_INT) {
+        nj_s8 first = (nj_s8)off;
+        nj_s8 last = (nj_s8)off + (nj_s8)(h - 1) * (nj_s8)scan;
+        nj_s8 low = first < last ? first : last;
+        nj_s8 high = (first > last ? first : last) + (w - 1);
+        if (low >= 0 && high < (nj_s8)dst->length) {
+            nj_u4 *outp = (nj_u4 *)dst->u.bytes;
+            if (scan == iw && x == 0 && w == iw) {
+                memcpy(outp + off, px + (nj_size)y * (nj_size)iw,
+                       (nj_size)h * (nj_size)iw * sizeof(nj_u4));
+            } else {
+                nj_size row_bytes = (nj_size)w * sizeof(nj_u4);
+                for (row = 0; row < h; row++) {
+                    memcpy(outp + (nj_s8)off + (nj_s8)row * (nj_s8)scan,
+                           px + (nj_size)(y + row) * (nj_size)iw + (nj_size)x,
+                           row_bytes);
+                }
+            }
+            return NJ_OK;
+        }
     }
     for (row = 0; row < h; row++) {
         for (col = 0; col < w; col++) {
@@ -4148,7 +4336,11 @@ static nj_ref canvas_ensure_buffer(nj_vm *vm, nj_ref canvas, int w, int h)
     if (buf && img_dims(vm, buf, &bw, &bh) && bw == w && bh == h) {
         return buf;
     }
-    buf = img_alloc(vm, w, h, 0);
+    buf = img_alloc_fmt(vm, w, h, 0,
+                        (vm->screen.format == NJ_PIXFMT_RGB565 &&
+                         vm->render_quality.scale <= 1 &&
+                         vm->render_quality.ssaa <= 1)
+                        ? NJ_PIXFMT_RGB565 : NJ_PIXFMT_ARGB8888);
     if (!buf) {
         return NULL;
     }
@@ -11160,15 +11352,6 @@ NJFN(dg_drawImage)
     return g_drawRegion(vm, th, a + 1, ret);
 }
 
-/* DG fills sample integer coordinates with half-open edges: top/left are
- * included, bottom/right excluded. Sorted crossings implement even-odd parity,
- * including concavities, retraced edges and self-intersections. */
-static int dg_cross_compare(const void *a, const void *b)
-{
-    nj_s8 x = *(const nj_s8 *)a, y = *(const nj_s8 *)b;
-    return (x > y) - (x < y);
-}
-
 /* ceil(x at y). Each coordinate difference is at most UINT32_MAX, so the
  * unsigned product fits uint64_t even when its signed equivalent would not. */
 static nj_s8 dg_edge_ceil(nj_s4 x0, nj_s4 y0, nj_s4 x1, nj_s4 y1, nj_s8 y)
@@ -11187,49 +11370,119 @@ static nj_s8 dg_edge_ceil(nj_s4 x0, nj_s4 y0, nj_s4 x1, nj_s4 y1, nj_s8 y)
                   : (nj_s8)x0 + (nj_s8)(product / dy) + (product % dy != 0);
 }
 
+static inline nj_s4 dg_edge_ceil32(nj_s4 x0, nj_s4 y0, nj_s4 x1, nj_s4 y1, nj_s4 y)
+{
+    nj_s4 dx, dy, t;
+    nj_u4 adx, prod;
+    if (y0 > y1) {
+        nj_s4 swap = x0; x0 = x1; x1 = swap;
+        swap = y0; y0 = y1; y1 = swap;
+    }
+    dx = x1 - x0;
+    dy = y1 - y0;
+    t = y - y0;
+    adx = (nj_u4)(dx < 0 ? -dx : dx);
+    prod = adx * (nj_u4)t;
+    return dx < 0 ? x0 - (nj_s4)(prod / (nj_u4)dy)
+                  : x0 + (nj_s4)(prod / (nj_u4)dy) + ((prod % (nj_u4)dy) != 0u);
+}
+
 static nj_status dg_fill_poly(nj_vm *vm, nj_gfx *g,
                               const nj_s4 *xs, const nj_s4 *ys, nj_s4 n)
 {
+    nj_s8 cross_stack[64];
     nj_s8 ymin, ymax, y, *crossings;
     nj_s4 i, j;
-    nj_u8 bytes = (nj_u8)(n > 0 ? n : 0) * sizeof(*crossings);
+    int heap_buf = 0;
+    int fits32 = 1;
     if (n < 3 || g->clip_w <= 0 || g->clip_h <= 0 || !(g->color >> 24))
         return NJ_OK;
     ymin = ymax = ys[0];
-    for (i = 1; i < n; ++i) {
-        if (ys[i] < ymin) ymin = ys[i];
-        if (ys[i] > ymax) ymax = ys[i];
+    for (i = 0; i < n; ++i) {
+        nj_s4 vx = xs[i], vy = ys[i];
+        if (vy < ymin) ymin = vy;
+        if (vy > ymax) ymax = vy;
+        if (vx < -32768 || vx > 32767 || vy < -32768 || vy > 32767) fits32 = 0;
     }
+    if (g->translate_x < -32768 || g->translate_x > 32767 ||
+        g->translate_y < -32768 || g->translate_y > 32767) fits32 = 0;
     ymin += g->translate_y; ymax += g->translate_y;
     if (ymin < g->clip_y) ymin = g->clip_y;
     if (ymax > (nj_s8)g->clip_y + g->clip_h) ymax = (nj_s8)g->clip_y + g->clip_h;
     if (ymin >= ymax) return NJ_OK;
-    if (bytes > (nj_size)-1) return nj_throw_oom(vm);
-    crossings = (nj_s8 *)nj_host_alloc(vm, (nj_size)bytes);
-    if (!crossings) return nj_throw_oom(vm);
-    for (y = ymin; y < ymax; ++y) {
-        nj_s8 uy = y - g->translate_y;
-        nj_s4 count = 0;
-        for (i = 0, j = n - 1; i < n; j = i++) {
-            if (((nj_s8)ys[i] <= uy && (nj_s8)ys[j] > uy) ||
-                ((nj_s8)ys[j] <= uy && (nj_s8)ys[i] > uy))
-                crossings[count++] = dg_edge_ceil(xs[i], ys[i], xs[j], ys[j], uy)
-                                     + g->translate_x;
+    if (n <= 64) {
+        crossings = cross_stack;
+    } else {
+        nj_u8 bytes = (nj_u8)n * sizeof(*crossings);
+        if (bytes > (nj_size)-1) return nj_throw_oom(vm);
+        crossings = (nj_s8 *)nj_host_alloc(vm, (nj_size)bytes);
+        if (!crossings) return nj_throw_oom(vm);
+        heap_buf = 1;
+    }
+    if (fits32) {
+        nj_s4 cross32_stack[64];
+        nj_s4 *c32 = (n <= 64) ? cross32_stack : (nj_s4 *)crossings;
+        nj_s4 tx = (nj_s4)g->translate_x;
+        nj_s4 ty = (nj_s4)g->translate_y;
+        nj_s4 cx0 = (nj_s4)g->clip_x;
+        nj_s4 cx1 = cx0 + (nj_s4)g->clip_w;
+        nj_gfx row = *g;
+        row.translate_x = row.translate_y = 0;
+        row.blend = 1; row.use_xor = 0;
+        for (nj_s4 y32 = (nj_s4)ymin; y32 < (nj_s4)ymax; ++y32) {
+            nj_s4 uy = y32 - ty;
+            nj_s4 count = 0;
+            for (i = 0, j = n - 1; i < n; j = i++) {
+                nj_s4 yi = ys[i], yj = ys[j];
+                if ((yi <= uy && yj > uy) || (yj <= uy && yi > uy)) {
+                    nj_s4 val = dg_edge_ceil32(xs[i], yi, xs[j], yj, uy) + tx;
+                    nj_s4 k = count++;
+                    while (k > 0 && c32[k - 1] > val) {
+                        c32[k] = c32[k - 1];
+                        k--;
+                    }
+                    c32[k] = val;
+                }
+            }
+            for (i = 0; i + 1 < count; i += 2) {
+                nj_s4 left = c32[i], right = c32[i + 1];
+                if (left < cx0) left = cx0;
+                if (right > cx1) right = cx1;
+                if (left >= right) continue;
+                nj_gfx_fill_rect(&row, (int)left, (int)y32, (int)(right - left), 1);
+            }
         }
-        qsort(crossings, (size_t)count, sizeof(*crossings), dg_cross_compare);
-        for (i = 0; i + 1 < count; i += 2) {
-            nj_s8 left = crossings[i], right = crossings[i + 1];
-            nj_gfx row = *g;
-            if (left < g->clip_x) left = g->clip_x;
-            if (right > (nj_s8)g->clip_x + g->clip_w)
-                right = (nj_s8)g->clip_x + g->clip_w;
-            if (left >= right) continue;
-            row.translate_x = row.translate_y = 0;
-            row.blend = 1; row.use_xor = 0;
-            nj_gfx_fill_rect(&row, (int)left, (int)y, (int)(right - left), 1);
+    } else {
+        for (y = ymin; y < ymax; ++y) {
+            nj_s8 uy = y - g->translate_y;
+            nj_s4 count = 0;
+            for (i = 0, j = n - 1; i < n; j = i++) {
+                if (((nj_s8)ys[i] <= uy && (nj_s8)ys[j] > uy) ||
+                    ((nj_s8)ys[j] <= uy && (nj_s8)ys[i] > uy)) {
+                    nj_s8 val = dg_edge_ceil(xs[i], ys[i], xs[j], ys[j], uy)
+                              + g->translate_x;
+                    nj_s4 k = count++;
+                    while (k > 0 && crossings[k - 1] > val) {
+                        crossings[k] = crossings[k - 1];
+                        k--;
+                    }
+                    crossings[k] = val;
+                }
+            }
+            for (i = 0; i + 1 < count; i += 2) {
+                nj_s8 left = crossings[i], right = crossings[i + 1];
+                nj_gfx row = *g;
+                if (left < g->clip_x) left = g->clip_x;
+                if (right > (nj_s8)g->clip_x + g->clip_w)
+                    right = (nj_s8)g->clip_x + g->clip_w;
+                if (left >= right) continue;
+                row.translate_x = row.translate_y = 0;
+                row.blend = 1; row.use_xor = 0;
+                nj_gfx_fill_rect(&row, (int)left, (int)y, (int)(right - left), 1);
+            }
         }
     }
-    nj_host_free(vm, crossings);
+    if (heap_buf) nj_host_free(vm, crossings);
     return NJ_OK;
 }
 
@@ -11317,7 +11570,7 @@ NJFN(dg_fillTriangle)
     nj_surface sc;
     nj_s4 xs[3], ys[3];
     int i;
-    if (!gfx_load(vm, NJ_THIS(args), &g, &sc)) return NJ_ERR;
+    if (!gfx_load_ex(vm, NJ_THIS(args), &g, &sc, 0)) return NJ_ERR;
     for (i = 0; i < 3; ++i) {
         xs[i] = NJ_ARG_INT(args, 2 * i); ys[i] = NJ_ARG_INT(args, 2 * i + 1);
     }
@@ -11359,7 +11612,7 @@ NJFN(dg_fillPolygon)
     nj_surface sc;
     nj_s4 *xs = NULL, *ys = NULL, n = 0;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     if (!dg_poly_args(vm, args, &g, &xs, &ys, &n)) {
@@ -11376,7 +11629,7 @@ NJFN(dg_drawPolygon)
     nj_surface sc;
     nj_s4 *xs = NULL, *ys = NULL, n = 0;
 
-    if (!gfx_load(vm, self, &g, &sc)) {
+    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
     }
     if (!dg_poly_args(vm, args, &g, &xs, &ys, &n)) {

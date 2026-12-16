@@ -92,6 +92,9 @@ struct nj_jit {
     nj_u2 *cur_map;
     nj_u4 arena_used;
     nj_u4 usage_tick;
+    void *backend_scratch;
+    nj_size backend_scratch_size;
+    nj_u1 compile_buf[NJ_JIT_MAX_CODE_BYTES];
 };
 
 #if NJ_JIT_STATS
@@ -118,6 +121,10 @@ struct nj_jit {
 #  define NJ_JIT_COMPILE nj_x86_64_compile
 #  define NJ_JIT_ANALYZE nj_x86_64_analyze
 #  define NJ_JIT_ENGINE_NAME "x86_64-baseline"
+#elif NJ_JIT_HOST_MIPS32
+#  define NJ_JIT_COMPILE nj_mips32_compile
+#  define NJ_JIT_ANALYZE nj_mips32_analyze
+#  define NJ_JIT_ENGINE_NAME "mips32-baseline"
 #endif
 
 static void jit_snapshot(const struct nj_jit *jit, nj_jit_stats *out)
@@ -205,7 +212,28 @@ void nj_jit_disable(nj_vm *vm)
         nj_jit_entry *e = &jit->entries[i];
         if (e->code) vm->port->code_free(vm->port->ud, e->code, e->block.size);
     }
+    if (jit->backend_scratch) {
+        nj_host_free(vm, jit->backend_scratch);
+    }
     nj_host_free(vm, jit);
+}
+
+void *nj_jit_scratch(nj_vm *vm, nj_size size)
+{
+    struct nj_jit *jit = vm ? vm->jit : NULL;
+    void *p;
+    if (!jit || size == 0u) return NULL;
+    if (jit->backend_scratch && jit->backend_scratch_size >= size) {
+        return jit->backend_scratch;
+    }
+    p = nj_host_alloc(vm, size);
+    if (!p) return NULL;
+    if (jit->backend_scratch) {
+        nj_host_free(vm, jit->backend_scratch);
+    }
+    jit->backend_scratch = p;
+    jit->backend_scratch_size = size;
+    return p;
 }
 
 nj_status nj_jit_set_mode(nj_vm *vm, nj_jit_mode mode)
@@ -433,7 +461,7 @@ static nj_jit_entry *jit_entry_find(struct nj_jit *jit, const nj_method *m,
 static nj_jit_entry *jit_compile(struct nj_jit *jit, nj_u2 *cell,
                                  const nj_method *m, nj_u4 pc)
 {
-    nj_u1 bytes[NJ_JIT_MAX_CODE_BYTES];
+    nj_u1 *bytes = jit->compile_buf;
     nj_jit_block block;
     const nj_port *port = jit->vm->port;
     nj_u4 set, slot = 0u;
@@ -447,7 +475,7 @@ static nj_jit_entry *jit_compile(struct nj_jit *jit, nj_u2 *cell,
         if (cell) *cell = (nj_u2)(JIT_CELL_COMPILED | (nj_u2)slot);
         return e;
     }
-    if (!NJ_JIT_COMPILE(jit->vm, m, pc, bytes, sizeof(bytes), &block)) {
+    if (!NJ_JIT_COMPILE(jit->vm, m, pc, bytes, NJ_JIT_MAX_CODE_BYTES, &block)) {
         if (cell) *cell = JIT_CELL_REFUSED;
         jit->stats.unsupported_blocks++;
         jit->stats.declined_blocks++;

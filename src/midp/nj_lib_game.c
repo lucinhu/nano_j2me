@@ -213,27 +213,46 @@ static void fsr(nj_vm *vm, nj_ref o, const char *cls, const char *name,
 }
 
 /* Layer state: declared in Layer, inherited by Sprite and TiledLayer. */
-static nj_s4 lay_x(nj_vm *vm, nj_ref o) { return fgi(vm, o, NJ_C_LAYER, NJ_F_L_X, D_INT); }
-static nj_s4 lay_y(nj_vm *vm, nj_ref o) { return fgi(vm, o, NJ_C_LAYER, NJ_F_L_Y, D_INT); }
-static nj_s4 lay_w(nj_vm *vm, nj_ref o) { return fgi(vm, o, NJ_C_LAYER, NJ_F_L_W, D_INT); }
-static nj_s4 lay_h(nj_vm *vm, nj_ref o) { return fgi(vm, o, NJ_C_LAYER, NJ_F_L_H, D_INT); }
+static inline nj_s4 lay_x(nj_vm *vm, nj_ref o)
+{
+    nj_field *f = nj_hot_field(vm, NJ_HF_LAY_X, NJ_C_LAYER, NJ_F_L_X, D_INT);
+    return f ? nj_field_read_int(vm, o, f) : 0;
+}
+static inline nj_s4 lay_y(nj_vm *vm, nj_ref o)
+{
+    nj_field *f = nj_hot_field(vm, NJ_HF_LAY_Y, NJ_C_LAYER, NJ_F_L_Y, D_INT);
+    return f ? nj_field_read_int(vm, o, f) : 0;
+}
+static inline nj_s4 lay_w(nj_vm *vm, nj_ref o)
+{
+    nj_field *f = nj_hot_field(vm, NJ_HF_LAY_W, NJ_C_LAYER, NJ_F_L_W, D_INT);
+    return f ? nj_field_read_int(vm, o, f) : 0;
+}
+static inline nj_s4 lay_h(nj_vm *vm, nj_ref o)
+{
+    nj_field *f = nj_hot_field(vm, NJ_HF_LAY_H, NJ_C_LAYER, NJ_F_L_H, D_INT);
+    return f ? nj_field_read_int(vm, o, f) : 0;
+}
 
 static void lay_pos(nj_vm *vm, nj_ref o, int x, int y)
 {
-    fsi(vm, o, NJ_C_LAYER, NJ_F_L_X, D_INT, x);
-    fsi(vm, o, NJ_C_LAYER, NJ_F_L_Y, D_INT, y);
+    nj_field *fx = nj_hot_field(vm, NJ_HF_LAY_X, NJ_C_LAYER, NJ_F_L_X, D_INT);
+    nj_field *fy = nj_hot_field(vm, NJ_HF_LAY_Y, NJ_C_LAYER, NJ_F_L_Y, D_INT);
+    if (fx) nj_field_write_int(vm, o, fx, x);
+    if (fy) nj_field_write_int(vm, o, fy, y);
 }
 
 static void lay_size(nj_vm *vm, nj_ref o, int w, int h)
 {
-    fsi(vm, o, NJ_C_LAYER, NJ_F_L_W, D_INT, w);
-    fsi(vm, o, NJ_C_LAYER, NJ_F_L_H, D_INT, h);
+    nj_field *fw = nj_hot_field(vm, NJ_HF_LAY_W, NJ_C_LAYER, NJ_F_L_W, D_INT);
+    nj_field *fh = nj_hot_field(vm, NJ_HF_LAY_H, NJ_C_LAYER, NJ_F_L_H, D_INT);
+    if (fw) nj_field_write_int(vm, o, fw, w);
+    if (fh) nj_field_write_int(vm, o, fh, h);
 }
 
-static int lay_visible(nj_vm *vm, nj_ref o)
+static inline int lay_visible(nj_vm *vm, nj_ref o)
 {
-    /* Absent field => visible, which is the documented default anyway. */
-    nj_field *f = nj_field_lookup(vm, NJ_C_LAYER, NJ_F_L_VISIBLE, D_BOOL, 0);
+    nj_field *f = nj_hot_field(vm, NJ_HF_LAY_VIS, NJ_C_LAYER, NJ_F_L_VISIBLE, D_BOOL);
     return f ? (nj_field_read_int(vm, o, f) != 0) : 1;
 }
 
@@ -950,11 +969,17 @@ NJFN(sprite_paint)
     if (!lay_visible(vm, self)) {
         return NJ_OK;
     }
-    imgref = fgr(vm, self, NJ_C_SPRITE, NJ_F_SP_IMAGE, D_IMAGE);
+    {
+        nj_field *fimg = nj_hot_field(vm, NJ_HF_SP_IMG, NJ_C_SPRITE, NJ_F_SP_IMAGE, D_IMAGE);
+        imgref = fimg ? nj_field_read_ref(vm, self, fimg) : NULL;
+    }
     if (!nj_midp_image_view(vm, imgref, &view)) {
         return NJ_OK;
     }
-    t = (int)SPG(vm, self, NJ_F_SP_TRANS, D_INT);
+    {
+        nj_field *ft = nj_hot_field(vm, NJ_HF_SP_TRANS, NJ_C_SPRITE, NJ_F_SP_TRANS, D_INT);
+        t = ft ? (int)nj_field_read_int(vm, self, ft) : 0;
+    }
     if (!trans_ok(t)) {
         t = NJ_TRANS_NONE;
     }
@@ -962,7 +987,7 @@ NJFN(sprite_paint)
     if (sw <= 0 || sh <= 0) {
         return NJ_OK;
     }
-    if (!nj_midp_gfx_load(vm, gobj, &g, &scratch)) {
+    if (!nj_midp_gfx_load_nofont(vm, gobj, &g, &scratch)) {
         return vm->exception ? NJ_ERR : NJ_OK;
     }
 
@@ -1059,10 +1084,10 @@ static void sp_world_rect(const sp_view *v, int *x, int *y, int *w, int *h)
 /*
  * Is the pixel at visual-local (vx,vy) opaque?
  *
- * Opaque means "the player can see it": alpha != 0.  Every Image in this
- * runtime is ARGB8888 (nj_midp_image_pixels), so the alpha channel is always
- * there; an image decoded from an opaque source simply has 0xFF everywhere and
- * every pixel answers "opaque", which is the same answer a
+ * Opaque means "the player can see it": alpha != 0.  Images passed through the
+ * public Image APIs are ARGB8888 (nj_midp_image_pixels), so the alpha channel
+ * is always there; an image decoded from an opaque source simply has 0xFF
+ * everywhere and every pixel answers "opaque", which is the same answer a
  * compare-against-the-transparent-colour test gives.  Pixels outside the frame
  * (a collision rectangle may be larger than the sprite) and pixels outside the
  * collision rectangle are transparent, as MIDP specifies.
@@ -1916,7 +1941,7 @@ NJFN(tiled_paint)
     }
     tl_load(vm, self, &v);
     if (!v.visible || !v.ok) return NJ_OK;
-    if (!nj_midp_gfx_load(vm, gobj, &g, &scratch)) {
+    if (!nj_midp_gfx_load_nofont(vm, gobj, &g, &scratch)) {
         return vm->exception ? NJ_ERR : NJ_OK;
     }
     origin_x = (nj_s8)v.lx + g.translate_x;
@@ -2293,23 +2318,7 @@ NJFN(lm_paint)
  * exists (the Canvas constructor may have created it already) and that it
  * starts white.
  */
-static void gc_fill_white(nj_vm *vm, nj_ref img)
-{
-    int w = 0, h = 0, i, n;
-    nj_u4 *px;
-
-    if (!nj_midp_image_size(vm, img, &w, &h)) {
-        return;
-    }
-    px = nj_midp_image_pixels(vm, img);
-    if (!px) {
-        return;
-    }
-    n = w * h;
-    for (i = 0; i < n; i++) {
-        px[i] = 0xFFFFFFFFu;
-    }
-}
+static inline void nj_lib_game_unused_guard(void) { }
 
 static nj_ref gc_buffer(nj_vm *vm, nj_ref self, int create)
 {
@@ -2339,13 +2348,12 @@ static nj_ref gc_buffer(nj_vm *vm, nj_ref self, int create)
     if (h <= 0) { h = NJ_SCREEN_HEIGHT; }
 
     mark = nj_root_mark(vm);
-    buf = nj_root(vm, nj_midp_image_new(vm, w, h, 1));
+    buf = nj_root(vm, nj_midp_image_new_screen_fmt(vm, w, h, 1));
     if (!buf) {
         nj_root_release(vm, mark);
         nj_clear_exception(vm);
         return NULL;
     }
-    gc_fill_white(vm, buf);
     fsr(vm, self, NJ_C_CANVAS, NJ_F_C_BUFFER, D_IMAGE, buf);
     fsi(vm, self, NJ_C_CANVAS, NJ_F_C_WIDTH, D_INT, w);
     fsi(vm, self, NJ_C_CANVAS, NJ_F_C_HEIGHT, D_INT, h);
@@ -2507,6 +2515,15 @@ static void gc_copy_region(nj_surface *dst, nj_surface *src,
     if (x1 <= x0 || y1 <= y0) {
         return;
     }
+    if (x0 == 0 && sx == 0 && x1 == dst->width &&
+        src->stride == dst->stride &&
+        dst->stride == dst->width * dst->bpp) {
+        const nj_u1 *sp = (const nj_u1 *)src->pixels +
+                          (nj_size)(sy + (y0 - dy)) * (nj_size)src->stride;
+        nj_u1 *dp = (nj_u1 *)dst->pixels + (nj_size)y0 * (nj_size)dst->stride;
+        memcpy(dp, sp, (nj_size)(y1 - y0) * (nj_size)dst->stride);
+        return;
+    }
     for (y = y0; y < y1; y++) {
         const nj_u1 *sp = (const nj_u1 *)src->pixels +
                           (nj_size)(sy + (y - dy)) * (nj_size)src->stride +
@@ -2542,7 +2559,8 @@ static void gc_blit(nj_vm *vm, nj_ref buf, nj_surface *dst,
 
     if (vm->render_quality.scale <= 1 && vm->render_quality.ssaa <= 1 &&
         src->format == dst->format && src->bpp == dst->bpp &&
-        src->format == NJ_PIXFMT_ARGB8888) {
+        (src->format == NJ_PIXFMT_ARGB8888 ||
+         src->format == NJ_PIXFMT_RGB565)) {
         gc_copy_region(dst, src, dx, dy, sx, sy, w, h, cx, cy, cw, ch);
         return;
     }
@@ -2604,7 +2622,7 @@ static void gc_flush_region(nj_vm *vm, nj_ref self, nj_ref gobj,
         nj_surface scratch;
         nj_gfx g;
 
-        if (!nj_midp_gfx_load(vm, gobj, &g, &scratch)) {
+        if (!nj_midp_gfx_load_nofont(vm, gobj, &g, &scratch)) {
             return;
         }
         if (fgr(vm, gobj, NJ_C_GRAPHICS, NJ_F_G_TARGET, D_IMAGE) == buf) {

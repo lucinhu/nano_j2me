@@ -224,6 +224,66 @@ static int nj2d_opaque(const nj_gfx *g)
 #define NJ2D_OP(kind, cap) ((void)0)
 #endif
 
+#if defined(__MIPSEL__) || defined(__i386__) || defined(__x86_64__) || defined(__ARMEL__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+static inline nj_u2 nj_get16_ua(const nj_u1 *p)
+{
+    if (((uintptr_t)p & 1u) == 0u) return *(const nj_u2 *)p;
+    return (nj_u2)p[0] | ((nj_u2)p[1] << 8);
+}
+
+static inline void nj_put16_ua(nj_u1 *p, nj_u2 v)
+{
+    if (((uintptr_t)p & 1u) == 0u) *(nj_u2 *)p = v;
+    else { p[0] = (nj_u1)v; p[1] = (nj_u1)(v >> 8); }
+}
+
+static inline nj_u4 nj_get32_ua(const nj_u1 *p)
+{
+    if (((uintptr_t)p & 3u) == 0u) return *(const nj_u4 *)p;
+    return (nj_u4)p[0] | ((nj_u4)p[1] << 8) | ((nj_u4)p[2] << 16) | ((nj_u4)p[3] << 24);
+}
+
+static inline void nj_put32_ua(nj_u1 *p, nj_u4 v)
+{
+    if (((uintptr_t)p & 3u) == 0u) *(nj_u4 *)p = v;
+    else {
+        p[0] = (nj_u1)v;
+        p[1] = (nj_u1)(v >> 8);
+        p[2] = (nj_u1)(v >> 16);
+        p[3] = (nj_u1)(v >> 24);
+    }
+}
+#else
+static inline nj_u2 nj_get16_ua(const nj_u1 *p) { nj_u2 v; memcpy(&v, p, 2); return v; }
+static inline void nj_put16_ua(nj_u1 *p, nj_u2 v) { memcpy(p, &v, 2); }
+static inline nj_u4 nj_get32_ua(const nj_u1 *p) { nj_u4 v; memcpy(&v, p, 4); return v; }
+static inline void nj_put32_ua(nj_u1 *p, nj_u4 v) { memcpy(p, &v, 4); }
+#endif
+
+static inline void nj_copy_bytes_fast(nj_u1 *d, const nj_u1 *s, int n)
+{
+    if (n >= 256) {
+        memcpy(d, s, (size_t)n);
+        return;
+    }
+    if ((((uintptr_t)d | (uintptr_t)s) & 3u) == 0u) {
+        nj_u4 *d4 = (nj_u4 *)d;
+        const nj_u4 *s4 = (const nj_u4 *)s;
+        while (n >= 16) {
+            d4[0] = s4[0]; d4[1] = s4[1]; d4[2] = s4[2]; d4[3] = s4[3];
+            d4 += 4; s4 += 4; n -= 16;
+        }
+        while (n >= 4) { *d4++ = *s4++; n -= 4; }
+        d = (nj_u1 *)d4; s = (const nj_u1 *)s4;
+    } else if ((((uintptr_t)d | (uintptr_t)s) & 1u) == 0u) {
+        nj_u2 *d2 = (nj_u2 *)d;
+        const nj_u2 *s2 = (const nj_u2 *)s;
+        while (n >= 2) { *d2++ = *s2++; n -= 2; }
+        d = (nj_u1 *)d2; s = (const nj_u1 *)s2;
+    }
+    while (n-- > 0) *d++ = *s++;
+}
+
 /* ------------------------------------------------------------------ */
 /* Limits / fixed point                                                */
 /* ------------------------------------------------------------------ */
@@ -389,51 +449,7 @@ static int nj_surface_ok(const nj_surface *s)
     return 1;
 }
 
-static nj_u4 nj_raw_get(const nj_surface *s, int x, int y, int bpp)
-{
-    const nj_u1 *p = (const nj_u1 *)s->pixels
-                   + (nj_s8)y * s->stride + (nj_s8)x * bpp;
-
-    switch (s->format) {
-    case NJ_PIXFMT_RGB565: {
-        nj_u2 v;
-        memcpy(&v, p, sizeof v);
-        return (nj_u4)v;
-    }
-    case NJ_PIXFMT_RGB888:
-        return ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | (nj_u4)p[2];
-    default: {
-        nj_u4 v;
-        memcpy(&v, p, sizeof v);
-        return v;
-    }
-    }
-}
-
-static void nj_raw_set(nj_surface *s, int x, int y, int bpp, nj_u4 packed)
-{
-    nj_u1 *p = (nj_u1 *)s->pixels + (nj_s8)y * s->stride + (nj_s8)x * bpp;
-
-    switch (s->format) {
-    case NJ_PIXFMT_RGB565: {
-        nj_u2 v = (nj_u2)packed;
-        memcpy(p, &v, sizeof v);
-        break;
-    }
-    case NJ_PIXFMT_RGB888:
-        p[0] = (nj_u1)((packed >> 16) & 0xFFu);
-        p[1] = (nj_u1)((packed >> 8) & 0xFFu);
-        p[2] = (nj_u1)(packed & 0xFFu);
-        break;
-    default: {
-        nj_u4 v = packed;
-        memcpy(p, &v, sizeof v);
-        break;
-    }
-    }
-}
-
-nj_u4 nj_surface_format_color(int format, nj_u4 argb)
+static inline nj_u4 nj_pack_color(int format, nj_u4 argb)
 {
     nj_u4 r = (argb >> 16) & 0xFFu;
     nj_u4 g = (argb >> 8) & 0xFFu;
@@ -447,6 +463,59 @@ nj_u4 nj_surface_format_color(int format, nj_u4 argb)
     default:
         return argb;
     }
+}
+
+static inline nj_u4 nj_raw_get(const nj_surface *s, int x, int y, int bpp)
+{
+    const nj_u1 *p = (const nj_u1 *)s->pixels
+                   + (nj_size)y * (nj_size)s->stride + (nj_size)x * (nj_size)bpp;
+
+    switch (s->format) {
+    case NJ_PIXFMT_RGB565: {
+        if (((uintptr_t)p & 1u) == 0u) return (nj_u4)*(const nj_u2 *)p;
+        nj_u2 v;
+        memcpy(&v, p, sizeof v);
+        return (nj_u4)v;
+    }
+    case NJ_PIXFMT_RGB888:
+        return ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | (nj_u4)p[2];
+    default: {
+        if (((uintptr_t)p & 3u) == 0u) return *(const nj_u4 *)p;
+        nj_u4 v;
+        memcpy(&v, p, sizeof v);
+        return v;
+    }
+    }
+}
+
+static inline void nj_raw_set(nj_surface *s, int x, int y, int bpp, nj_u4 packed)
+{
+    nj_u1 *p = (nj_u1 *)s->pixels + (nj_size)y * (nj_size)s->stride + (nj_size)x * (nj_size)bpp;
+
+    switch (s->format) {
+    case NJ_PIXFMT_RGB565: {
+        nj_u2 v = (nj_u2)packed;
+        if (((uintptr_t)p & 1u) == 0u) *(nj_u2 *)p = v;
+        else memcpy(p, &v, sizeof v);
+        break;
+    }
+    case NJ_PIXFMT_RGB888:
+        p[0] = (nj_u1)((packed >> 16) & 0xFFu);
+        p[1] = (nj_u1)((packed >> 8) & 0xFFu);
+        p[2] = (nj_u1)(packed & 0xFFu);
+        break;
+    default: {
+        nj_u4 v = packed;
+        if (((uintptr_t)p & 3u) == 0u) *(nj_u4 *)p = v;
+        else memcpy(p, &v, sizeof v);
+        break;
+    }
+    }
+}
+
+nj_u4 nj_surface_format_color(int format, nj_u4 argb)
+{
+    return nj_pack_color(format, argb);
 }
 
 nj_u4 nj_surface_get(const nj_surface *s, int x, int y)
@@ -566,11 +635,18 @@ void nj_gfx_blend_pixel(nj_surface *s, int x, int y, nj_u4 argb, int alpha)
 /* ------------------------------------------------------------------ */
 /* Graphics state                                                      */
 /* ------------------------------------------------------------------ */
-void nj_gfx_init(nj_gfx *g, nj_surface *surf)
+static inline int nj_format_bpp_fast(int format)
 {
-    if (!g) {
-        return;
+    switch (format) {
+    case NJ_PIXFMT_RGB565:   return 2;
+    case NJ_PIXFMT_RGB888:   return 3;
+    case NJ_PIXFMT_ARGB8888: return 4;
+    default:                 return 0;
     }
+}
+
+static inline void nj_gfx_init_core(nj_gfx *g, nj_surface *surf)
+{
     g->mirror = NULL;
     g->surf = surf;
     g->color = 0xFF000000u;            /* opaque black */
@@ -586,10 +662,8 @@ void nj_gfx_init(nj_gfx *g, nj_surface *surf)
     g->accel = NULL;
     g->accel_ud = NULL;
 #endif
-    g->font = nj_font_builtin(NJ_FONT_SIZE_MEDIUM, NJ_FONT_STYLE_PLAIN);
-
     if (surf) {
-        surf->bpp = nj_format_bpp(surf->format);   /* cache bytes per pixel */
+        surf->bpp = nj_format_bpp_fast(surf->format);
         if (surf->width > 0 && surf->height > 0) {
             g->clip_x = 0;
             g->clip_y = 0;
@@ -607,6 +681,24 @@ void nj_gfx_init(nj_gfx *g, nj_surface *surf)
         g->clip_w = 0;
         g->clip_h = 0;
     }
+}
+
+void nj_gfx_init(nj_gfx *g, nj_surface *surf)
+{
+    if (!g) {
+        return;
+    }
+    nj_gfx_init_core(g, surf);
+    g->font = nj_font_builtin(NJ_FONT_SIZE_MEDIUM, NJ_FONT_STYLE_PLAIN);
+}
+
+void nj_gfx_init_nofont(nj_gfx *g, nj_surface *surf)
+{
+    if (!g) {
+        return;
+    }
+    nj_gfx_init_core(g, surf);
+    g->font = NULL;
 }
 
 void nj_gfx_set_accel(nj_gfx *g, const nj_gfx_accel *backend, void *ud)
@@ -936,49 +1028,69 @@ void nj_gfx_blend_coverage(nj_gfx *g, int x, int y, int coverage)
 static nj_u4 nj_blend_argb(nj_u4 dst, nj_u4 src);
 
 /* Inclusive horizontal run, already clipped to the clip rectangle. */
-static void nj_span(nj_gfx *g, int x0, int x1, int y, nj_u4 argb)
+static inline void nj_span(nj_gfx *g, int x0, int x1, int y, nj_u4 argb)
 {
     int x;
 
     if (x1 < x0) {
         return;
     }
-    /*
-     * A fully opaque colour leaves every pixel of the run at `argb` whatever
-     * the blend mode is, so the run is a fill - and nj_plot() plus
-     * nj_gfx_blend_pixel() would re-ask the surface for its format and
-     * re-check its bounds once per pixel to discover that.  nj_span showed up
-     * as 74% of the rasteriser time in a profiled run of
-     * 合金弹头4(完美汉化版)_4053 (230M calls through nj_plot and
-     * nj_gfx_blend_pixel for 3000 frames), so write the bytes here.
-     */
     if (!g->use_xor
         && (g->blend != NJ_BLEND_SRC_OVER || ((argb >> 24) & 0xFFu) == 255u)) {
         int bpp = nj_surface_bpp(g->surf);
-        nj_u4 packed = nj_surface_format_color(g->surf->format, argb);
-        nj_u1 *p = (nj_u1 *)g->surf->pixels + (nj_s8)y * g->surf->stride
-                 + (nj_s8)x0 * bpp;
+        nj_u4 packed = nj_pack_color(g->surf->format, argb);
+        nj_u1 *p = (nj_u1 *)g->surf->pixels + (nj_size)y * (nj_size)g->surf->stride
+                 + (nj_size)x0 * (nj_size)bpp;
+        int n = x1 - x0 + 1;
 
         if (bpp == 2) {
             nj_u2 v = (nj_u2)packed;
-
-            for (x = x0; x <= x1; x++) {
-                memcpy(p, &v, sizeof v);
-                p += 2;
+            if (((uintptr_t)p & 1u) == 0u) {
+                nj_u2 *d2 = (nj_u2 *)p;
+                if (((uintptr_t)d2 & 2u) != 0u && n > 0) {
+                    *d2++ = v;
+                    n--;
+                }
+                if (n >= 2) {
+                    nj_u4 *d4 = (nj_u4 *)d2;
+                    nj_u4 vv = (nj_u4)v | ((nj_u4)v << 16);
+                    int pairs = n >> 1;
+                    while (pairs >= 4) {
+                        d4[0] = vv; d4[1] = vv; d4[2] = vv; d4[3] = vv;
+                        d4 += 4; pairs -= 4;
+                    }
+                    while (pairs-- > 0) *d4++ = vv;
+                    d2 = (nj_u2 *)d4;
+                    n &= 1;
+                }
+                if (n) *d2 = v;
+            } else {
+                for (x = 0; x < n; x++) {
+                    memcpy(p, &v, sizeof v);
+                    p += 2;
+                }
             }
         } else if (bpp == 4) {
             nj_u4 v = packed;
-
-            for (x = x0; x <= x1; x++) {
-                memcpy(p, &v, sizeof v);
-                p += 4;
+            if (((uintptr_t)p & 3u) == 0u) {
+                nj_u4 *d4 = (nj_u4 *)p;
+                while (n >= 4) {
+                    d4[0] = v; d4[1] = v; d4[2] = v; d4[3] = v;
+                    d4 += 4; n -= 4;
+                }
+                while (n-- > 0) *d4++ = v;
+            } else {
+                for (x = 0; x < n; x++) {
+                    nj_put32_ua(p, v);
+                    p += 4;
+                }
             }
         } else if (bpp == 3) {
             nj_u1 r = (nj_u1)((packed >> 16) & 0xFFu);
             nj_u1 gg = (nj_u1)((packed >> 8) & 0xFFu);
             nj_u1 b = (nj_u1)(packed & 0xFFu);
 
-            for (x = x0; x <= x1; x++) {
+            for (x = 0; x < n; x++) {
                 p[0] = r;
                 p[1] = gg;
                 p[2] = b;
@@ -991,16 +1103,20 @@ static void nj_span(nj_gfx *g, int x0, int x1, int y, nj_u4 argb)
         }
         return;
     }
-    /* Physical mirrors are ARGB8888. The clip and format are constant for
-     * the entire translucent span, as is the source colour. */
     if (!g->use_xor && g->surf->format == NJ_PIXFMT_ARGB8888 && nj_surface_bpp(g->surf) == 4) {
         nj_u1 *p = (nj_u1 *)g->surf->pixels + (nj_size)y * g->surf->stride + (nj_size)x0 * 4;
         if ((argb >> 24) == 0) return;
-        for (x = x0; x <= x1; ++x, p += 4) {
-            nj_u4 dst;
-            memcpy(&dst, p, sizeof dst);
-            dst = nj_blend_argb(dst, argb);
-            memcpy(p, &dst, sizeof dst);
+        if (((uintptr_t)p & 3u) == 0u) {
+            nj_u4 *d4 = (nj_u4 *)p;
+            int n = x1 - x0 + 1;
+            for (x = 0; x < n; ++x) {
+                d4[x] = nj_blend_argb(d4[x], argb);
+            }
+        } else {
+            for (x = x0; x <= x1; ++x, p += 4) {
+                nj_u4 dst = nj_blend_argb(nj_get32_ua(p), argb);
+                nj_put32_ua(p, dst);
+            }
         }
         return;
     }
@@ -1022,6 +1138,26 @@ static int nj_box_from_user(const nj_gfx *g, nj_s8 ux, nj_s8 uy, nj_s8 uw,
     }
     if (uw <= 0 || uh <= 0 || g->clip_w <= 0 || g->clip_h <= 0) {
         return 0;
+    }
+    /* Fast 32-bit path on 32-bit targets (MIPS32 XCPU) for ordinary coords. */
+    if (((nj_u8)(ux + 0x10000000LL) | (nj_u8)(uy + 0x10000000LL) |
+         (nj_u8)uw | (nj_u8)uh) < 0x20000000ULL &&
+        ((nj_u4)(g->translate_x + 0x10000000) | (nj_u4)(g->translate_y + 0x10000000) |
+         (nj_u4)(g->clip_x + 0x10000000) | (nj_u4)(g->clip_y + 0x10000000) |
+         (nj_u4)g->clip_w | (nj_u4)g->clip_h) < 0x20000000u) {
+        int ix0 = (int)ux + g->translate_x;
+        int iy0 = (int)uy + g->translate_y;
+        int ix1 = ix0 + (int)uw - 1;
+        int iy1 = iy0 + (int)uh - 1;
+        int cx1 = g->clip_x + g->clip_w - 1;
+        int cy1 = g->clip_y + g->clip_h - 1;
+        if (ix0 < g->clip_x) ix0 = g->clip_x;
+        if (iy0 < g->clip_y) iy0 = g->clip_y;
+        if (ix1 > cx1) ix1 = cx1;
+        if (iy1 > cy1) iy1 = cy1;
+        if (ix0 > ix1 || iy0 > iy1) return 0;
+        *bx0 = ix0; *by0 = iy0; *bx1 = ix1; *by1 = iy1;
+        return 1;
     }
     x0 = ux + g->translate_x;
     y0 = uy + g->translate_y;
@@ -1396,6 +1532,62 @@ void nj_gfx_fill_rect(nj_gfx *g, int x, int y, int w, int h)
                      (int)(bx1-bx0+1), (int)(by1-by0+1),
                      nj_surface_format_color(g->surf->format, g->color))) {
         return;
+    }
+    if (!g->use_xor) {
+        nj_u4 sa = g->color >> 24;
+        if (g->blend == NJ_BLEND_SRC_OVER && sa == 0u) {
+            return;
+        }
+        if (g->blend != NJ_BLEND_SRC_OVER || sa == 255u) {
+            int x0 = (int)bx0;
+            int wpx = (int)(bx1 - bx0 + 1);
+            int rows = (int)(by1 - by0 + 1);
+            int stride = (int)g->surf->stride;
+            nj_u1 *rowp = (nj_u1 *)g->surf->pixels + (nj_s8)by0 * stride;
+            if (g->surf->format == NJ_PIXFMT_ARGB8888 &&
+                ((((uintptr_t)rowp + (uintptr_t)x0 * 4u) & 3u) == 0u) &&
+                ((stride & 3) == 0)) {
+                nj_u4 col = g->color;
+                nj_u1 *p = rowp + (nj_size)x0 * 4u;
+                while (rows-- > 0) {
+                    nj_u4 *d4 = (nj_u4 *)p;
+                    int n = wpx;
+                    while (n >= 4) {
+                        d4[0] = col; d4[1] = col; d4[2] = col; d4[3] = col;
+                        d4 += 4; n -= 4;
+                    }
+                    while (n-- > 0) *d4++ = col;
+                    p += stride;
+                }
+                return;
+            }
+            if (g->surf->format == NJ_PIXFMT_RGB565 &&
+                ((((uintptr_t)rowp + (uintptr_t)x0 * 2u) & 1u) == 0u) &&
+                ((stride & 1) == 0)) {
+                nj_u2 c16 = (nj_u2)nj_surface_format_color(NJ_PIXFMT_RGB565, g->color);
+                nj_u4 c32 = (nj_u4)c16 | ((nj_u4)c16 << 16);
+                nj_u1 *p = rowp + (nj_size)x0 * 2u;
+                while (rows-- > 0) {
+                    nj_u2 *d2 = (nj_u2 *)p;
+                    int n = wpx;
+                    if (((uintptr_t)d2 & 2u) != 0u && n > 0) {
+                        *d2++ = c16; n--;
+                    }
+                    if (n >= 2) {
+                        nj_u4 *d4 = (nj_u4 *)d2;
+                        while (n >= 8) {
+                            d4[0] = c32; d4[1] = c32; d4[2] = c32; d4[3] = c32;
+                            d4 += 4; n -= 8;
+                        }
+                        while (n >= 2) { *d4++ = c32; n -= 2; }
+                        d2 = (nj_u2 *)d4;
+                    }
+                    if (n > 0) *d2 = c16;
+                    p += stride;
+                }
+                return;
+            }
+        }
     }
     for (yy = by0; yy <= by1; yy++) {
         nj_span(g, (int)bx0, (int)bx1, (int)yy, g->color);
@@ -1807,6 +1999,136 @@ static void nj_tri_fill(nj_gfx *g, nj_s8 x1, nj_s8 y1, nj_s8 x2, nj_s8 y2,
 
     ystart = nj_max64(ay, g->clip_y);
     yend = nj_min64(cy, (nj_s8)g->clip_y + g->clip_h - 1);
+    if (ystart > yend) {
+        return;
+    }
+
+    /* Exact 32-bit DDA rasterizer for normal coordinates (bit-for-bit identical
+     * to C99 truncating division x0 + (dx * (y - y0)) / dy, zero divisions per scanline). */
+    if (((nj_u8)(ax + 0x4000) | (nj_u8)(ay + 0x4000) |
+         (nj_u8)(bx + 0x4000) | (nj_u8)(by + 0x4000) |
+         (nj_u8)(cx + 0x4000) | (nj_u8)(cy + 0x4000)) < 0x8000ULL &&
+        !g->use_xor &&
+        (g->blend != NJ_BLEND_SRC_OVER || (g->color >> 24) == 0xFFu) &&
+        (g->surf->format == NJ_PIXFMT_RGB565 || g->surf->format == NJ_PIXFMT_ARGB8888) &&
+        (g->surf->format == NJ_PIXFMT_RGB565
+             ? (((uintptr_t)g->surf->pixels & 1u) == 0u &&
+                ((nj_u4)g->surf->stride & 1u) == 0u)
+             : (((uintptr_t)g->surf->pixels & 3u) == 0u &&
+                ((nj_u4)g->surf->stride & 3u) == 0u))) {
+        int iax = (int)ax, iay = (int)ay;
+        int ibx = (int)bx, iby = (int)by;
+        int icx = (int)cx, icy = (int)cy;
+        int iys = (int)ystart, iye = (int)yend;
+        int cx0 = g->clip_x, cx1 = g->clip_x + g->clip_w - 1;
+        int bpp = g->surf->bpp ? g->surf->bpp : nj_format_bpp_fast(g->surf->format);
+        int stride = g->surf->stride;
+        nj_u4 packed = nj_pack_color(g->surf->format, g->color);
+        nj_u1 *row_base = (nj_u1 *)g->surf->pixels + (nj_size)iys * (nj_size)stride;
+
+        typedef struct { int x, sgn, dy, q_step, r_step, rem; } tri_edge_t;
+        #define TRI_EDGE_INIT(E, x0_, y0_, x1_, y1_, ycur_) do {       \
+            int dx_ = (x1_) - (x0_);                                   \
+            int dy_ = (y1_) - (y0_);                                   \
+            int adx_ = (dx_ >= 0) ? dx_ : -dx_;                        \
+            int dt_ = (ycur_) - (y0_);                                 \
+            (E).sgn = (dx_ >= 0) ? 1 : -1;                             \
+            (E).dy = dy_;                                              \
+            (E).q_step = adx_ / dy_;                                   \
+            (E).r_step = adx_ % dy_;                                   \
+            if (dt_ > 0) {                                             \
+                int num_ = adx_ * dt_;                                 \
+                (E).x = (x0_) + (E).sgn * (num_ / dy_);                \
+                (E).rem = num_ % dy_;                                  \
+            } else {                                                   \
+                (E).x = (x0_);                                         \
+                (E).rem = 0;                                           \
+            }                                                          \
+        } while (0)
+        #define TRI_EDGE_STEP(E) do {                                  \
+            (E).x += (E).sgn * (E).q_step;                             \
+            (E).rem += (E).r_step;                                     \
+            if ((E).rem >= (E).dy) {                                   \
+                (E).x += (E).sgn;                                      \
+                (E).rem -= (E).dy;                                     \
+            }                                                          \
+        } while (0)
+        #define TRI_SPAN_FILL(ROW, XLO, XHI) do {                      \
+            int lx_ = ((XLO) > cx0) ? (XLO) : cx0;                     \
+            int rx_ = ((XHI) < cx1) ? (XHI) : cx1;                     \
+            if (lx_ <= rx_) {                                          \
+                int n_ = rx_ - lx_ + 1;                                \
+                if (bpp == 2) {                                        \
+                    nj_u2 *d2_ = (nj_u2 *)((ROW) + (nj_size)lx_ * 2u); \
+                    nj_u2 v2_ = (nj_u2)packed;                         \
+                    if (((uintptr_t)d2_ & 2u) != 0u) {                 \
+                        *d2_++ = v2_;                                  \
+                        n_--;                                          \
+                    }                                                  \
+                    if (n_ >= 2) {                                     \
+                        nj_u4 v4_ = (nj_u4)v2_ | ((nj_u4)v2_ << 16);   \
+                        nj_u4 *d4_ = (nj_u4 *)d2_;                     \
+                        while (n_ >= 8) {                              \
+                            d4_[0] = v4_; d4_[1] = v4_;                \
+                            d4_[2] = v4_; d4_[3] = v4_;                \
+                            d4_ += 4; n_ -= 8;                         \
+                        }                                              \
+                        while (n_ >= 2) { *d4_++ = v4_; n_ -= 2; }     \
+                        d2_ = (nj_u2 *)d4_;                            \
+                    }                                                  \
+                    if (n_ > 0) *d2_ = v2_;                            \
+                } else {                                               \
+                    nj_u4 *d4_ = (nj_u4 *)((ROW) + (nj_size)lx_ * 4u); \
+                    while (n_ >= 4) {                                  \
+                        d4_[0] = packed; d4_[1] = packed;              \
+                        d4_[2] = packed; d4_[3] = packed;              \
+                        d4_ += 4; n_ -= 4;                             \
+                    }                                                  \
+                    while (n_-- > 0) *d4_++ = packed;                  \
+                }                                                      \
+            }                                                          \
+        } while (0)
+
+        tri_edge_t e_ac;
+        int iy = iys;
+        TRI_EDGE_INIT(e_ac, iax, iay, icx, icy, iy);
+
+        if (iy < iby && iay < iby) {
+            tri_edge_t e_ab;
+            int top_end = (iye < iby - 1) ? iye : (iby - 1);
+            TRI_EDGE_INIT(e_ab, iax, iay, ibx, iby, iy);
+            for (; iy <= top_end; iy++, row_base += stride) {
+                int lo = e_ab.x, hi = e_ac.x;
+                if (lo > hi) { int tmp = lo; lo = hi; hi = tmp; }
+                TRI_SPAN_FILL(row_base, lo, hi);
+                TRI_EDGE_STEP(e_ab);
+                TRI_EDGE_STEP(e_ac);
+            }
+        }
+        if (iy == iby && iy <= iye) {
+            int lo = ibx, hi = e_ac.x;
+            if (lo > hi) { int tmp = lo; lo = hi; hi = tmp; }
+            TRI_SPAN_FILL(row_base, lo, hi);
+            row_base += stride;
+            iy++;
+            if (iy <= iye) TRI_EDGE_STEP(e_ac);
+        }
+        if (iy <= iye && iby < icy) {
+            tri_edge_t e_bc;
+            TRI_EDGE_INIT(e_bc, ibx, iby, icx, icy, iy);
+            for (; iy <= iye; iy++, row_base += stride) {
+                int lo = e_bc.x, hi = e_ac.x;
+                if (lo > hi) { int tmp = lo; lo = hi; hi = tmp; }
+                TRI_SPAN_FILL(row_base, lo, hi);
+                TRI_EDGE_STEP(e_bc);
+                TRI_EDGE_STEP(e_ac);
+            }
+        }
+        #undef TRI_EDGE_INIT
+        #undef TRI_EDGE_STEP
+        #undef TRI_SPAN_FILL
+        return;
+    }
 
     for (y = ystart; y <= yend; y++) {
         nj_s8 xa, xb, lo, hi;
@@ -1866,12 +2188,12 @@ void nj_gfx_triangle(nj_gfx *g, int x1, int y1, int x2, int y2, int x3, int y3,
 /* ------------------------------------------------------------------ */
 /* Alignment-safe ARGB8888 word read (source buffers may be arbitrarily
  * aligned byte streams, e.g. nj_gfx_draw_rgb over an int[] payload). */
-static nj_u4 nj_word_get(const nj_u1 *base, nj_s8 index)
+static inline nj_u4 nj_word_get(const nj_u1 *base, ptrdiff_t index)
 {
-    nj_u4 v;
-
-    memcpy(&v, base + index * 4, sizeof v);
-    return v;
+    if (((uintptr_t)base & 3u) == 0u) {
+        return ((const nj_u4 *)base)[index];
+    }
+    return nj_get32_ua(base + index * 4);
 }
 
 /* Bytes per pixel of a source image, or 0 when the format is unknown. */
@@ -1894,13 +2216,13 @@ static int nj_image_bpp(int format)
  * bytes), so a decoder can hand the rasterizer an RGB565 frame to halve the
  * memory a full-screen background costs.
  */
-static nj_u4 nj_src_pixel(const nj_u1 *base, nj_s8 off, int format)
+static inline nj_u4 nj_src_pixel(const nj_u1 *base, nj_s8 off, int format)
 {
     if (format == NJ_PIXFMT_RGB565) {
         nj_u2 v;
         nj_u4 r, g, b;
 
-        memcpy(&v, base + off, sizeof v);
+        v = nj_get16_ua(base + off);
         r = ((nj_u4)v >> 11) & 0x1Fu;
         g = ((nj_u4)v >> 5) & 0x3Fu;
         b = (nj_u4)v & 0x1Fu;
@@ -1920,16 +2242,12 @@ static nj_u4 nj_src_pixel(const nj_u1 *base, nj_s8 off, int format)
 }
 
 /* Destination pixel at `p` from 0xAARRGGBB, in the surface's own format. */
-static void nj_dst_pixel(nj_u1 *p, int bpp, int format, nj_u4 argb)
+static inline void nj_dst_pixel(nj_u1 *p, int bpp, int format, nj_u4 argb)
 {
     if (bpp == 2) {
-        nj_u2 v = (nj_u2)nj_surface_format_color(format, argb);
-
-        memcpy(p, &v, sizeof v);
+        nj_put16_ua(p, (nj_u2)nj_pack_color(format, argb));
     } else if (bpp == 4) {
-        nj_u4 v = argb;
-
-        memcpy(p, &v, sizeof v);
+        nj_put32_ua(p, argb);
     } else {
         p[0] = (nj_u1)((argb >> 16) & 0xFFu);
         p[1] = (nj_u1)((argb >> 8) & 0xFFu);
@@ -2046,9 +2364,9 @@ static nj_s8 nj_trans_row_step(int transform, int bpp, nj_s8 stride)
 static inline void nj_blend565(nj_u1 *dp, nj_u4 argb)
 {
     nj_u2 v;
-    nj_u4 a, sr, sg, sb, dr, dg, db, nr, ng, nb;
+    nj_u4 a, inv_a, sr, sg, sb, dr, dg, db, nr, ng, nb;
 
-    memcpy(&v, dp, sizeof v);
+    v = nj_get16_ua(dp);
     {
         nj_u4 r5 = (v >> 11) & 0x1Fu;
         nj_u4 g6 = (v >> 5) & 0x3Fu;
@@ -2058,28 +2376,29 @@ static inline void nj_blend565(nj_u1 *dp, nj_u4 argb)
         dg = (g6 << 2) | (g6 >> 4);
         db = (b5 << 3) | (b5 >> 2);
     }
-    a  = (argb >> 24) & 0xFFu;
-    sr = (argb >> 16) & 0xFFu;
-    sg = (argb >> 8) & 0xFFu;
-    sb = argb & 0xFFu;
-    nr = (sr * a + dr * (255u - a) + 127u) / 255u;
-    ng = (sg * a + dg * (255u - a) + 127u) / 255u;
-    nb = (sb * a + db * (255u - a) + 127u) / 255u;
+    a     = (argb >> 24) & 0xFFu;
+    inv_a = 255u - a;
+    sr    = (argb >> 16) & 0xFFu;
+    sg    = (argb >> 8) & 0xFFu;
+    sb    = argb & 0xFFu;
+    nr    = sr * a + dr * inv_a + 128u; nr = (nr + (nr >> 8)) >> 8;
+    ng    = sg * a + dg * inv_a + 128u; ng = (ng + (ng >> 8)) >> 8;
+    nb    = sb * a + db * inv_a + 128u; nb = (nb + (nb >> 8)) >> 8;
     v = (nj_u2)(((nr >> 3) << 11) | ((ng >> 2) << 5) | (nb >> 3));
-    memcpy(dp, &v, sizeof v);
+    nj_put16_ua(dp, v);
 }
 
 /* Two 8-bit channels in separate 16-bit lanes. Each weighted sum is at
  * most 255*255. Adding the rounding bias and the high byte in each lane
  * gives exactly (sum + 127) / 255, without carries between channels. */
-static nj_u4 nj_blend_pair(nj_u4 dst, nj_u4 src, nj_u4 a)
+static inline nj_u4 nj_blend_pair(nj_u4 dst, nj_u4 src, nj_u4 a)
 {
     const nj_u4 lanes = 0x00ff00ffu;
     nj_u4 sum = src * a + dst * (255u - a) + 0x00800080u;
     return ((sum + ((sum >> 8) & lanes)) >> 8) & lanes;
 }
 
-static nj_u4 nj_blend_argb(nj_u4 dst, nj_u4 src)
+static inline nj_u4 nj_blend_argb(nj_u4 dst, nj_u4 src)
 {
     const nj_u4 lanes = 0x00ff00ffu;
     nj_u4 a = src >> 24;
@@ -2099,12 +2418,12 @@ static inline void nj_paint_argb_pixel(nj_u1 *dp, nj_u4 c)
     int sa = (int)((c >> 24) & 0xFFu);
 
     if (sa >= 255) {
-        memcpy(dp, &c, sizeof c);
+        nj_put32_ua(dp, c);
     } else if (sa > 0) {
         nj_u4 d = nj_word_get(dp, 0);
         nj_u4 o = nj_blend_argb(d, c);
 
-        memcpy(dp, &o, sizeof o);
+        nj_put32_ua(dp, o);
     }
 }
 
@@ -2123,54 +2442,71 @@ static inline void nj_paint_argb_pixel(nj_u1 *dp, nj_u4 c)
  * 64-bit word; it is the same arithmetic the group loop uses, just without
  * the group bookkeeping.
  */
-static int nj_argb_row_opaque(const nj_u1 *p, int n)
+static inline int nj_argb_row_opaque(const nj_u1 *p, int n)
 {
-    /*
-     * The scan runs in short blocks so that the two shapes the blit meets
-     * most often are both cheap: a painted frame is opaque end to end, and a
-     * sprite with a soft edge is caught by the first block that holds
-     * translucency - no need to walk a whole row of it just to say no.
-     */
+    if (((uintptr_t)p & 3u) == 0u) {
+        const nj_u4 *q = (const nj_u4 *)p;
+        while (n >= 16) {
+            nj_u4 a = q[0] & q[1] & q[2] & q[3]
+                    & q[4] & q[5] & q[6] & q[7]
+                    & q[8] & q[9] & q[10] & q[11]
+                    & q[12] & q[13] & q[14] & q[15];
+            if ((a & 0xFF000000u) != 0xFF000000u) return 0;
+            q += 16; n -= 16;
+        }
+        if (n > 0) {
+            nj_u4 all = 0xFFFFFFFFu;
+            for (int t = 0; t < n; t++) all &= q[t];
+            if ((all & 0xFF000000u) != 0xFF000000u) return 0;
+        }
+        return 1;
+    }
     while (n > 0) {
         nj_u4 all = 0xFFFFFFFFu;
         int m = n > 16 ? 16 : n;
-        int t;
-
-        for (t = 0; t < m; t++) {
-            all &= nj_word_get(p + (nj_s8)t * 4, 0);
-        }
-        if (((all >> 24) & 0xFFu) != 0xFFu) {
-            return 0;
-        }
-        p += (nj_s8)m * 4;
+        for (int t = 0; t < m; t++) all &= nj_word_get(p, t);
+        if ((all & 0xFF000000u) != 0xFF000000u) return 0;
+        p += (nj_size)m * 4u;
         n -= m;
     }
     return 1;
 }
 
-static void nj_565_row_from_argb(nj_u1 *dp, const nj_u1 *sp, int n, int bpp)
+static inline nj_u2 nj_argb_to_565(nj_u4 c)
 {
-    int t = 0;
+    return (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+}
 
-#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
-    for (; t + 1 < n; t += 2) {
-        nj_u8 pair = (nj_u8)nj_word_get(sp + (nj_s8)t * 4, 0) |
-                     ((nj_u8)nj_word_get(sp + (nj_s8)(t + 1) * 4, 0) << 32);
-        nj_u8 v = ((pair >> 8) & 0x0000F8000000F800ull)
-                | ((pair >> 5) & 0x000007E0000007E0ull)
-                | ((pair >> 3) & 0x0000001F0000001Full);
-        nj_u4 out = (nj_u4)(v & 0xFFFFu) | ((nj_u4)(v >> 32) << 16);
-
-        memcpy(dp + (nj_s8)t * bpp, &out, sizeof out);
+static inline void nj_565_row_from_argb(nj_u1 *dp, const nj_u1 *sp, int n, int bpp)
+{
+    if (((uintptr_t)sp & 3u) == 0u && bpp == 2 && ((uintptr_t)dp & 1u) == 0u) {
+        const nj_u4 *s = (const nj_u4 *)sp;
+        nj_u2 *d2 = (nj_u2 *)dp;
+        if (((uintptr_t)d2 & 2u) != 0u && n > 0) {
+            *d2++ = nj_argb_to_565(*s++);
+            n--;
+        }
+        if (n >= 2) {
+            nj_u4 *d4 = (nj_u4 *)d2;
+            while (n >= 4) {
+                nj_u4 c0 = s[0], c1 = s[1], c2 = s[2], c3 = s[3];
+                d4[0] = (nj_u4)nj_argb_to_565(c0) | ((nj_u4)nj_argb_to_565(c1) << 16);
+                d4[1] = (nj_u4)nj_argb_to_565(c2) | ((nj_u4)nj_argb_to_565(c3) << 16);
+                s += 4; d4 += 2; n -= 4;
+            }
+            while (n >= 2) {
+                nj_u4 c0 = s[0], c1 = s[1];
+                *d4++ = (nj_u4)nj_argb_to_565(c0) | ((nj_u4)nj_argb_to_565(c1) << 16);
+                s += 2; n -= 2;
+            }
+            d2 = (nj_u2 *)d4;
+        }
+        if (n > 0) *d2 = nj_argb_to_565(*s);
+        return;
     }
-#endif
-    for (; t < n; t++) {
-        nj_u4 c = nj_word_get(sp + (nj_s8)t * 4, 0);
-        nj_u2 v = (nj_u2)((((c >> 19) & 0x1Fu) << 11) |
-                          (((c >> 10) & 0x3Fu) << 5) |
-                          ((c >> 3) & 0x1Fu));
-
-        memcpy(dp + (nj_s8)t * bpp, &v, sizeof v);
+    for (int t = 0; t < n; t++) {
+        nj_u2 v = nj_argb_to_565(nj_word_get(sp, t));
+        nj_put16_ua(dp + (nj_size)t * (nj_size)bpp, v);
     }
 }
 
@@ -2481,7 +2817,7 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
             nj_u1 *drow = dst + (nj_s8)Y * g->surf->stride
                         + (nj_s8)cx0 * bpp;
 
-            memcpy(drow, srow, (size_t)row_bytes);
+            nj_copy_bytes_fast(drow, srow, row_bytes);
         }
         return;
     }
@@ -2512,11 +2848,11 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
                            + (nj_s8)sx * src_bpp;
 
             if (bpp == 2) {
-                memcpy(dp, sp, 2);
+                nj_put16_ua(dp, nj_get16_ua(sp));
             } else if (bpp == 3) {
-                memcpy(dp, sp, 3);
+                dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2];
             } else {
-                memcpy(dp, sp, 4);
+                nj_put32_ua(dp, nj_get32_ua(sp));
             }
             return;
         }
@@ -2532,21 +2868,22 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
              * pixel must not form a pointer before the source buffer. */
             if (bpp == 2) {
                 for (i = 0; i < n; i++, off += step, dp += 2) {
-                    memcpy(dp, src + off, 2);
+                    nj_put16_ua(dp, nj_get16_ua(src + off));
                 }
             } else if (bpp == 3) {
                 for (i = 0; i < n; i++, off += step, dp += 3) {
-                    memcpy(dp, src + off, 3);
+                    const nj_u1 *s3 = src + off;
+                    dp[0] = s3[0]; dp[1] = s3[1]; dp[2] = s3[2];
                 }
             } else {
                 /* Four independent address calculations for a strided row.
                  * Keep each load beside its store for overlapping views. */
                 for (i = 0; i <= n - 4; i += 4, off += 4 * step, dp += 16) {
                     for (int j = 0; j < 4; ++j)
-                        memcpy(dp + 4 * j, src + (off + j * step), 4);
+                        nj_put32_ua(dp + 4 * j, nj_get32_ua(src + (off + j * step)));
                 }
                 for (; i < n; i++, off += step, dp += 4)
-                    memcpy(dp, src + off, 4);
+                    nj_put32_ua(dp, nj_get32_ua(src + off));
             }
         }
         return;
@@ -2648,63 +2985,56 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
                     int all = 1;
                     int t;
 
-                    for (t = 0; t < m; t++) {
-                        grp[t] = nj_word_get(sp + (nj_s8)t * src_bpp, 0);
-                        if (((grp[t] >> 24) & 0xFFu) != 255u) {
-                            all = 0;
+                    if (((uintptr_t)sp & 3u) == 0u) {
+                        const nj_u4 *s4 = (const nj_u4 *)sp;
+                        nj_u4 a = 0xFFFFFFFFu;
+                        for (t = 0; t < m; t++) {
+                            nj_u4 c = s4[t];
+                            grp[t] = c;
+                            a &= c;
+                        }
+                        all = ((a & 0xFF000000u) == 0xFF000000u);
+                    } else {
+                        for (t = 0; t < m; t++) {
+                            grp[t] = nj_word_get(sp, t);
+                            if ((grp[t] >> 24) != 255u) all = 0;
                         }
                     }
                     if (all || rop == NJ_ROP_SET) {
-                        /*
-                         * Convert two pixels per 64-bit word.  Both pixels
-                         * sit in the two halves of one register, so each of
-                         * the three channel extractions is one shift and one
-                         * mask for the pair instead of one of each per pixel;
-                         * the halves fold back together with a shift and an
-                         * or.  The bytes written are the ones the per-pixel
-                         * loop writes: a row of rgb565 pairs is little-endian
-                         * on every port this runtime targets, and a host that
-                         * disagrees keeps the plain loop.
-                         */
                         int done = 0;
-#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
-                        for (; done + 1 < m; done += 2) {
-                            nj_u8 pair = (nj_u8)grp[done] |
-                                         ((nj_u8)grp[done + 1] << 32);
-                            nj_u8 v = ((pair >> 8) & 0x0000F8000000F800ull)
-                                    | ((pair >> 5) & 0x000007E0000007E0ull)
-                                    | ((pair >> 3) & 0x0000001F0000001Full);
-                            nj_u4 out = (nj_u4)(v & 0xFFFFu)
-                                      | ((nj_u4)(v >> 32) << 16);
-
-                            memcpy(dp + (nj_s8)done * bpp, &out, sizeof out);
-                        }
-#endif
-                        for (; done < m; done++) {
-                            nj_u2 v = (nj_u2)((((grp[done] >> 19) & 0x1Fu) << 11) |
-                                              (((grp[done] >> 10) & 0x3Fu) << 5) |
-                                              ((grp[done] >> 3) & 0x1Fu));
-
-                            memcpy(dp + (nj_s8)done * bpp, &v, sizeof v);
+                        if (((uintptr_t)dp & 1u) == 0u) {
+                            nj_u2 *d2 = (nj_u2 *)dp;
+                            if (((uintptr_t)d2 & 2u) != 0u && done < m) {
+                                *d2++ = nj_argb_to_565(grp[done++]);
+                            }
+                            if (done + 1 < m) {
+                                nj_u4 *d4 = (nj_u4 *)d2;
+                                for (; done + 1 < m; done += 2) {
+                                    *d4++ = (nj_u4)nj_argb_to_565(grp[done])
+                                          | ((nj_u4)nj_argb_to_565(grp[done + 1]) << 16);
+                                }
+                                d2 = (nj_u2 *)d4;
+                            }
+                            for (; done < m; done++) *d2++ = nj_argb_to_565(grp[done]);
+                        } else {
+                            for (done = 0; done < m; done++) {
+                                nj_put16_ua(dp + (nj_size)done * 2u, nj_argb_to_565(grp[done]));
+                            }
                         }
                     } else {
                         for (t = 0; t < m; t++) {
                             nj_u4 c = grp[t];
-                            int sa = (int)((c >> 24) & 0xFFu);
+                            nj_u4 sa = c >> 24;
 
-                            if (sa >= 255) {
-                                nj_u2 v = (nj_u2)((((c >> 19) & 0x1Fu) << 11) |
-                                                  (((c >> 10) & 0x3Fu) << 5) |
-                                                  ((c >> 3) & 0x1Fu));
-
-                                memcpy(dp + (nj_s8)t * bpp, &v, sizeof v);
-                            } else if (sa > 0) {
-                                nj_blend565(dp + (nj_s8)t * bpp, c);
+                            if (sa >= 255u) {
+                                nj_put16_ua(dp + (nj_size)t * 2u, nj_argb_to_565(c));
+                            } else if (sa > 0u) {
+                                nj_blend565(dp + (nj_size)t * 2u, c);
                             }
                         }
                     }
-                    sp += (nj_s8)m * src_bpp;
-                    dp += (nj_s8)m * bpp;
+                    sp += (nj_size)m * 4u;
+                    dp += (nj_size)m * 2u;
                     left -= m;
                 }
             }
@@ -2767,8 +3097,7 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
                  * one read and write per pixel, no staging allocation/copy. */
                 int t;
                 for (t = 0; t < n; ++t) {
-                    nj_u4 pixel = nj_word_get(sp, 0) | 0xFF000000u;
-                    memcpy(dp, &pixel, sizeof pixel);
+                    nj_put32_ua(dp, nj_word_get(sp, 0) | 0xFF000000u);
                     sp += 4;
                     dp += 4;
                 }
@@ -2784,7 +3113,7 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
              * pixels on.
              */
             if (n >= 32 && nj_argb_row_opaque(sp, n)) {
-                memcpy(dp, sp, (size_t)n * 4u);
+                nj_copy_bytes_fast(dp, sp, n * 4);
                 continue;
             }
 
@@ -2849,7 +3178,7 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
                     if (((acc_or >> 24) & 0xFFu) == 0u) {
                         /* every pixel is transparent: nothing to write */
                     } else if (((acc_and >> 24) & 0xFFu) == 0xFFu) {
-                        memcpy(dp, grp, (size_t)m * 4u);
+                        nj_copy_bytes_fast(dp, (const nj_u1 *)grp, m * 4);
                     } else {
                         for (t = 0; t < m; t++) {
                             nj_paint_argb_pixel(dp + (nj_s8)t * 4, grp[t]);
@@ -3074,6 +3403,24 @@ static int nj_image_format(const nj_image *img)
     return NJ_PIXFMT_ARGB8888;
 }
 
+static inline int nj_try_full_rgb565_blit(nj_gfx *g, const nj_image *img,
+                                          int fmt, int dx, int dy,
+                                          int sx, int sy, int sw, int sh)
+{
+    if (fmt == NJ_PIXFMT_RGB565 && g->surf && g->surf->format == NJ_PIXFMT_RGB565 &&
+        !g->use_xor && !g->mirror &&
+        dx == 0 && dy == 0 && sx == 0 && sy == 0 &&
+        g->translate_x == 0 && g->translate_y == 0 &&
+        g->clip_x == 0 && g->clip_y == 0 &&
+        sw == img->width && sw == g->surf->width &&
+        g->clip_w == sw && sh <= g->surf->height && g->clip_h >= sh &&
+        g->surf->stride == sw * 2 && g->surf->pixels && img->pixels) {
+        memcpy(g->surf->pixels, img->pixels, (size_t)sh * (size_t)sw * 2u);
+        return 1;
+    }
+    return 0;
+}
+
 void nj_gfx_draw_image(nj_gfx *g, const nj_image *img, int dx, int dy,
                        int sx, int sy, int sw, int sh)
 {
@@ -3084,6 +3431,9 @@ void nj_gfx_draw_image(nj_gfx *g, const nj_image *img, int dx, int dy,
     }
     NJ2D_OP(NJ2D_IMAGE, !g->use_xor && !img->has_alpha);
     fmt = nj_image_format(img);
+    if (nj_try_full_rgb565_blit(g, img, fmt, dx, dy, sx, sy, sw, sh)) {
+        return;
+    }
     /* No ROP parameter: the blend mode decides.  SRC_OVER (the default) is
      * the MIDP drawImage rule — transparent pixels leave the destination
      * alone, partially transparent pixels are composited. */
@@ -3106,6 +3456,10 @@ void nj_gfx_draw_image_rop(nj_gfx *g, const nj_image *img, int dx, int dy,
     NJ2D_OP(NJ2D_IMAGE_ROP, !g->use_xor && transform == 0
             && (rop == NJ_ROP_SET || (!img->has_alpha && rop == NJ_ROP_PAINT)));
     fmt = nj_image_format(img);
+    if (transform == NJ_TRANS_NONE &&
+        nj_try_full_rgb565_blit(g, img, fmt, dx, dy, sx, sy, sw, sh)) {
+        return;
+    }
     nj_region_draw(g, (const nj_u1 *)img->pixels,
                    (nj_s8)img->width * nj_image_bpp(fmt), img->height, fmt,
                    NULL, 0, 0, sx, sy, sw, sh, transform, rop,

@@ -6,7 +6,7 @@ portable interpreter (`nj_interp_run()` at `src/core/nj_interp.c:466`) or to an
 installed *execution engine*.  An engine is any object that can execute a
 thread's Java frames and return the same observable effects as the interpreter.
 
-The tree includes opt-in **RV32, ARM64 and System V x86-64 baseline JITs**:
+The tree includes opt-in **RV32, ARM64, System V x86-64 and little-endian MIPS32 baseline JITs**:
 portable machine-code encoders sharing a bounded per-VM hot-block cache and
 interpreter dispatch integration. They are disabled by default. RV32 has bounded temporary
 register reuse and integer constant propagation within each leaf block; there is
@@ -21,9 +21,10 @@ direct compiler builds default the engine switch to the JIT switch and reject
 an explicitly disabled engine with an enabled JIT. `nj_vm_create()` tries to
 install the matching JIT automatically. Native execution requires little-endian
 RV32 with the standard ILP32 register set (not RV32E), little-endian AArch64
-with LP64 flat pointers (not ILP32 or arm64e), or little-endian System V x86-64
-with LP64 flat pointers and SSE2. Windows x64 uses a different calling convention
-and stays interpreted. All three executable-memory callbacks must exist. Unsupported hosts and ports continue interpreted execution.
+with LP64 flat pointers (not ILP32 or arm64e), little-endian System V x86-64
+with LP64 flat pointers and SSE2, or little-endian MIPS32 with the O32 ABI and
+32-bit pointers. Windows x64 uses a different calling convention and stays
+interpreted. All three executable-memory callbacks must exist. Unsupported hosts and ports continue interpreted execution.
 There is no runtime CPU probing; explicit extension settings must match the CPU.
 
 ### RV32
@@ -56,12 +57,12 @@ cmake --build build-rv32 -j
 ```
 
 A direct C build can use `-DNJ_ENABLE_JIT=1` and the same feature defines. Include
-`src/core/nj_jit.c`, `src/core/nj_jit_rv32.c`, `src/core/nj_jit_arm64.c` and
-`src/core/nj_jit_x86_64.c` in the source list. Root and embedded-test CMake lists
-contain all four files. Android and ESP-IDF component CMake lists contain the
-shared, RV32 and ARM64 files; `tools/build_android.sh` instead collects all
-`src/core/*.c`. These files compile empty when the JIT is disabled. Execution
-still requires a supported CPU/ABI and executable-memory callbacks.
+`src/core/nj_jit.c`, `src/core/nj_jit_rv32.c`, `src/core/nj_jit_arm64.c`,
+`src/core/nj_jit_x86_64.c` and `src/core/nj_jit_mips32.c` in the source list.
+The root, ESP32-port and embedded-test CMake lists contain all five files;
+`tools/build_android.sh` instead collects all `src/core/*.c`. These files
+compile empty when the JIT is disabled. Execution still requires a supported
+CPU/ABI and executable-memory callbacks.
 
 The RV32I path covers integer constants, local load/store (including references),
 add/subtract/negate, bitwise operations, shifts, narrowing, `iinc`, supported
@@ -196,6 +197,28 @@ SSE2 floating-point environment.
 For reproducible Minecraft GEN mode comparisons and their limits, see
 [the current mode diagnostic](notes/2026-11-10-minecraft-jit-modes.md).
 
+### MIPS32 / little-endian O32
+
+The MIPS encoder targets baseline MIPS-I instructions on little-endian MIPS32
+with the O32 ABI (`NJ_JIT_HOST_MIPS32` in `include/nj2me/nj_config.h`). It uses
+no floating-point registers or FPU instructions. `NJ_JIT_MIPS32_REG_CACHE`
+(default `1`) enables the temporary-register constant/memory cache; set it to
+`0` for an A/B comparison without that cache.
+
+Current lowering covers integer constants, numeric `ldc`/`ldc_w`, local
+loads/stores and `iinc` (including wide and long/double slots), stack operations,
+integer arithmetic/shifts, narrowing conversions, `idiv`/`irem`, scalar array
+loads/stores, `arraylength`, static and instance field access for the supported
+primitive/reference widths, conditional branches, `goto`, and bounded loops.
+Floating-point arithmetic, calls, allocation, type checks and other unsupported
+bytecodes end the native window. Every branch/jump has an explicit delay-slot
+NOP, and the writer tracks the MIPS-I load-delay and HILO hazards. Integer
+division faults to the interpreter for a zero divisor or a divisor of `-1`;
+the interpreter then performs the Java operation, including Java's defined
+`INT_MIN / -1` and `INT_MIN % -1` results. Local/field offsets and branch
+distances that do not fit the generated instructions end the window before that
+bytecode.
+
 ### Shared runtime
 
 Each generated function is a bounded leaf with ABI
@@ -231,9 +254,12 @@ bytes at the cost of a higher fallback ratio, which the statistics expose as
 `fallback_ratio`.
 
 The C entry checks stack consumption/growth and scheduling budget before calling.
-Both backends match Java's `INT_MIN / -1` overflow behavior. RV32 encodes RNE
-explicitly; ARM64 uses the temporary FPCR state described above (the fault exit
-restores it too). Negation preserves NaN payload bits on both targets.
+All four integer backends match Java's `INT_MIN / -1` overflow behavior: RV32
+and ARM64 rely on division instructions that produce Java's wrapped result,
+while x86-64 and MIPS32 route a `-1` divisor to the interpreter. The
+floating-point backends use round-to-nearest-even: RV32 encodes RNE explicitly;
+ARM64 uses the temporary FPCR state described above (the fault exit restores it
+too). Negation preserves NaN payload bits on all targets.
 
 A conservative inline opcode filter skips known interpreter-only instructions.
 Probing is also sparse in the interpreter: `nj_interp_run` only probes where a
@@ -402,6 +428,15 @@ no LONG and no FLOAT. Invalid nonboolean macros are rejected. The test calls eac
 accepted capacity-limited prefix through executable memory and compares its
 result against an independent reference. Set `ARM64_CC`, `ARM64_CFLAGS` and
 `QEMU_AARCH64` to override compiler/runner discovery.
+
+`tests/test_jit_mips32.c` checks MIPS delay-slot NOPs, branch encodings and
+fixups, analysis/emission metadata agreement, exact-capacity rollback,
+the divisor-zero and `-1` fault guards, integer edge cases, wide fields/arrays,
+declines and bounded loops. On a little-endian MIPS32 Linux
+host it executes emitted blocks from an executable mapping and compares frame
+bytes against an independent reference. Other hosts run the encoding and
+metadata checks only; there is no separate MIPS cross-compiler check script.
+The CTest suite includes the test whenever `NJ_ENABLE_JIT=1`.
 
 `tests/test_jit.c` checks VM dispatch, stack/divisor guards, quantum accounting,
 code-memory failures and teardown on both native targets; `test_lifecycle` checks
@@ -1021,11 +1056,15 @@ bash tools/check_no_statics.sh
    block contract with integer/SSE2 lowering, guarded fallback and bounded loops.
    More bytecode coverage, per-method compiled entry and `interp_invoke` hooks
    remain future work; frame transfers require the contract in §5.
-5. **Superinstruction/fusion and IC fast paths.** Preserve the counter
+5. **Completed: little-endian MIPS32 baseline blocks.** The O32 MIPS-I encoder
+   shares the bounded cache, guard faults and delay-slot/hazard rules. It covers
+   integer/array/field/branch/loop bytecodes and leaves floating-point
+   arithmetic, calls, allocation and type checks to the interpreter.
+6. **Superinstruction/fusion and IC fast paths.** Preserve the counter
    semantics or update the reference.
-6. **Register allocation with stack maps.** Required before mid-method deopt is
+7. **Register allocation with stack maps.** Required before mid-method deopt is
    safe; only then do speculative optimisations make sense.
-7. **Not now / not promised:** speculative inlining without a verifier, a
+8. **Not now / not promised:** speculative inlining without a verifier, a
    moving collector (would invalidate raw references), preemptive scheduling,
    and a persistent code cache across VM instances.
 

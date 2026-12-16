@@ -175,9 +175,20 @@ static nj_status app_load_class(nj_vm *vm, void *ud, const char *name,
 /* ------------------------------------------------------------------ */
 /* Open / close                                                        */
 /* ------------------------------------------------------------------ */
+static void *app_zip_alloc(void *ud, nj_size n)
+{
+    return nj_host_alloc((nj_vm *)ud, n);
+}
+
+static void app_zip_free(void *ud, void *p)
+{
+    nj_host_free((nj_vm *)ud, p);
+}
+
 nj_app *nj_app_open(nj_vm *vm, const void *data, nj_u4 size)
 {
     nj_app *app;
+    nj_zip_alloc za;
 
     if (!vm || !data || size < 22u) {
         return NULL;
@@ -189,9 +200,10 @@ nj_app *nj_app_open(nj_vm *vm, const void *data, nj_u4 size)
     app->data = data;
     app->size = size;
 
-    /* NULL selects malloc/free inside nj_zip; every host allocation the VM
-     * makes is tracked anyway, so nj_vm_destroy() releases it on every path. */
-    app->zip = nj_zip_open(data, size, NULL);
+    za.alloc = app_zip_alloc;
+    za.free  = app_zip_free;
+    za.ud    = vm;
+    app->zip = nj_zip_open(data, size, &za);
     if (!app->zip) {
         nj_host_free(vm, app);
         return NULL;

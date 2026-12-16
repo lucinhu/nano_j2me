@@ -215,9 +215,14 @@ int nj_midp_hd_present(nj_vm *vm);
 int nj_midp_hd_present_image(nj_vm *vm, const nj_image *image);
 
 /* Bind optional visual and hardware targets for the same logical Graphics. */
-static inline void nj_midp_gfx_init(nj_vm *vm, nj_gfx *g, nj_surface *surface)
+static inline void nj_midp_gfx_init_ex(nj_vm *vm, nj_gfx *g, nj_surface *surface,
+                                       int need_font)
 {
-    nj_gfx_init(g, surface);
+    if (need_font) {
+        nj_gfx_init(g, surface);
+    } else {
+        nj_gfx_init_nofont(g, surface);
+    }
     if (vm && (vm->render_quality.scale > 1 || vm->render_quality.ssaa > 1)) {
         g->mirror = nj_midp_hd_target(vm, surface);
     }
@@ -230,11 +235,20 @@ static inline void nj_midp_gfx_init(nj_vm *vm, nj_gfx *g, nj_surface *surface)
 #endif
 }
 
+static inline void nj_midp_gfx_init(nj_vm *vm, nj_gfx *g, nj_surface *surface)
+{
+    nj_midp_gfx_init_ex(vm, g, surface, 1);
+}
+
 /* Resolve an Image object's dimensions.  Returns 0 for a non-image. */
 int nj_midp_image_size(nj_vm *vm, nj_ref image_obj, int *w, int *h);
 
 /* Create a blank Image object (w x h, transparent black). */
 nj_ref nj_midp_image_new(nj_vm *vm, int w, int h, int mutable);
+
+/* Create a blank Image using RGB565 when screen format is RGB565 (for private
+ * double buffers like GameCanvas that convert only at flushGraphics). */
+nj_ref nj_midp_image_new_screen_fmt(nj_vm *vm, int w, int h, int mutable);
 
 /* Create an Image from decoded ARGB pixels, taking ownership of `pixels`. */
 nj_ref nj_midp_image_adopt(nj_vm *vm, nj_u4 *pixels, int w, int h);
@@ -634,5 +648,6 @@ int nj_midp_gfx_triangle(nj_vm *vm, nj_ref g_obj,
  * must outlive the nj_gfx because the surface view points into it.
  */
 int nj_midp_gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *scratch);
+int nj_midp_gfx_load_nofont(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *scratch);
 
 #endif /* NJ_MIDP_H */

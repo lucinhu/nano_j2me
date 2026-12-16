@@ -61,8 +61,7 @@
 extern "C" {
 #endif
 
-struct nj_vm;
-typedef struct nj_vm nj_vm;
+/* nj_vm forward-declared by nj_types.h */
 
 
 /* ------------------------------------------------------------------ */

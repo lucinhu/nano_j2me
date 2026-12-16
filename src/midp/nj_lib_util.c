@@ -1557,9 +1557,18 @@ NJFN(he_nextElement)
 #define RND_ADD  0xBLL
 #define RND_MASK ((1LL << 48) - 1)
 
-static nj_field *rnd_fseed(nj_vm *vm)  { return fld(vm, RND_CLS, "seed", "J"); }
-static nj_field *rnd_fhave(nj_vm *vm)  { return fld(vm, RND_CLS, "haveNextNextGaussian", "Z"); }
-static nj_field *rnd_fgauss(nj_vm *vm) { return fld(vm, RND_CLS, "nextNextGaussian", "J"); }
+static inline nj_field *rnd_fseed(nj_vm *vm)
+{
+    return nj_hot_field(vm, NJ_HF_RND_SEED, RND_CLS, "seed", "J");
+}
+static inline nj_field *rnd_fhave(nj_vm *vm)
+{
+    return nj_hot_field(vm, NJ_HF_RND_HAVE, RND_CLS, "haveNextNextGaussian", "Z");
+}
+static inline nj_field *rnd_fgauss(nj_vm *vm)
+{
+    return nj_hot_field(vm, NJ_HF_RND_GAUSS, RND_CLS, "nextNextGaussian", "J");
+}
 
 static nj_s8 dbits(double d)
 {
@@ -1578,7 +1587,17 @@ static double sbits(nj_s8 v)
 static nj_s8 rnd_next_seed(nj_vm *vm, nj_ref r, int bits)
 {
     nj_field *f = rnd_fseed(vm);
-    nj_s8 seed = f ? nj_field_read_long(vm, r, f) : 0;
+    nj_s8 seed = 0;
+    int fast = (f != NULL && (f->flags & NJ_ACC_STATIC) == 0 &&
+                f->ptype == NJ_PT_LONG && r != NULL &&
+                nj_heap_owns_object_fast(vm, r) && r->cls != NULL &&
+                (nj_u4)f->offset + 8u <= r->cls->instance_size);
+
+    if (fast) {
+        memcpy(&seed, (const nj_u1 *)r + f->offset, sizeof(seed));
+    } else if (f) {
+        seed = nj_field_read_long(vm, r, f);
+    }
 
     /*
      * java.util.Random specifies a 48-bit linear congruential generator, so the
@@ -1588,7 +1607,9 @@ static nj_s8 rnd_next_seed(nj_vm *vm, nj_ref r, int bits)
      * several corpus titles, and NextInt()/nextInt(n) both run through here.
      */
     seed = (nj_s8)(((nj_u8)seed * (nj_u8)RND_MULT + (nj_u8)RND_ADD) & (nj_u8)RND_MASK);
-    if (f) {
+    if (fast) {
+        memcpy((nj_u1 *)r + f->offset, &seed, sizeof(seed));
+    } else if (f) {
         nj_field_write_long(vm, r, f, seed);
     }
     return (nj_s8)((nj_u8)seed >> (48 - bits));
@@ -1650,9 +1671,14 @@ NJFN(rnd_next)
 /* Resolve the actual virtual target, including inherited overrides. Only a
  * method declared by Random itself may bypass the bridge. No Java storage is
  * cached across calls: an override may allocate, collect or reenter Random. */
-static int rnd_base_method(nj_ref r, const char *name, const char *desc)
+static inline int rnd_base_method(nj_vm *vm, nj_ref r, const char *name,
+                                  const char *desc)
 {
+    nj_field *f = rnd_fseed(vm);
     nj_method *m;
+    if (f && r->cls == f->owner) {
+        return 1;
+    }
     if (strcmp(r->cls->name, RND_CLS) == 0) {
         return 1;
     }
@@ -1664,7 +1690,7 @@ static nj_status rnd_draw(nj_vm *vm, nj_ref r, int bits, nj_s4 *out)
 {
     nj_value arg, result;
     nj_status status;
-    if (rnd_base_method(r, "next", "(I)I")) {
+    if (rnd_base_method(vm, r, "next", "(I)I")) {
         *out = (nj_s4)rnd_next_seed(vm, r, bits);
         return NJ_OK;
     }
@@ -1818,7 +1844,7 @@ static nj_status rnd_uniform_double(nj_vm *vm, nj_ref r, double *out)
 {
     nj_value result;
     nj_status status;
-    if (rnd_base_method(r, "nextDouble", "()D")) {
+    if (rnd_base_method(vm, r, "nextDouble", "()D")) {
         return rnd_next_double(vm, r, out);
     }
     status = nj_call(vm, r, RND_CLS, "nextDouble", "()D", NULL, &result);

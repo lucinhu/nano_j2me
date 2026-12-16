@@ -370,6 +370,11 @@ static void test_allocation_failure(canvas *c)
         void *probe;
         nj_size bytes = kind & 1 ? (nj_size)(kind < 2 ? 4 : 3) * sizeof(nj_s8)
                                 : (tiny ? (3 * 3 + 7) / 8 : (12 * 12 + 7) / 8);
+        /* Fill paths keep small polygons in stack scratch; only the outline
+         * paths allocate for these tiny and full-size inputs. */
+        if (kind == 1 || kind == 3) {
+            continue;
+        }
         for (i = 0; i < 4; ++i) {
             nj_array_set_int(xs, (nj_u4)i, tiny && xv[i] == 12 ? 3 : xv[i]);
             nj_array_set_int(ys, (nj_u4)i, tiny && yv[i] == 12 ? 3 : yv[i]);
@@ -409,6 +414,60 @@ static void test_allocation_failure(canvas *c)
         CHECK(equal, "scratch failure paints no partial shape");
         call(c, names[kind], kind < 2 ? "([II[IIII)V" : "(IIIIIII)V", a);
         CHECK(nj_host_live_count(c->vm) == host, "successful shape frees its scratch storage");
+    }
+    /*
+     * FillPolygon switches to host scratch above 64 vertices.  Exercise that
+     * allocation failure path and its clean-retry contract.
+     */
+    {
+        enum { LARGE_N = 65 };
+        nj_value a[7];
+        nj_status status;
+        nj_u4 actual[W * H], roots, host;
+        void *probe;
+        int i;
+        int state_before[9], state_after[9], equal = 1;
+        nj_ref xs_large = nj_root(c->vm, nj_int_array_new(c->vm, LARGE_N));
+        nj_ref ys_large = nj_root(c->vm, nj_int_array_new(c->vm, LARGE_N));
+        nj_size bytes = (nj_size)LARGE_N * sizeof(nj_s8);
+
+        CHECK(xs_large && ys_large, "large polygon arrays allocated");
+        if (!xs_large || !ys_large) {
+            nj_root_release(c->vm, mark);
+            return;
+        }
+        for (i = 0; i < LARGE_N; ++i) {
+            nj_array_set_int(xs_large, (nj_u4)i, 1 + (i % (W - 2)));
+            nj_array_set_int(ys_large, (nj_u4)i, 1 + ((i / 8) % (H - 2)));
+        }
+        reset(c, 0, 0, 0, 0, W, H, 0);
+        state(c, state_before);
+        a[0].r = xs_large; a[1].i = 0; a[2].r = ys_large; a[3].i = 0;
+        a[4].i = LARGE_N; a[5].i = (nj_s4)0x804931a7u;
+        probe = nj_host_alloc(c->vm, bytes);
+        CHECK(probe != NULL, "measure large polygon scratch allocation");
+        nj_host_free(c->vm, probe);
+        fail_alloc_size = last_alloc_size; injected = 0;
+        roots = nj_root_mark(c->vm); host = nj_host_live_count(c->vm);
+        status = nj_call(c->vm, c->g, NJ_C_GRAPHICS, "fillPolygon",
+                         "([II[IIII)V", a, NULL);
+        fail_alloc_size = 0;
+        CHECK(injected == 1, "large polygon scratch failure fired");
+        CHECK(status != NJ_OK && c->vm->exception && strcmp(
+              nj_ref_class_name(c->vm->exception), "java/lang/OutOfMemoryError") == 0,
+              "large polygon scratch failure reports OutOfMemoryError");
+        nj_clear_exception(c->vm);
+        CHECK(nj_host_live_count(c->vm) == host && nj_root_mark(c->vm) == roots,
+              "large polygon scratch failure leaves no allocation or roots");
+        state(c, state_after);
+        CHECK(memcmp(state_before, state_after, sizeof(state_before)) == 0,
+              "large polygon scratch failure preserves Graphics state");
+        read_pixels(c, actual);
+        for (i = 0; i < W * H; ++i) if (actual[i] != background(i)) equal = 0;
+        CHECK(equal, "large polygon scratch failure paints no partial shape");
+        call(c, "fillPolygon", "([II[IIII)V", a);
+        CHECK(nj_host_live_count(c->vm) == host,
+              "successful large polygon frees its scratch storage");
     }
     nj_root_release(c->vm, mark);
 }

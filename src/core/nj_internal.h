@@ -458,6 +458,16 @@ enum {
     NJ_HF_IMG_W,        /* javax/microedition/lcdui/Image.imgWidth  I */
     NJ_HF_IMG_H,        /* .imgHeight I */
     NJ_HF_IMG_PX,       /* .imgPixels [I */
+    NJ_HF_RND_SEED,     /* java/util/Random.seed J */
+    NJ_HF_RND_HAVE,     /* .haveNextNextGaussian Z */
+    NJ_HF_RND_GAUSS,    /* .nextNextGaussian J */
+    NJ_HF_LAY_X,        /* javax/microedition/lcdui/game/Layer.lX I */
+    NJ_HF_LAY_Y,        /* .lY I */
+    NJ_HF_LAY_W,        /* .lWidth I */
+    NJ_HF_LAY_H,        /* .lHeight I */
+    NJ_HF_LAY_VIS,      /* .lVisible Z */
+    NJ_HF_SP_IMG,       /* javax/microedition/lcdui/game/Sprite.spImage LImage; */
+    NJ_HF_SP_TRANS,     /* .spTransform I */
     NJ_HF_COUNT
 };
 
@@ -848,6 +858,11 @@ struct nj_vm {
      * reference keeps the target Displayable. */
     nj_u1         fresh_paint;
     nj_ref        fresh_paint_ref;
+    nj_ref        present_canvas;
+    nj_u8         present_gfx_calls;
+    nj_u4         present_gc;
+    int           present_w;
+    int           present_h;
     /* An asynchronous show request queued by setCurrent() when the port asks
      * for handset-like show-event delivery (port->async_show).  Only the
      * current Displayable is ever shown; a new setCurrent() replaces the
@@ -1123,7 +1138,13 @@ static inline int nj_in_arena(nj_vm *vm, const void *p)
  * in cache.  nj_heap_owns_object() in nj_heap.c is the same check as an
  * out-of-line function, for callers that prefer a symbol.
  */
-static inline int nj_heap_owns_object_fast(nj_vm *vm, const void *p)
+#ifdef __GNUC__
+#  define NJ_ALWAYS_INLINE static inline __attribute__((always_inline))
+#else
+#  define NJ_ALWAYS_INLINE static inline
+#endif
+
+NJ_ALWAYS_INLINE int nj_heap_owns_object_fast(nj_vm *vm, const void *p)
 {
     const nj_u1 *q = (const nj_u1 *)p;
     const nj_block *b;
@@ -1276,7 +1297,7 @@ static inline nj_u4 nj_cp_key_hash(const nj_class *c, nj_u4 cp_index)
     return h;
 }
 
-static inline nj_cpentry *nj_cp_hit(nj_vm *vm, nj_class *c, nj_u2 index)
+NJ_ALWAYS_INLINE nj_cpentry *nj_cp_hit(nj_vm *vm, nj_class *c, nj_u2 index)
 {
     nj_u4 mask, h, probes = 0u;
 
@@ -1314,7 +1335,7 @@ static inline nj_cpentry *nj_cp_hit(nj_vm *vm, nj_class *c, nj_u2 index)
  * out-of-line accessors in nj_vm.c call them too, after their own address
  * check - so an inlined read and a called one cannot drift apart.
  */
-static inline nj_u1 *nj_field_addr_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE nj_u1 *nj_field_addr_fast(nj_vm *vm, nj_ref obj,
                                         const nj_field *f)
 {
     if ((f->flags & NJ_ACC_STATIC) != 0u) {
@@ -1329,7 +1350,7 @@ static inline nj_u1 *nj_field_addr_fast(nj_vm *vm, nj_ref obj,
     return (nj_u1 *)obj + f->offset;
 }
 
-static inline nj_s4 nj_field_load_int(const nj_u1 *p, const nj_field *f)
+NJ_ALWAYS_INLINE nj_s4 nj_field_load_int(const nj_u1 *p, const nj_field *f)
 {
     switch (f->ptype) {
     case NJ_PT_BOOLEAN:
@@ -1340,15 +1361,13 @@ static inline nj_s4 nj_field_load_int(const nj_u1 *p, const nj_field *f)
     case NJ_PT_FLOAT:  return (nj_s4)(*(const float *)p);
     case NJ_PT_DOUBLE: return (nj_s4)(*(const double *)p);
     case NJ_PT_OBJECT: {
-        nj_ref r;
-        memcpy(&r, p, sizeof(r));
-        return (nj_s4)(nj_size)(uintptr_t)r;
+        return (nj_s4)(nj_size)(uintptr_t)(*(const nj_ref *)p);
     }
     default:           return *(const nj_s4 *)p;
     }
 }
 
-static inline void nj_field_store_int(nj_u1 *p, const nj_field *f, nj_s4 v)
+NJ_ALWAYS_INLINE void nj_field_store_int(nj_u1 *p, const nj_field *f, nj_s4 v)
 {
     switch (f->ptype) {
     case NJ_PT_BOOLEAN:
@@ -1359,15 +1378,14 @@ static inline void nj_field_store_int(nj_u1 *p, const nj_field *f, nj_s4 v)
     case NJ_PT_FLOAT:  *(float *)p = (float)v; break;
     case NJ_PT_DOUBLE: *(double *)p = (double)v; break;
     case NJ_PT_OBJECT: {
-        nj_ref r = (nj_ref)(void *)(uintptr_t)(nj_size)v;
-        memcpy(p, &r, sizeof(r));
+        *(nj_ref *)p = (nj_ref)(void *)(uintptr_t)(nj_size)v;
         break;
     }
     default:           *(nj_s4 *)p = v; break;
     }
 }
 
-static inline nj_s8 nj_field_load_long(const nj_u1 *p, const nj_field *f)
+NJ_ALWAYS_INLINE nj_s8 nj_field_load_long(const nj_u1 *p, const nj_field *f)
 {
     if (f->ptype == NJ_PT_DOUBLE) {
         return (nj_s8)(*(const double *)p);
@@ -1375,7 +1393,7 @@ static inline nj_s8 nj_field_load_long(const nj_u1 *p, const nj_field *f)
     return *(const nj_s8 *)p;
 }
 
-static inline void nj_field_store_long(nj_u1 *p, const nj_field *f, nj_s8 v)
+NJ_ALWAYS_INLINE void nj_field_store_long(nj_u1 *p, const nj_field *f, nj_s8 v)
 {
     if (f->ptype == NJ_PT_DOUBLE) {
         *(double *)p = (double)v;
@@ -1384,14 +1402,14 @@ static inline void nj_field_store_long(nj_u1 *p, const nj_field *f, nj_s8 v)
     }
 }
 
-static inline nj_s4 nj_field_read_int_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE nj_s4 nj_field_read_int_fast(nj_vm *vm, nj_ref obj,
                                            const nj_field *f)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
     return p ? nj_field_load_int(p, f) : 0;
 }
 
-static inline void nj_field_write_int_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE void nj_field_write_int_fast(nj_vm *vm, nj_ref obj,
                                            const nj_field *f, nj_s4 v)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
@@ -1400,7 +1418,7 @@ static inline void nj_field_write_int_fast(nj_vm *vm, nj_ref obj,
     }
 }
 
-static inline nj_s8 nj_field_read_long_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE nj_s8 nj_field_read_long_fast(nj_vm *vm, nj_ref obj,
                                             const nj_field *f)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
@@ -1413,7 +1431,7 @@ static inline nj_s8 nj_field_read_long_fast(nj_vm *vm, nj_ref obj,
     return (nj_s8)nj_field_load_int(p, f);
 }
 
-static inline void nj_field_write_long_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE void nj_field_write_long_fast(nj_vm *vm, nj_ref obj,
                                             const nj_field *f, nj_s8 v)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
@@ -1427,63 +1445,51 @@ static inline void nj_field_write_long_fast(nj_vm *vm, nj_ref obj,
     }
 }
 
-static inline nj_ref nj_field_read_ref_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE nj_ref nj_field_read_ref_fast(nj_vm *vm, nj_ref obj,
                                             const nj_field *f)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
-    nj_ref r = NULL;
-    if (p) {
-        memcpy(&r, p, sizeof(r));
-    }
-    return r;
+    return p ? *(const nj_ref *)p : NULL;
 }
 
-static inline void nj_field_write_ref_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE void nj_field_write_ref_fast(nj_vm *vm, nj_ref obj,
                                            const nj_field *f, nj_ref v)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
     if (p) {
-        memcpy(p, &v, sizeof(v));
+        *(nj_ref *)p = v;
     }
 }
 
-static inline nj_u4 nj_field_read_bits32_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE nj_u4 nj_field_read_bits32_fast(nj_vm *vm, nj_ref obj,
                                               const nj_field *f)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
-    nj_u4 v = 0u;
-    if (p) {
-        memcpy(&v, p, 4u);
-    }
-    return v;
+    return p ? *(const nj_u4 *)p : 0u;
 }
 
-static inline void nj_field_write_bits32_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE void nj_field_write_bits32_fast(nj_vm *vm, nj_ref obj,
                                               const nj_field *f, nj_u4 v)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
     if (p) {
-        memcpy(p, &v, 4u);
+        *(nj_u4 *)p = v;
     }
 }
 
-static inline nj_u8 nj_field_read_bits64_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE nj_u8 nj_field_read_bits64_fast(nj_vm *vm, nj_ref obj,
                                               const nj_field *f)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
-    nj_u8 v = 0u;
-    if (p) {
-        memcpy(&v, p, 8u);
-    }
-    return v;
+    return p ? *(const nj_u8 *)p : 0u;
 }
 
-static inline void nj_field_write_bits64_fast(nj_vm *vm, nj_ref obj,
+NJ_ALWAYS_INLINE void nj_field_write_bits64_fast(nj_vm *vm, nj_ref obj,
                                               const nj_field *f, nj_u8 v)
 {
     nj_u1 *p = nj_field_addr_fast(vm, obj, f);
     if (p) {
-        memcpy(p, &v, 8u);
+        *(nj_u8 *)p = v;
     }
 }
 nj_method  *nj_method_lookup(nj_class *c, const char *name, const char *desc);
