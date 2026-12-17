@@ -13,6 +13,17 @@ reviews are complete, and final local combined-candidate validation passed as
 recorded below. Package the final notices/metadata and complete the external
 steps below before publication.
 
+> **Current upstream status (2026-12-17):** both PRs remain open and neither is
+> merged. `libretro/libretro-super#2204` is at `c79b6434` on master `93f0b2ea`
+> and carries the current 0.5.68 `.info` (`MERGEABLE`). `libretro/docs#1239`
+> is at `16971949` on master `2ccb1c33` (`MERGEABLE`; GitHub reports
+> `UNSTABLE` while its Build Docs/Typos runs are `action_required` pending
+> maintainer approval). The submission bundle and local patch records were
+> refreshed from these heads on 2026-12-17. The v0.5.40 checklist immediately
+> below is kept as history; see
+> [Current upstream status (2026-12-17)](#current-upstream-status-2026-12-17)
+> at the end for the present state.
+
 ## Final submission checklist (2026-11-23, v0.5.40)
 
 This kit is ready to submit.  The two upstream pull requests are open from the
@@ -49,10 +60,10 @@ paragraph predates the final release and is kept for history.
 | Buildbot configuration | [root GitLab CI](../.gitlab-ci.yml) | core repository root; integration with libretro infrastructure requires maintainers |
 | Library page draft | [nano_j2me library page](libretro/nano_j2me.md) | `libretro/docs`, `docs/library/nano_j2me.md` plus navigation/index updates |
 | Copy-ready upstream bundle | [docs/libretro/upstream/](libretro/upstream/README.md) | exact `.info` and documentation-page copies plus index-update checklist for the two PRs |
-| `libretro-super` patch | [libretro-super-nano_j2me-info.patch](libretro/upstream/libretro-super-nano_j2me-info.patch) | one-file diff adding `dist/info/nano_j2me_libretro.info`; verified against `libretro-super` master `55e50a81` (and the earlier `fb15e63`) |
-| `libretro/docs` patch | [libretro-docs-nano_j2me.patch](libretro/upstream/libretro-docs-nano_j2me.patch) | 5-file diff: library page with upstream front matter, `mkdocs.yml` nav, `core-list.md`, `licenses.md`, `see-also.md`; verified against `libretro/docs` master `9399ee32` (and the earlier `d83b34b`); `mkdocs build` passes |
-| Ready-to-post PR: `libretro-super` | [PR-libretro-super.md](libretro/upstream/PR-libretro-super.md) | title, patch commands, body and checklist for the `.info` PR |
-| Ready-to-post PR: `libretro/docs` | [PR-libretro-docs.md](libretro/upstream/PR-libretro-docs.md) | title, patch commands, body and checklist for the library-page PR |
+| `libretro-super` patch | [libretro-super-nano_j2me-info.patch](libretro/upstream/libretro-super-nano_j2me-info.patch) | one-file diff adding `dist/info/nano_j2me_libretro.info`; verified against `libretro-super` master `93f0b2ea` and the current PR head `c79b6434` |
+| `libretro/docs` patch | [libretro-docs-nano_j2me.patch](libretro/upstream/libretro-docs-nano_j2me.patch) | 5-file, +306-line diff: library page with upstream front matter, `mkdocs.yml` nav, `core-list.md`, `licenses.md`, `see-also.md`; verified against `libretro/docs` master `2ccb1c33` and the current PR head `16971949`; `mkdocs build --strict` passes |
+| Open PR record: `libretro-super` | [PR-libretro-super.md](libretro/upstream/PR-libretro-super.md) | current title, branch head, body and checklist for the `.info` PR |
+| Open PR record: `libretro/docs` | [PR-libretro-docs.md](libretro/upstream/PR-libretro-docs.md) | current title, branch head, body and checklist for the library-page PR |
 | CI template simulation | [tools/simulate_ci_builds.sh](../tools/simulate_ci_builds.sh) | local pre-submission check that the Linux/Windows/Android template command shapes build and place artifacts where the templates collect them |
 | Bundle validator | [tools/check_libretro_submission_bundle.sh](../tools/check_libretro_submission_bundle.sh) | one command that re-checks the whole local bundle offline: `.info` byte-identity (source/bundle/release tree), the two exact-index patches, the docs page front matter, and optionally clean-clone apply + `mkdocs build`; also registered as the `check_libretro_submission_bundle` CTest case |
 | Local build/user guide | [LIBRETRO.md](LIBRETRO.md) | project documentation |
@@ -66,7 +77,7 @@ paragraph predates the final release and is kept for history.
 The core identifier is `nano_j2me`; metadata uses `systemid = "j2me"`, matching
 existing J2ME metadata. Libraries use `nano_j2me_libretro.so`, `.dll` or `.dylib`.
 The Android CI template publishes the `_libretro_android.so` suffix. The source
-version is currently 0.5.8; refresh the metadata version whenever that changes.
+version is currently 0.5.68; refresh the metadata version whenever that changes.
 
 ## Readiness status, checked 2026-11-15
 
@@ -2378,3 +2389,14 @@ open/mergeable，未合并。Fork 分支基于 `libretro-super` master `c3c55c2`
 - APK：versionCode 548，5 个 ABI。
 - 验证：CTest 211/211（377.43 s）、mock 20/20、真实 RetroArch PASS、Wine 4/4、bundle 32/32。
 - PR：libretro-super#2204 head `3a8b48f`、libretro/docs#1239 head `4f360b1`，OPEN/MERGEABLE（未合并）。
+
+## Current upstream status (2026-12-17)
+
+Both upstream PRs remain open; neither has been merged or accepted.
+
+| Item | State |
+| --- | --- |
+| [libretro/libretro-super#2204](https://github.com/libretro/libretro-super/pull/2204) | OPEN, MERGEABLE/CLEAN. Branch `lucinhu/libretro-super:add-nano_j2me` @ `c79b6434902c4382f9bebac40ee465f249d7d48c`, based on master `93f0b2ea66d1a1ea335c18d6009245958cc3e4a0`. Carries the current v0.5.68 `.info` (SHA-256 `6d3affcd691aa1d0fa847a109b7b689c19e830c6b8d173217aa8bdd5325082f2`), including rewind wording aligned with the library page. |
+| [libretro/libretro/docs#1239](https://github.com/libretro/libretro/docs/pull/1239) | OPEN, MERGEABLE, GitHub `UNSTABLE`. Branch `lucinhu/docs:add-nano_j2me` @ `16971949af38fb3847682f42b5736211fb3bfe69`, based on master `2ccb1c3311e8e49a57b71fec19c73f7e3af0b414`. Build Docs run `49992834080` and Typos run `49992834086` on this head are `action_required`; the fork account has only pull permission on `libretro/docs`, so it cannot approve them. These are pending approvals, not build failures. |
+| Local bundle | Patches regenerated on 2026-12-17 from the PR heads. Source, bundle and PR `.info` files are identical (SHA-256 `6d3affcd691aa1d0fa847a109b7b689c19e830c6b8d173217aa8bdd5325082f2`), and the local page copy matches PR #1239. Clean clones pass both patch applies and the patched `mkdocs` build; `tools/check_libretro_submission_bundle.sh` passes 25/25 with clones (16/16 source-only), and the docs branch passes local `mkdocs build --strict`. |
+| Upstream merge | Not performed. Neither `libretro/docs` library page nor `libretro-super` `.info` is present on upstream master. |

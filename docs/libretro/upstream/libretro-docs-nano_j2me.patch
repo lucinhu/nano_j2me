@@ -1,8 +1,8 @@
 diff --git a/docs/development/licenses.md b/docs/development/licenses.md
-index 1918ba8..c341218 100644
+index d7353c7a..ab99497f 100644
 --- a/docs/development/licenses.md
 +++ b/docs/development/licenses.md
-@@ -179,6 +179,7 @@ See below for a summary of the licenses behind RetroArch and its cores:
+@@ -182,6 +182,7 @@ See below for a summary of the licenses behind RetroArch and its cores:
  | Mupen64Plus GLES3                                         		           | [GPLv3](https://github.com/libretro/mupen64plus-libretro/blob/master/LICENSE)             |                |
  | [My386](../library/my386.md)                                                     | [zlib](https://codeberg.org/my386/my386/src/branch/develop/LICENSE)                       |                |
  | [Native32Emu](../library/native32emu.md)                                         | [BSD-3-Clause](https://github.com/jiangxincode/Native32Emu/blob/master/LICENSE)           |                |
@@ -11,10 +11,10 @@ index 1918ba8..c341218 100644
  | Neko Project II                                           		           |                                                                                           |                |
  | Neko Project II Kai                                                              | [MIT](https://github.com/AZO234/NP2kai/blob/master/LICENSE)                               |                |
 diff --git a/docs/guides/core-list.md b/docs/guides/core-list.md
-index e14d8a7..37921e7 100644
+index ee979b52..f8150a1b 100644
 --- a/docs/guides/core-list.md
 +++ b/docs/guides/core-list.md
-@@ -159,6 +159,7 @@
+@@ -162,6 +162,7 @@
  | [Mupen64Plus-Next GLES2](https://docs.libretro.com/library/mupen64plus/)    | Nintendo 64            | An up-to-date port of the Mupen64Plus N64 emulator, ported to libretro |
  | [Mupen64Plus-Next GLES3](https://docs.libretro.com/library/mupen64plus/)    | Nintendo 64            | An up-to-date port of the Mupen64Plus N64 emulator, ported to libretro |
  | [My386](../library/my386.md) | PC/AT (80386) | A self-contained 386SX/DX PC/AT emulator with built-in firmware and SvarDOS. |
@@ -24,7 +24,7 @@ index e14d8a7..37921e7 100644
  | [CoolbarEmu](../library/coolbaremu.md) | Coolbar/CBE | An emulator for Coolbar/CBE applications on feature phones |
 diff --git a/docs/library/nano_j2me.md b/docs/library/nano_j2me.md
 new file mode 100644
-index 0000000..5209841
+index 00000000..52098414
 --- /dev/null
 +++ b/docs/library/nano_j2me.md
 @@ -0,0 +1,296 @@
@@ -325,7 +325,7 @@ index 0000000..5209841
 +specific tested content and environment details; no commercial JARs are supplied
 +by this page.
 diff --git a/docs/meta/see-also.md b/docs/meta/see-also.md
-index 2221354..2424792 100644
+index b30f0ace..0a925418 100644
 --- a/docs/meta/see-also.md
 +++ b/docs/meta/see-also.md
 @@ -66,6 +66,13 @@ This is a list of cores that are related to each other in some way.
@@ -343,7 +343,7 @@ index 2221354..2424792 100644
  
  - [Microsoft - MSX (fMSX)](../library/fmsx.md)
 diff --git a/mkdocs.yml b/mkdocs.yml
-index 0d19a50..375c6d1 100644
+index 2f8f6671..913160dc 100644
 --- a/mkdocs.yml
 +++ b/mkdocs.yml
 @@ -225,6 +225,7 @@ nav:

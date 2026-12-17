@@ -1,47 +1,32 @@
-# Ready-to-post PR: libretro-super (core info)
+# libretro/libretro-super#2204 — core information
 
-Post this as a pull request against **`libretro/libretro-super`** (branch
-`master`, baseline `c3c55c2280a0eac7e8343a7f15e3c2e35f9a69e6`, 2026-11-19).
-Nothing has been pushed upstream; this file exists so the submission can be
-opened without rewriting text.
-
-## Title
-
-`info: add nano_j2me (Mobile - J2ME)`
-
-## Branch / patch
-
-Apply `docs/libretro/upstream/libretro-super-nano_j2me-info.patch` on top of
-`c3c55c22`:
-
-```
-git clone https://github.com/libretro/libretro-super.git
-cd libretro-super
-git checkout c3c55c2280a0eac7e8343a7f15e3c2e35f9a69e6
-git checkout -b add-nano_j2me
-git apply /path/to/libretro-super-nano_j2me-info.patch
-git add dist/info/nano_j2me_libretro.info
-git commit -m "info: add nano_j2me (Mobile - J2ME)"
-git push <fork> add-nano_j2me
-```
+PR: https://github.com/libretro/libretro-super/pull/2204
+State: OPEN, MERGEABLE/CLEAN
+Title: `info: add nano_j2me (Mobile - J2ME)`
+Branch: `lucinhu/libretro-super:add-nano_j2me` @ `c79b6434902c4382f9bebac40ee465f249d7d48c`
+Base: `libretro-super` master `93f0b2ea66d1a1ea335c18d6009245958cc3e4a0` (rebased 2026-12-17)
+Patch: `docs/libretro/upstream/libretro-super-nano_j2me-info.patch` (adds exactly one file; applies cleanly to the base)
 
 ## Body
 
 Adds `dist/info/nano_j2me_libretro.info` for the nano_j2me core, a J2ME (MIDP/CLDC) runtime for RetroArch.
 
-- Upstream source: https://github.com/lucinhu/nano_j2me (release v0.5.48)
+- Upstream source: https://github.com/lucinhu/nano_j2me
+- Current release: v0.5.68
 - Library page PR: libretro/libretro-docs#1239
-- Platform database entry already exists upstream: `libretro-database` `dat/Mobile - J2ME.dat`; the `.info` uses `database = "Mobile - J2ME"`.
-- License: MIT for the core, OFL-1.1 for embedded fallback font data, Apache-2.0 for AMR decoder data; the full notices ship with the core. `.info` field: `license = "MIT|OFL-1.1|Apache-2.0"`.
-- Builds with the standard libretro CI templates: the repository's root `.gitlab-ci.yml` extends the `libretro-infrastructure/ci-templates` `linux-cmake.yml`, `windows-cmake-mingw.yml` and `android-cmake.yml` with `CORENAME=nano_j2me`, `EXTRA_PATH=libretro`.
-- Current version 0.5.48; `savestate = "true"` (`basic`), `core_options` v2, `is_experimental = "true"`.
+- Platform database entry: `libretro-database` `dat/Mobile - J2ME.dat`; the `.info` uses `database = "Mobile - J2ME"`.
+- License: MIT for the core, OFL-1.1 for embedded font data, Apache-2.0 for built-in AMR decoder data. `.info` field: `license = "MIT|OFL-1.1|Apache-2.0"`.
+- Metadata reflects v0.5.68: `display_version = "0.5.68"`, `savestate = "true"` (`basic`), `core_options` v2, `is_experimental = "true"`.
 
-Validation (offline, on the candidate tree):
+The repository's root `.gitlab-ci.yml` extends the standard libretro-infrastructure CI templates (`linux-cmake.yml`, `windows-cmake-mingw.yml` and `android-cmake.yml`) with `CORENAME=nano_j2me` and `EXTRA_PATH=libretro`.
 
-- The patch applies cleanly to `libretro-super` master `c3c55c22`.
-- The `.info` file is byte-identical to the file shipped in the release archive and parses in RetroArch 1.22.2 (core info cache written, no warnings).
-- The command shapes from the three upstream CI templates were reproduced locally, producing `linux-<arch>/libretro/nano_j2me_libretro.so`, the Windows `.dll` and the Android `_android.so`.
-- A clean clone of the core repository built from the same commit; the resulting core passed the mock-frontend conformance matrix and real RetroArch load/run/exit checks.
+This branch is rebased onto current `libretro-super` master (`93f0b2ea`), and the added `.info` file matches the metadata in the current core source tree.
+
+## Validation
+
+- The patch adds only `dist/info/nano_j2me_libretro.info` and applies cleanly to `libretro-super` master `93f0b2ea`.
+- The `.info` file in this directory and the PR branch is byte-identical to `src/port/libretro/nano_j2me_libretro.info` (SHA-256 `6d3affcd691aa1d0fa847a109b7b689c19e830c6b8d173217aa8bdd5325082f2`; `display_version = "0.5.68"`).
+- The PR branch is rebased onto the current base and its body reflects the current metadata. Upstream review and merge remain pending.
 
 ## Checklist
 
@@ -51,4 +36,6 @@ Validation (offline, on the candidate tree):
 - [x] `license` matches the shipped notices
 - [x] `database = "Mobile - J2ME"` matches `libretro-database`
 - [x] no `.info` keys outside the conventional set
-- [ ] CI run of this repository against the PR (maintainer-side)
+- [x] metadata reflects the current release (`0.5.68`)
+- [x] branch rebased and PR body updated
+- [ ] maintainer review, CI checks and merge

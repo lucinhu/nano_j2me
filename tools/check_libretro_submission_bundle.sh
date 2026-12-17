@@ -17,7 +17,7 @@
 #                     when it exists)
 #   --source-only     check tracked metadata independently of local release trees
 #   --super-clone DIR local libretro-super clone for a patch dry run
-#   --docs-clone DIR  local libretro/docs clone (reset to 96ee874 and apply)
+#   --docs-clone DIR  local libretro/docs clone (reset to 2ccb1c33 and apply)
 #   --apply-clones    reset/clean the given clones and apply the patches
 #   --mkdocs PATH     mkdocs binary for the docs site build (requires
 #                     --docs-clone; with --apply-clones the site is built)
@@ -37,8 +37,8 @@ BUNDLE=$ROOT/docs/libretro/upstream
 SUPER_PATCH=$BUNDLE/libretro-super-nano_j2me-info.patch
 DOCS_PATCH=$BUNDLE/libretro-docs-nano_j2me.patch
 BUNDLE_INFO=$BUNDLE/nano_j2me_libretro.info
-SUPER_BASE=c3c55c2280a0eac7e8343a7f15e3c2e35f9a69e6
-DOCS_BASE=e0280f629ca0158f8861d34c1f50e6b5b20504e3
+SUPER_BASE=93f0b2ea66d1a1ea335c18d6009245958cc3e4a0
+DOCS_BASE=2ccb1c3311e8e49a57b71fec19c73f7e3af0b414
 
 DIST=
 AUTO_DIST=1
