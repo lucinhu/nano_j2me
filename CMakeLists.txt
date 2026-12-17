@@ -210,6 +210,7 @@ set(NJ_JIT_METHOD_ARENA_BYTES 4096 CACHE STRING "Fixed JIT probe-map arena in by
 set(NJ_JIT_MAX_FAULTS 12 CACHE STRING "Guarded instructions recorded per native block")
 set(NJ_JIT_MAX_EXITS 4 CACHE STRING "Native block exits (window end, branches, loop budget)")
 set(NJ_JIT_MIN_BLOCK_INSNS 4 CACHE STRING "Minimum bytecodes worth compiling")
+set(NJ_JIT_MIN_METHOD_BYTECODES 10 CACHE STRING "Skip JIT probing for methods shorter than this")
 set(NJ_JIT_STATS 1 CACHE STRING "Collect batched JIT execution counters")
 set(NJ_JIT_DETAILED_STATS 0 CACHE STRING "Collect probe reasons and execution-weighted block lengths")
 set(NJ_JIT_RV32_REG_CACHE 1 CACHE STRING "Reuse RV32 temporary register values within leaf blocks")
@@ -384,6 +385,7 @@ target_compile_definitions(nj2me PUBLIC
   NJ_JIT_MAX_FAULTS=${NJ_JIT_MAX_FAULTS}
   NJ_JIT_MAX_EXITS=${NJ_JIT_MAX_EXITS}
   NJ_JIT_MIN_BLOCK_INSNS=${NJ_JIT_MIN_BLOCK_INSNS}
+  NJ_JIT_MIN_METHOD_BYTECODES=${NJ_JIT_MIN_METHOD_BYTECODES}
   NJ_JIT_STATS=${NJ_JIT_STATS}
   NJ_JIT_DETAILED_STATS=${NJ_JIT_DETAILED_STATS}
   NJ_JIT_RV32_REG_CACHE=${NJ_JIT_RV32_REG_CACHE}

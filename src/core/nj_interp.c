@@ -682,11 +682,12 @@ static float nj_interp_farith(nj_u1 op, float a, float b)
 
 #if NJ_ENABLE_SUPERINSTR
 /*
- * The built-in JIT counts each bytecode in a native block. Keep its cold and
- * declined paths on the same accounting by disabling every fusion entry while
- * that engine is installed. Merely owning a cache is not enough: uninstalling
- * the JIT or installing an external engine must restore the usual fusions.
- * nj_jit's first member is its nj_engine base, so their addresses are equal.
+ * The built-in JIT counts each bytecode in a native block, while a fused
+ * handler completes more than one bytecode per dispatch. Bypass fusions
+ * while that JIT is installed so native and interpreted parts agree on the
+ * instruction and scheduling-quantum accounting. Uninstalling the JIT or
+ * installing an external engine restores the usual fusions. nj_jit's first
+ * member is its nj_engine base, so their addresses are equal.
  */
 #if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
 #define NJ_FUSION_ALLOWED                                                \
@@ -1987,7 +1988,10 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 /* Probe frame entries and potential block boundaries. During allocation
  * backoff the mask admits only PCs that may have surviving native code.
  * Native exits probe inside NJ_TRY_JIT, including capacity-split continuations. */
-#define NJ_JIT_REFRESH() (jit_probe_mask = nj_jit_method_probe_mask(vm, m))
+#define NJ_JIT_REFRESH() do {                                           \
+        jit_probe_mask = ((m)->code_len < (nj_u4)NJ_JIT_MIN_METHOD_BYTECODES) \
+            ? 0u : nj_jit_method_probe_mask(vm, m);                     \
+    } while (0)
 /* op still names the handler we are leaving. Test it before fetching the
  * successor, so normal dispatch carries no per-opcode probe state. Include
  * method entry for branches folded into a load/compare handler. */
@@ -2998,6 +3002,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                           "receiver is not an object reference");
                 }
                 if (e->recv_cls != recv->cls || !e->ic_target) {
+                    if (e->recv_cls2 != recv->cls || !e->ic_target2) {
                     /*
                      * A receiver with NO class at all - an array the runtime
                      * created, which nj_new_array() made with a NULL class -
@@ -3048,10 +3053,18 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                                 : "java/lang/NoSuchMethodError");
                         goto do_unwind;
                     }
+                    e->recv_cls2 = e->recv_cls;
+                    e->ic_target2 = e->ic_target;
                     e->recv_cls = recv->cls;
                     e->ic_target = dm;
+                    }
+                    if (e->recv_cls == recv->cls && e->ic_target)
+                        target = (nj_method *)e->ic_target;
+                    else
+                        target = (nj_method *)e->ic_target2;
+                } else {
+                    target = (nj_method *)e->ic_target;
                 }
-                target = (nj_method *)e->ic_target;
                 /* An abstract method with no override is a genuine error; a
                  * native has code == NULL too, but interp_invoke binds and
                  * runs it (and reports UnsatisfiedLinkError if unbound). */

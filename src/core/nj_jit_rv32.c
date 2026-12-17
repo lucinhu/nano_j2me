@@ -1331,10 +1331,14 @@ static int rv_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_scan *s)
             if (b.target < pos) {
                 /* Only a loop back to the entry with an empty operand stack is
                  * bounded by the block's own budget check. */
-                if (b.target != s->start || delta != 0) return 0;
+                if (b.target != s->start || delta != 0) {
+                    if (n > 0u) break;
+                    return 0;
+                }
                 s->jump_back[njumps] = 1u;
                 loop = 1;
             } else if (b.target == pos) {
+                if (n > 0u) break;
                 return 0; /* one-instruction infinite loop */
             } else {
                 s->jump_back[njumps] = 0u;

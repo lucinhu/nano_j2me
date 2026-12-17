@@ -105,16 +105,19 @@ Integer conditional branches (`if<cond>`, `if_icmp<cond>`, `if_acmpeq/ne`,
 same window becomes an internal label; two paths may join only at the same
 operand depth, otherwise the whole block is declined. A forward target beyond
 the window ends the block through a dedicated exit that records the target PC
-and stack depth. A backward branch is compiled only when it targets the block
-entry with an empty operand stack (a loop). Loop blocks keep a bytecode counter
-and check the remaining scheduling budget before every iteration, so native
-execution always returns to the interpreter after at most `budget` bytecodes and
-cannot starve other threads or defer the bridge's deadline check.
+and stack depth. A backward branch is compiled as a loop only when it targets
+the block entry with an empty operand stack. On x86-64 an unconditional backward
+`goto` targeting a PC before the block entry is instead recorded as an ordinary
+signed-offset exit; conditional backward branches and the other backends stop
+the window before the branch. Loop blocks keep a bytecode counter and check the
+remaining scheduling budget before every iteration, so native execution always
+returns to the interpreter after at most `budget` bytecodes and cannot starve
+other threads or defer the bridge's deadline check.
 
-String/Class and wide constants, long arithmetic, conversions/comparisons,
-complex stack permutations, calls, allocation, monitors and exception handling
-stay in the interpreter. A block ends immediately before an unsupported
-operation; the next interpreter dispatch can enter another compiled block.
+String/Class constants, calls, allocation, monitors, exception handling and
+any bytecode outside the selected backend's lowering stay in the interpreter.
+A block ends immediately before an unsupported operation; the next interpreter
+dispatch can enter another compiled block.
 
 `NJ_JIT_RV32_REG_CACHE=1` (default) tracks T0/T1 values across bytecodes, reuses
 redundant loads and folds supported integer operations with known operands.
@@ -179,18 +182,21 @@ fallback and scheduling budget with the other backends. The host guard is
 executable-memory callbacks from its port. This is not the Windows x64 ABI.
 
 Current lowering includes integer constants/arithmetic/shifts, numeric
-`ldc`/`ldc_w`, local slot loads/stores, simple stack operations, `iinc`,
-conditional branches, `goto`, bounded loops, resolved instance fields,
-`iaload`/`iastore`, `arraylength`, and scalar float/double arithmetic and
+`ldc`/`ldc_w`/`ldc2_w`, local slot loads/stores (including long), simple stack
+operations, `iinc`, conditional branches, `goto`, bounded loops, resolved
+static and instance fields, `iaload`/`iastore` and byte/char/short/reference
+array loads and stores, `arraylength`, long add/subtract/multiply/negate,
+shifts/logic, `i2l`/`l2i`/`lcmp`, and scalar float/double arithmetic and
 negation. Float/double arithmetic requires the corresponding Java feature
 flags. Integer division guards both a zero divisor and `INT_MIN / -1`; the
 latter returns to the interpreter for Java's defined overflow result.
 
-Static fields, other typed array accesses, calls, returns, allocation and other
-unsupported bytecodes end the native window. Calls and returns still use the
-interpreter's Java frame machinery; a compiled block is not a compiled method.
-A backward edge must target the window entry at the same operand-stack depth
-(zero net stack delta).
+Calls, returns, allocation, monitors, type checks and other unsupported
+bytecodes end the native window. Calls and returns still use the interpreter's
+Java frame machinery; a compiled block is not a compiled method. A backward
+branch as a loop must target the window entry at the same operand-stack depth
+(zero net stack delta); an unconditional backward `goto` before the entry
+becomes a signed-offset exit.
 Supported FP negation toggles the sign bit. Scalar arithmetic uses the host's
 SSE2 floating-point environment.
 
@@ -228,8 +234,9 @@ yields, or changes Java control flow. A successful return is
 `(completed << 4) | exit_index`, where `completed` counts the bytecodes finished
 on this run (never more than `budget`) and `exit_index` selects `exits[]` in the
 block metadata. Exit 0 is the end of the straight-line window; further exits are
-forward branches that leave the window and the loop budget exit, each carrying
-the target PC and operand stack depth. For a loop block `completed` can exceed
+leaving branches (including an x86-64 unconditional backward `goto` before the
+entry) and the loop budget exit, each carrying a signed target PC offset and
+operand stack depth. For a loop block `completed` can exceed
 `block.insns` because it counts whole iterations.
 
 If a runtime guard fails (null receiver, bad array, zero divisor), the block jumps
@@ -262,16 +269,25 @@ ARM64 uses the temporary FPCR state described above (the fault exit restores it
 too). Negation preserves NaN payload bits on all targets.
 
 A conservative inline opcode filter skips known interpreter-only instructions.
-Probing is also sparse in the interpreter: `nj_interp_run` only probes where a
-native block could legitimately start - at pc 0 (method entry), on the first
-bytecode of a fresh activation (entry, resume or snapshot restore), and after
-any opcode that can end a compiled block (conditional branches, goto,
+Probing is also sparse in the interpreter: methods shorter than
+`NJ_JIT_MIN_METHOD_BYTECODES` are never probed, and longer methods only probe
+where a native block could legitimately start - at pc 0 (method entry), on the
+first bytecode of a fresh activation (entry, resume or snapshot restore), and
+after any opcode that can end a compiled block (conditional branches, goto,
 ifnull/ifnonnull, and everything the encoders do not compile such as calls,
 allocation, switches, long arithmetic, returns and throws). Straight-line
 interpretation therefore pays no probe at all, while loop headers, forward
 branch targets and the code after a call still heat normally. A native block
 that finishes probes its own exit pc from inside the same JIT entry path, so
 capacity-split continuations and deopt resumes stay covered.
+
+Method shape is a second admission filter. A method with no backward branch
+but at least one call has no loop that a bounded block can cover and can only
+produce fragments separated by interpreter calls, so it gets no probe map and
+is never probed. Loop-bearing methods and loop-free leaf methods remain
+eligible. The decision comes from a conservative one-time bytecode scan cached
+on the method (`nj_method.jit_flags`); malformed or unknown instruction layouts
+are treated as loop-bearing so they are not excluded by accident.
 The remaining probe only touches bounded JIT metadata: it never allocates, frees,
 emits code, calls the port or enters Java. At the hot threshold the site becomes
 ready: in execute mode the probe omits the separate decode-only scan whenever
@@ -287,7 +303,10 @@ must be consumed immediately; port callbacks must not re-enter the VM. Native
 bytecodes consume the scheduler quantum and are included in VM instruction
 statistics. While this JIT is installed, interpreter superinstruction fusions
 are bypassed from the first dispatch, including cold or refused blocks: warming
-up must not change the quantum charged for a bytecode sequence. Goto-chain
+up must not change the quantum charged for a bytecode sequence. Re-enabling
+fusions only for methods that are never JIT-compiled (short or shape-excluded
+methods) was measured slower on `bench.jar` even though it lowered the
+bytecode count, so the gate remains engine-based. Goto-chain
 threading retains the interpreter's existing counting policy. Therefore counts
 can differ from a separate interpreter-only run with superinstructions enabled;
 compare program results, or disable superinstructions for count comparisons.
@@ -303,6 +322,7 @@ Tracing bypasses native execution so per-bytecode trace output remains available
 | `NJ_JIT_MAX_EXITS` | 4 | Window end, leaving branches and the loop budget exit |
 | `NJ_JIT_HOT_THRESHOLD` | 8 | Visits before decode-only eligibility analysis |
 | `NJ_JIT_MIN_BLOCK_INSNS` | 4 | Minimum bytecodes to compile; experiment with 1/4/8 |
+| `NJ_JIT_MIN_METHOD_BYTECODES` | 10 | Skip JIT probing for methods shorter than this; 0 probes every method |
 | `NJ_JIT_MAX_BLOCK_INSNS` | 64 | Maximum Java bytecodes in a block |
 | `NJ_JIT_MAX_CODE_BYTES` | 2048 | Maximum bytes per block; also compiler stack scratch |
 

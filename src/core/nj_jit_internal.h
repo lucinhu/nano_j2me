@@ -47,7 +47,7 @@ typedef struct nj_jit_fault {
 } nj_jit_fault;
 
 typedef struct nj_jit_exit {
-    nj_u2 pc_off;   /* bytecode pc to resume at, relative to the block entry */
+    nj_s4 pc_off;   /* signed bytecode pc offset; negative resumes before entry */
     nj_s2 sp_delta; /* operand stack there, relative to incoming sp          */
 } nj_jit_exit;
 
@@ -133,22 +133,19 @@ static inline int nj_jit_record_fault(nj_jit_block *block, nj_u4 start_pc,
 
 /* Record one exit in a block under construction. `start_pc` is the block
  * entry, `pc` the bytecode position to resume at and `sp_delta` the operand
- * stack there, both relative to the entry. Identical exits are shared.
+ * stack there. The stored PC offset is signed so an unconditional backward
+ * branch can leave through the same exit path. Identical exits are shared.
  * exits[0] is reserved for the end of the straight-line window. Returns the
  * exit index, or -1 when the block already holds NJ_JIT_MAX_EXITS exits. */
 static inline int nj_jit_record_exit(nj_jit_block *block, nj_u4 start_pc,
                                      nj_u4 pc, int sp_delta)
 {
-    nj_u4 off, i;
-    if (!block || pc < start_pc) {
-        return -1;
-    }
-    off = pc - start_pc;
-    if (off > 0xffffu) {
-        return -1;
-    }
+    nj_s4 off;
+    nj_u4 i;
+    if (!block) return -1;
+    off = (nj_s4)pc - (nj_s4)start_pc;
     for (i = 0; i < block->nexits; ++i) {
-        if (block->exits[i].pc_off == (nj_u2)off &&
+        if (block->exits[i].pc_off == off &&
             block->exits[i].sp_delta == (nj_s2)sp_delta) {
             return (int)i;
         }
@@ -156,7 +153,7 @@ static inline int nj_jit_record_exit(nj_jit_block *block, nj_u4 start_pc,
     if (block->nexits >= NJ_JIT_MAX_EXITS) {
         return -1;
     }
-    block->exits[block->nexits].pc_off = (nj_u2)off;
+    block->exits[block->nexits].pc_off = off;
     block->exits[block->nexits].sp_delta = (nj_s2)sp_delta;
     block->nexits++;
     return (int)block->nexits - 1;
@@ -179,6 +176,36 @@ static inline int nj_jit_numeric_constant(const nj_method *m, unsigned index,
     if (!off || off > c->data_len || c->data_len - off < 4u) return 0;
     *bits = ((nj_u4)c->data[off] << 24) | ((nj_u4)c->data[off + 1u] << 16) |
             ((nj_u4)c->data[off + 2u] << 8) | c->data[off + 3u];
+    return 1;
+}
+
+/* Long and double constants use the same raw big-endian class-file payload
+ * as int/float, but eight bytes wide.  Keep the tag check and bounds here so
+ * backends can lower ldc2_w without duplicating constant-pool parsing. */
+static inline int nj_jit_wide_constant(const nj_method *m, unsigned index,
+                                       nj_u8 *bits)
+{
+    const nj_class *c = m ? m->owner : NULL;
+    nj_u4 info, off, tag;
+    if (!c || !c->cp_info || !c->data || !bits || index == 0u ||
+        index >= c->cp_count) return 0;
+    info = c->cp_info[index];
+    tag = info & 15u;
+    if (tag != NJ_CP_LONG && tag != NJ_CP_DOUBLE) return 0;
+#if !NJ_ENABLE_LONG
+    return 0;
+#endif
+#if !NJ_ENABLE_FLOAT
+    if (tag == NJ_CP_DOUBLE) return 0;
+#endif
+    off = info >> 4;
+    if (!off || off > c->data_len || c->data_len - off < 8u) return 0;
+    *bits = ((nj_u8)c->data[off] << 56) | ((nj_u8)c->data[off + 1u] << 48) |
+            ((nj_u8)c->data[off + 2u] << 40) |
+            ((nj_u8)c->data[off + 3u] << 32) |
+            ((nj_u8)c->data[off + 4u] << 24) |
+            ((nj_u8)c->data[off + 5u] << 16) |
+            ((nj_u8)c->data[off + 6u] << 8) | c->data[off + 7u];
     return 1;
 }
 

@@ -1587,6 +1587,8 @@ nj_status nj_cp_resolve(nj_vm *vm, nj_class *c, nj_u2 index, nj_cpentry **out)
         e->target = (void *)s;   /* kind == NJ_LINK_STRING: an nj_ref */
         e->recv_cls = NULL;
         e->ic_target = NULL;
+        e->recv_cls2 = NULL;
+        e->ic_target2 = NULL;
         e->used = 1u;
         vm->cp_cache_used++;
         if (vm->cp_cache_used > vm->cp_cache_limit) {
@@ -1640,6 +1642,8 @@ nj_status nj_cp_resolve(nj_vm *vm, nj_class *c, nj_u2 index, nj_cpentry **out)
     e->cp_index = index;
     e->recv_cls = NULL;
     e->ic_target = NULL;
+    e->recv_cls2 = NULL;
+    e->ic_target2 = NULL;
     e->target = NULL;
     e->slot = 0u;
 

@@ -517,7 +517,9 @@ static void probe_contract(void)
 static void frame_probe_masks(void)
 {
     enum { COUNT = NJ_JIT_CACHE_ENTRIES + NJ_JIT_CACHE_WAYS + 2,
-           LENGTH = NJ_JIT_MIN_BLOCK_INSNS + 32 };
+           LENGTH = (NJ_JIT_MIN_METHOD_BYTECODES > NJ_JIT_MIN_BLOCK_INSNS
+                         ? NJ_JIT_MIN_METHOD_BYTECODES
+                         : NJ_JIT_MIN_BLOCK_INSNS) + 32 };
     nj_method *methods;
     nj_u1 *codes;
     nj_frame fr;
@@ -527,6 +529,9 @@ static void frame_probe_masks(void)
     nj_jit_ticket ticket;
     unsigned i, j, retained = 0, filtered = 0, saved_attempts, saved_frees;
     nj_u4 pc, mask;
+    unsigned floor = (NJ_JIT_MIN_METHOD_BYTECODES > NJ_JIT_MIN_BLOCK_INSNS
+                          ? NJ_JIT_MIN_METHOD_BYTECODES
+                          : NJ_JIT_MIN_BLOCK_INSNS);
     void *saved_ud, *saved_user;
 
     if (LENGTH > NJ_JIT_METHOD_ARENA_BYTES / 2u) {
@@ -538,7 +543,7 @@ static void frame_probe_masks(void)
     CHECK(methods && codes);
     for (i = 0; i <= COUNT; ++i) {
         methods[i].code = codes + i * LENGTH;
-        methods[i].code_len = i % 31u + NJ_JIT_MIN_BLOCK_INSNS + 1u;
+        methods[i].code_len = i % 31u + floor;
         codes[i * LENGTH + methods[i].code_len - 1] = 0xb1;
     }
     memset(&fr, 0, sizeof(fr)); memset(&value, 0, sizeof(value));
@@ -586,6 +591,44 @@ static void frame_probe_masks(void)
     CHECK(nj_jit_method_probe_mask(vm, &methods[0]) == 0xffffffffu);
     methods[COUNT].code_len = NJ_JIT_METHOD_ARENA_BYTES / 2u + 1u;
     CHECK(nj_jit_method_probe_mask(vm, &methods[COUNT]) == 0);
+#if NJ_JIT_MIN_METHOD_BYTECODES > 0
+    methods[COUNT].code_len = NJ_JIT_MIN_METHOD_BYTECODES - 1u;
+    CHECK(nj_jit_method_probe_mask(vm, &methods[COUNT]) == 0);
+#endif
+    {
+        nj_u1 call_code[LENGTH], loop_code[LENGTH];
+        nj_method call_m, loop_m;
+        nj_u4 shape_len = floor + 8u;
+
+        memset(call_code, 0, sizeof(call_code));
+        memset(loop_code, 0, sizeof(loop_code));
+        memset(&call_m, 0, sizeof(call_m));
+        memset(&loop_m, 0, sizeof(loop_m));
+        call_code[0] = 0xb8u;              /* invokestatic */
+        call_code[1] = 0x00u;
+        call_code[2] = 0x01u;
+        call_code[shape_len - 1u] = 0xb1u; /* return */
+        loop_code[0] = 0xb8u;              /* invokestatic */
+        loop_code[1] = 0x00u;
+        loop_code[2] = 0x01u;
+        loop_code[3] = 0xa7u;              /* goto pc 0 */
+        loop_code[4] = 0xffu;
+        loop_code[5] = 0xfdu;              /* -3 from pc 3 */
+        loop_code[shape_len - 1u] = 0xb1u;
+        call_m.code = call_code; call_m.code_len = shape_len;
+        loop_m.code = loop_code; loop_m.code_len = shape_len;
+        CHECK(nj_jit_method_probe_mask(vm, &call_m) == 0);
+        CHECK((call_m.jit_flags & (NJ_METHOD_JIT_SCANNED |
+                                   NJ_METHOD_JIT_HAS_CALL |
+                                   NJ_METHOD_JIT_EXCLUDED)) ==
+              (NJ_METHOD_JIT_SCANNED | NJ_METHOD_JIT_HAS_CALL |
+               NJ_METHOD_JIT_EXCLUDED));
+        CHECK(nj_jit_method_probe_mask(vm, &loop_m) == 0xffffffffu);
+        CHECK((loop_m.jit_flags & NJ_METHOD_JIT_SCANNED) != 0u);
+        CHECK((loop_m.jit_flags & NJ_METHOD_JIT_HAS_LOOP) != 0u);
+        CHECK((loop_m.jit_flags & NJ_METHOD_JIT_HAS_CALL) != 0u);
+        CHECK((loop_m.jit_flags & NJ_METHOD_JIT_EXCLUDED) == 0u);
+    }
     CHECK(nj_engine_install(vm, nj_engine_null()) == NJ_OK);
     CHECK(nj_jit_method_probe_mask(vm, &methods[0]) == 0);
     nj_vm_destroy(vm); CHECK(allocations == frees);

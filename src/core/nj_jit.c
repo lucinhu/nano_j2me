@@ -539,12 +539,152 @@ static nj_jit_entry *jit_compile(struct nj_jit *jit, nj_u2 *cell,
 }
 #endif
 
+#if NJ_JIT_HOST_SUPPORTED
+static nj_s4 jit_shape_s4(const nj_u1 *p)
+{
+    return (nj_s4)(((nj_u4)p[0] << 24) | ((nj_u4)p[1] << 16) |
+                   ((nj_u4)p[2] << 8) | (nj_u4)p[3]);
+}
+
+/*
+ * Classify a method for JIT admission without linking or resolving anything.
+ * A no-loop method containing a call is a poor block-JIT candidate: every
+ * invocation would probe at entry and fall back at the call, so it would only
+ * pay probing overhead.  The scan is deliberately conservative -- malformed
+ * or unknown bytecode marks a loop so that a decoder mistake cannot exclude
+ * a valid method.
+ */
+static nj_u1 jit_shape_method(const nj_method *m)
+{
+    const nj_u1 *code = m->code;
+    nj_u4 len = m->code_len;
+    nj_u4 pc = 0u;
+    nj_u1 flags = NJ_METHOD_JIT_SCANNED;
+
+    while (pc < len) {
+        nj_u1 op = code[pc];
+        nj_u4 width = 1u;
+
+        if (op == 0xc4u) {                  /* wide */
+            nj_u1 wide;
+            if (len - pc < 2u)
+                return flags | NJ_METHOD_JIT_HAS_LOOP;
+            wide = code[pc + 1u];
+            if ((wide >= 0x15u && wide <= 0x19u) ||
+                (wide >= 0x36u && wide <= 0x3au) || wide == 0xa9u)
+                width = 4u;
+            else if (wide == 0x84u)
+                width = 6u;
+            else
+                return flags | NJ_METHOD_JIT_HAS_LOOP;
+        } else if (op == 0xaau || op == 0xabu) { /* switches */
+            nj_u4 pad = (4u - ((pc + 1u) & 3u)) & 3u;
+            nj_u4 base = pc + 1u + pad;
+            nj_u4 count, i;
+
+            if (base > len || len - base < 12u)
+                return flags | NJ_METHOD_JIT_HAS_LOOP;
+            if (op == 0xaau) {
+                nj_s4 low = jit_shape_s4(code + base + 4u);
+                nj_s4 high = jit_shape_s4(code + base + 8u);
+                if (high < low ||
+                    (nj_u4)high - (nj_u4)low >= (len - base - 12u) / 4u)
+                    return flags | NJ_METHOD_JIT_HAS_LOOP;
+                count = (nj_u4)high - (nj_u4)low + 1u;
+                if (jit_shape_s4(code + base) <= 0)
+                    return flags | NJ_METHOD_JIT_HAS_LOOP;
+                for (i = 0u; i < count; ++i)
+                    if (jit_shape_s4(code + base + 12u + 4u * i) <= 0)
+                        return flags | NJ_METHOD_JIT_HAS_LOOP;
+                width = base - pc + 12u + 4u * count;
+            } else {
+                nj_s4 pairs = jit_shape_s4(code + base + 4u);
+                if (pairs < 0 || (nj_u4)pairs > (len - base - 8u) / 8u)
+                    return flags | NJ_METHOD_JIT_HAS_LOOP;
+                count = (nj_u4)pairs;
+                if (jit_shape_s4(code + base) <= 0)
+                    return flags | NJ_METHOD_JIT_HAS_LOOP;
+                for (i = 0u; i < count; ++i)
+                    if (jit_shape_s4(code + base + 8u + 8u * i + 4u) <= 0)
+                        return flags | NJ_METHOD_JIT_HAS_LOOP;
+                width = base - pc + 8u + 8u * count;
+            }
+            pc += width;
+            continue;
+        } else if ((op >= 0x99u && op <= 0xa8u) ||
+                   op == 0xc6u || op == 0xc7u || op == 0xc8u || op == 0xc9u) {
+            nj_s4 rel;
+            width = (op == 0xc8u || op == 0xc9u) ? 5u : 3u;
+            if (len - pc < width)
+                return flags | NJ_METHOD_JIT_HAS_LOOP;
+            if (width == 5u)
+                rel = jit_shape_s4(code + pc + 1u);
+            else
+                rel = (nj_s2)(((nj_u2)code[pc + 1u] << 8) | code[pc + 2u]);
+            if (rel <= 0)
+                return flags | NJ_METHOD_JIT_HAS_LOOP;
+            if (op == 0xa8u || op == 0xc9u)
+                flags |= NJ_METHOD_JIT_HAS_CALL;
+            pc += width;
+            continue;
+        } else {
+            switch (op) {
+            case 0x10u: case 0x12u:
+            case 0x15u: case 0x16u: case 0x17u: case 0x18u: case 0x19u:
+            case 0x36u: case 0x37u: case 0x38u: case 0x39u: case 0x3au:
+            case 0xa9u: case 0xbcu:
+                width = 2u;
+                break;
+            case 0x11u: case 0x13u: case 0x14u:
+            case 0x84u:
+            case 0xb2u: case 0xb3u: case 0xb4u: case 0xb5u:
+            case 0xb6u: case 0xb7u: case 0xb8u:
+            case 0xbbu: case 0xbdu:
+            case 0xc0u: case 0xc1u:
+                width = 3u;
+                break;
+            case 0xb9u: case 0xbau:
+                width = 5u;
+                break;
+            case 0xc5u:
+                width = 4u;
+                break;
+            default:
+                if (op >= 0xcau)
+                    return flags | NJ_METHOD_JIT_HAS_LOOP;
+                break;
+            }
+        }
+
+        if (len - pc < width)
+            return flags | NJ_METHOD_JIT_HAS_LOOP;
+        if (op >= 0xb6u && op <= 0xbau)
+            flags |= NJ_METHOD_JIT_HAS_CALL;
+        pc += width;
+    }
+    return flags;
+}
+#endif
+
 nj_u4 nj_jit_method_probe_mask(nj_vm *vm, const nj_method *m)
 {
 #if NJ_JIT_HOST_SUPPORTED
     struct nj_jit *jit = vm ? vm->jit : NULL;
-    if (!jit || vm->engine != &jit->base || !m ||
-        m->code_len > JIT_ARENA_CELLS) return 0;
+    nj_method *mut;
+    if (!jit || vm->engine != &jit->base || !m) return 0;
+    if (m->code_len < (nj_u4)NJ_JIT_MIN_METHOD_BYTECODES) return 0;
+    mut = (nj_method *)m;
+    if (!m->code || m->code_len > JIT_ARENA_CELLS) {
+        mut->jit_flags |= NJ_METHOD_JIT_EXCLUDED;
+        return 0;
+    }
+    if ((mut->jit_flags & NJ_METHOD_JIT_SCANNED) == 0u) {
+        mut->jit_flags = jit_shape_method(m);
+        if ((mut->jit_flags & NJ_METHOD_JIT_HAS_LOOP) == 0u &&
+            (mut->jit_flags & NJ_METHOD_JIT_HAS_CALL) != 0u)
+            mut->jit_flags |= NJ_METHOD_JIT_EXCLUDED;
+    }
+    if ((mut->jit_flags & NJ_METHOD_JIT_EXCLUDED) != 0u) return 0;
     if (jit->mode == NJ_JIT_MODE_EXECUTE && jit->allocation_backoff) {
         --jit->allocation_backoff;
         return jit->code_methods[jit_method_bucket(m)];
@@ -763,7 +903,7 @@ nj_u4 nj_jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
             *sp = incoming;
             return 0u;
         }
-        *pc = e->pc + e->block.exits[which].pc_off;
+        *pc = (nj_u4)((nj_s4)e->pc + e->block.exits[which].pc_off);
         *sp = incoming + e->block.exits[which].sp_delta;
         JIT_COUNT(jit, bytecodes, completed);
         return completed;
@@ -781,4 +921,5 @@ nj_u4 nj_jit_try_block(nj_vm *vm, nj_frame *fr, nj_u4 *pc,
     return nj_jit_probe(vm, fr, *pc, *sp, budget, &ticket) ?
            nj_jit_execute(vm, fr, pc, sp, budget, &ticket) : 0u;
 }
+
 #endif

@@ -305,6 +305,162 @@ static void tests_integer(void)
     expect_success(ret, &block);
 }
 
+/* ---- 64-bit integer operations -------------------------------------- */
+
+static void tests_long(void)
+{
+    test_frame initial, expected;
+    nj_jit_block block;
+    nj_u4 ret;
+    unsigned i;
+    const nj_u8 ua = 0x0123456789abcdefULL;
+    const nj_u8 ub = 0x0011223344556677ULL;
+
+    {
+        static const nj_u1 ops[] = {0x61, 0x65, 0x69, 0x7f, 0x81, 0x83};
+        for (i = 0; i < sizeof(ops); ++i) {
+            nj_u1 code[5] = {0x1e, 0x20, ops[i], 0x37, 0x04};
+            nj_u8 want;
+            switch (ops[i]) {
+            case 0x61: want = ua + ub; break;
+            case 0x65: want = ua - ub; break;
+            case 0x69: want = ua * ub; break;
+            case 0x7f: want = ua & ub; break;
+            case 0x81: want = ua | ub; break;
+            default:   want = ua ^ ub; break;
+            }
+            init_frame(&initial);
+            initial.locals[0].j = (nj_s8)ua;
+            initial.locals[1].j = 0;
+            initial.locals[2].j = (nj_s8)ub;
+            initial.locals[3].j = 0;
+            initial.locals[4].j = 0;
+            initial.locals[5].j = 0;
+            expected = initial;
+            expected.locals[4].j = (nj_s8)want;
+            expected.locals[5].j = 0;
+            ret = run_expect("long-binary", code, sizeof(code), 6, 0,
+                             &initial, &expected, &block);
+            expect_success(ret, &block);
+            CHECK(block.insns == 4 && block.stack_delta == 0);
+        }
+    }
+
+    {
+        static const nj_u1 lneg[] = {0x1e, 0x75, 0x41};
+        init_frame(&initial);
+        initial.locals[0].j = (nj_s8)ua;
+        initial.locals[1].j = 0;
+        initial.locals[2].j = 0;
+        initial.locals[3].j = 0;
+        expected = initial;
+        expected.locals[2].j = (nj_s8)(0u - ua);
+        expected.locals[3].j = 0;
+        ret = run_expect("lneg", lneg, sizeof(lneg), 4, 0, &initial,
+                         &expected, &block);
+        expect_success(ret, &block);
+    }
+
+    {
+        static const nj_u1 shifts[] = {0x79, 0x7b, 0x7d};
+        for (i = 0; i < sizeof(shifts); ++i) {
+            nj_u1 code[6] = {0x1e, 0x10, 0x41, shifts[i], 0x37, 0x04};
+            nj_s8 v = -2;
+            nj_s8 want = shifts[i] == 0x79u ? (nj_s8)((nj_u8)v << 1) :
+                         shifts[i] == 0x7bu ? (nj_s8)(v >> 1) :
+                                              (nj_s8)((nj_u8)v >> 1);
+            init_frame(&initial);
+            initial.locals[0].j = v;
+            initial.locals[1].j = 0;
+            initial.locals[2].j = 0;
+            initial.locals[3].j = 0;
+            initial.locals[4].j = 0;
+            initial.locals[5].j = 0;
+            expected = initial;
+            expected.locals[4].j = want;
+            expected.locals[5].j = 0;
+            ret = run_expect("long-shift", code, sizeof(code), 6, 0,
+                             &initial, &expected, &block);
+            expect_success(ret, &block);
+        }
+    }
+
+    {
+        static const nj_u1 i2l[] = {0x1a, 0x85, 0x37, 0x02};
+        init_frame(&initial);
+        initial.locals[0].i = -7;
+        initial.locals[2].j = 0;
+        initial.locals[3].j = 0;
+        expected = initial;
+        expected.locals[2].j = -7;
+        expected.locals[3].j = 0;
+        ret = run_expect("i2l", i2l, sizeof(i2l), 4, 0, &initial, &expected,
+                         &block);
+        expect_success(ret, &block);
+    }
+
+    {
+        static const nj_u1 l2i[] = {0x1e, 0x88, 0x3d};
+        init_frame(&initial);
+        initial.locals[0].j = (nj_s8)0x12345678abcdef01ULL;
+        initial.locals[1].j = 0;
+        expected = initial;
+        expected.locals[2].i = (nj_s4)0xabcdef01;
+        ret = run_expect("l2i", l2i, sizeof(l2i), 3, 0, &initial, &expected,
+                         &block);
+        expect_success(ret, &block);
+    }
+
+    {
+        static const nj_u1 lcmp[] = {0x1e, 0x20, 0x94, 0x36, 0x04};
+        static const struct { nj_s8 a, b; nj_s4 want; } pairs[] = {
+            {-5, 3, -1}, {3, 3, 0}, {5, 3, 1}
+        };
+        for (i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+            init_frame(&initial);
+            initial.locals[0].j = pairs[i].a;
+            initial.locals[1].j = 0;
+            initial.locals[2].j = pairs[i].b;
+            initial.locals[3].j = 0;
+            initial.locals[4].j = 0;
+            expected = initial;
+            expected.locals[4].i = pairs[i].want;
+            ret = run_expect("lcmp", lcmp, sizeof(lcmp), 6, 0, &initial,
+                             &expected, &block);
+            expect_success(ret, &block);
+        }
+    }
+
+    {
+        static const nj_u1 ldc2[] = {0x14, 0x00, 0x01, 0x3f};
+        nj_class cls;
+        nj_u4 cp[2];
+        nj_u1 data[9];
+        memset(&cls, 0, sizeof(cls));
+        memset(cp, 0, sizeof(cp));
+        memset(data, 0, sizeof(data));
+        cp[1] = (1u << 4) | NJ_CP_LONG;
+        data[1] = 0x01; data[2] = 0x23; data[3] = 0x45; data[4] = 0x67;
+        data[5] = 0x89; data[6] = 0xab; data[7] = 0xcd; data[8] = 0xef;
+        cls.cp_info = cp;
+        cls.cp_count = 2;
+        cls.data = data;
+        cls.data_len = sizeof(data);
+        init_frame(&initial);
+        initial.locals[0].j = 0;
+        initial.locals[1].j = 0;
+        expected = initial;
+        expected.locals[0].j = (nj_s8)0x0123456789abcdefULL;
+        expected.locals[1].j = 0;
+        jit_vm = NULL;
+        run_owner = &cls;
+        ret = run_expect("ldc2_w", ldc2, sizeof(ldc2), 2, 0, &initial,
+                         &expected, &block);
+        run_owner = NULL;
+        expect_success(ret, &block);
+    }
+}
+
 #define EXECUTE_DIAMOND EXECUTE_X86_64
 #include "test_jit_diamond.h"
 
@@ -632,6 +788,11 @@ static void tests_declines(void)
     nj_jit_block block;
     static const nj_u1 getfield[] = {0xb4, 0x00, 0x01};
     static const nj_u1 iaload[] = {0x2e};
+    static const nj_u1 backedge[] = {
+        0x00, 0x00,             /* nop, nop before the entry */
+        0x04, 0x3b, 0x1a,       /* iconst_1, istore_0, iload_0 */
+        0x99, 0xff, 0xfb        /* ifeq -5, back to pc 0 (not entry 2) */
+    };
     nj_method m;
 
     test_name = "decline-getfield-null-vm";
@@ -642,11 +803,39 @@ static void tests_declines(void)
     m = method(iaload, sizeof(iaload), 2);
     CHECK(compile_checked(&m, 0, generated, sizeof(generated), &block) == 0);
 
-    /* Unsigned long arithmetic is outside this backend's coverage. */
+    /* A backward branch to another block must stop the prefix before the
+     * branch, letting the interpreter perform the jump, not reject the whole
+     * prefix. */
+    test_name = "backedge-stop";
+    m = method(backedge, sizeof(backedge), 1);
+    CHECK(compile_checked(&m, 2, generated, sizeof(generated), &block) == 1);
+    CHECK(block.insns == 3 && block.next_pc == 5 && block.loop == 0);
+    CHECK(block.nexits == 1 && block.exits[0].pc_off == 3 &&
+          block.exits[0].sp_delta == 1);
+
+    /* An unconditional goto before the block entry exits with a signed
+     * offset so the interpreter resumes at the branch target. */
     {
-        static const nj_u1 ladd[] = {0x61}; /* ladd: outside the covered set */
-        test_name = "decline-ladd";
-        m = method(ladd, sizeof(ladd), 4);
+        static const nj_u1 backexit[] = {0x03, 0x04, 0x3b, 0xa7, 0xff, 0xfd};
+        unsigned k;
+        int minus_three = 0;
+        test_name = "backedge-exit";
+        m = method(backexit, sizeof(backexit), 1);
+        CHECK(compile_checked(&m, 3, generated, sizeof(generated), &block) == 1);
+        CHECK(block.insns == 1 && block.next_pc == 6 && block.loop == 0);
+        CHECK(block.nexits == 2 && block.exits[0].pc_off == 3 &&
+              block.exits[0].sp_delta == 0);
+        for (k = 0; k < block.nexits; ++k)
+            if (block.exits[k].pc_off == -3 && block.exits[k].sp_delta == 0)
+                minus_three = 1;
+        CHECK(minus_three);
+    }
+
+    /* Long division/remainder is outside this backend's coverage. */
+    {
+        static const nj_u1 ldiv[] = {0x6d};
+        test_name = "decline-ldiv";
+        m = method(ldiv, sizeof(ldiv), 4);
         CHECK(compile_checked(&m, 0, generated, sizeof(generated), &block) == 0);
     }
 }
@@ -687,6 +876,7 @@ static void tests_capacity(void)
 int main(void)
 {
     tests_integer();
+    tests_long();
     tests_diamond();
     tests_loop();
     tests_div();

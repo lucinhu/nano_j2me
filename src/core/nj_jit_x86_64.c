@@ -27,6 +27,7 @@
  * the invocation.
  */
 #include "nj_jit_internal.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -38,6 +39,7 @@ enum {
     X64_BUDGET_ARG = 2,   /* edx: budget                          */
     X64_DONE = 10,        /* r10d: completed counter              */
     X64_RAX = 0, X64_RCX = 1, X64_RDX = 2, X64_R8 = 8, X64_R9 = 9,
+    X64_R11 = 11,
     X64_SLOT_BYTES = 8,
     /* Header offsets of nj_object.  Instance field payloads follow it. */
     X64_OBJ_DATA = 8, X64_OBJ_LENGTH = 16,
@@ -73,14 +75,20 @@ typedef struct x64_bytecode {
     unsigned op;
     unsigned local;
     int immediate;
+    nj_u8 immediate64;
     int need;
     int change;
     nj_u4 length;
-    const nj_field *field;   /* getfield/putfield only */
+    const nj_field *field;   /* field access only */
+    int static_guard;        /* getstatic/putstatic needs class init check */
     int guarding;            /* instruction can fault at run time */
     int branch;              /* 0 none, 1 conditional, 2 unconditional */
     nj_u4 target;            /* absolute branch target pc */
 } x64_bytecode;
+
+/* Forward: PATTERN helpers below are used before this definition. */
+static void x64_shift32_imm(x64_writer *w, unsigned reg, unsigned ext,
+                            unsigned imm);
 
 /* ---- encoder primitives ---------------------------------------------- */
 
@@ -107,29 +115,12 @@ static void x64_u32(x64_writer *w, nj_u4 word)
     w->buf[w->used++] = (nj_u1)(word >> 24);
 }
 
-static void x64_u64(x64_writer *w, nj_u8 value)
-{
-    x64_u32(w, (nj_u4)value);
-    x64_u32(w, (nj_u4)(value >> 32));
-}
-
 /* REX prefix for reg/base forms.  Only bit 0 (B) and bit 2 (R) are used here. */
 static void x64_rex(x64_writer *w, int wide, unsigned reg, unsigned base)
 {
     unsigned rex = 0x40u;
     if (wide) rex |= 8u;
     if (reg >= 8u) rex |= 4u;
-    if (base >= 8u) rex |= 1u;
-    if (rex != 0x40u) x64_u8(w, rex);
-}
-
-/* REX with an SIB index register (always rcx in this encoder). */
-static void x64_rex_sib(x64_writer *w, unsigned reg, unsigned index,
-                        unsigned base)
-{
-    unsigned rex = 0x40u;
-    if (reg >= 8u) rex |= 4u;
-    if (index >= 8u) rex |= 2u;
     if (base >= 8u) rex |= 1u;
     if (rex != 0x40u) x64_u8(w, rex);
 }
@@ -218,28 +209,6 @@ static void x64_st16(x64_writer *w, unsigned src, unsigned base, int disp)
     x64_modrm_disp32(w, src, base, disp);
 }
 
-/* Load/store a 4-byte element from [base + index*4 + disp].  index is rcx and
- * stays below r8 in every use, so only REX.B/R are needed. */
-static void x64_ld32_sib(x64_writer *w, unsigned dst, unsigned base,
-                         unsigned index, int disp)
-{
-    x64_rex_sib(w, dst, index, base);
-    x64_u8(w, 0x8bu);
-    x64_u8(w, 0x80u | ((dst & 7u) << 3) | 0x04u);
-    x64_u8(w, (2u << 6) | ((index & 7u) << 3) | (base & 7u));
-    x64_u32(w, (nj_u4)disp);
-}
-
-static void x64_st32_sib(x64_writer *w, unsigned src, unsigned base,
-                         unsigned index, int disp)
-{
-    x64_rex_sib(w, src, index, base);
-    x64_u8(w, 0x89u);
-    x64_u8(w, 0x80u | ((src & 7u) << 3) | 0x04u);
-    x64_u8(w, (2u << 6) | ((index & 7u) << 3) | (base & 7u));
-    x64_u32(w, (nj_u4)disp);
-}
-
 static void x64_mov32_imm(x64_writer *w, unsigned reg, nj_u4 imm)
 {
     if (reg >= 8u) x64_u8(w, 0x41u);
@@ -278,11 +247,87 @@ static void x64_imul32(x64_writer *w, unsigned dst, unsigned src)
     x64_u8(w, 0xc0u | ((dst & 7u) << 3) | (src & 7u));
 }
 
+static void x64_arith64(x64_writer *w, unsigned opcode, unsigned dst,
+                        unsigned src)
+{
+    x64_rex(w, 1, src, dst);
+    x64_u8(w, opcode);
+    x64_u8(w, 0xc0u | ((src & 7u) << 3) | (dst & 7u));
+}
+
+static void x64_imul64(x64_writer *w, unsigned dst, unsigned src)
+{
+    x64_rex(w, 1, dst, src);
+    x64_u8(w, 0x0fu);
+    x64_u8(w, 0xafu);
+    x64_u8(w, 0xc0u | ((dst & 7u) << 3) | (src & 7u));
+}
+
+static void x64_neg64(x64_writer *w, unsigned reg)
+{
+    x64_rex(w, 1, 0u, reg);
+    x64_u8(w, 0xf7u);
+    x64_u8(w, 0xc0u | (3u << 3) | (reg & 7u));
+}
+
+static void x64_shift64_cl(x64_writer *w, unsigned dst, unsigned ext)
+{
+    x64_rex(w, 1, 0u, dst);
+    x64_u8(w, 0xd3u);
+    x64_u8(w, 0xc0u | ((ext & 7u) << 3) | (dst & 7u));
+}
+
+static void x64_lds32_64(x64_writer *w, unsigned dst, unsigned base, int disp)
+{
+    x64_rex(w, 1, dst, base);
+    x64_u8(w, 0x63u);
+    x64_modrm_disp32(w, dst, base, disp);
+}
+
 static void x64_shift32_cl(x64_writer *w, unsigned dst, unsigned ext)
 {
     x64_rex(w, 0, 0, dst);
     x64_u8(w, 0xd3u);
     x64_u8(w, 0xc0u | ((ext & 7u) << 3) | (dst & 7u));
+}
+
+static void x64_add64_reg(x64_writer *w, unsigned dst, unsigned src)
+{
+    x64_rex(w, 1, src, dst);
+    x64_u8(w, 0x01u);
+    x64_u8(w, 0xc0u | ((src & 7u) << 3) | (dst & 7u));
+}
+
+static void x64_setne8(x64_writer *w, unsigned reg)
+{
+    x64_rex(w, 0, 0, reg);
+    x64_u8(w, 0x0fu);
+    x64_u8(w, 0x95u);
+    x64_u8(w, 0xc0u | (reg & 7u));
+}
+
+static void x64_setcc8(x64_writer *w, unsigned cc, unsigned reg)
+{
+    x64_rex(w, 0, 0, reg);
+    x64_u8(w, 0x0fu);
+    x64_u8(w, 0x90u | (cc & 0x0fu));
+    x64_u8(w, 0xc0u | (reg & 7u));
+}
+
+static void x64_movzx8_32(x64_writer *w, unsigned dst, unsigned src)
+{
+    x64_rex(w, 0, dst, src);
+    x64_u8(w, 0x0fu);
+    x64_u8(w, 0xb6u);
+    x64_u8(w, 0xc0u | ((dst & 7u) << 3) | (src & 7u));
+}
+
+static void x64_cmovne32(x64_writer *w, unsigned dst, unsigned src)
+{
+    x64_rex(w, 0, dst, src);
+    x64_u8(w, 0x0fu);
+    x64_u8(w, 0x45u);
+    x64_u8(w, 0xc0u | ((dst & 7u) << 3) | (src & 7u));
 }
 
 static void x64_neg32(x64_writer *w, unsigned reg)
@@ -445,12 +490,6 @@ static void x64_guard64(x64_writer *w, unsigned reg, unsigned fault)
     x64_jcc(w, 4u, X64_FIX_FAULT, fault);
 }
 
-static void x64_guard32(x64_writer *w, unsigned reg, unsigned fault)
-{
-    x64_test32(w, reg);
-    x64_jcc(w, 4u, X64_FIX_FAULT, fault);
-}
-
 static void x64_guard_eq32(x64_writer *w, unsigned reg, nj_s4 imm,
                            unsigned fault)
 {
@@ -497,6 +536,61 @@ static int x64_field_size(const nj_field *f, int *sign)
     }
 }
 
+/* Resolve a static field and record whether this class needs a runtime
+ * initialisation guard.  READY is terminal, so a ready class emits no guard. */
+static int x64_static_operand(nj_vm *vm, const nj_method *m, nj_u4 index,
+                              x64_bytecode *b)
+{
+    const nj_field *f = nj_jit_static_field(vm, m->owner, index);
+    if (!f) return 0;
+    b->field = f;
+    b->static_guard = f->owner && f->owner->state != NJ_CLASS_READY;
+    return 1;
+}
+
+static void x64_static_prepare(x64_writer *w, const x64_bytecode *b,
+                               unsigned fault)
+{
+    if (!b->static_guard || !b->field || !b->field->owner) return;
+    x64_mov64_imm(w, X64_R8, (nj_u8)(uintptr_t)b->field->owner);
+    x64_ldz8(w, X64_RAX, X64_R8, (int)offsetof(nj_class, state));
+    x64_guard_eq32(w, X64_RAX, (nj_s4)NJ_CLASS_READY, fault);
+}
+
+/* Static slots live in vm->statics, which the block ABI does not pass in.  The
+ * array is allocated once per VM and the code cache dies with that VM, so the
+ * absolute slot address is a compile-time constant here. */
+static void x64_static_addr(x64_writer *w, nj_vm *vm, const nj_field *f)
+{
+    x64_mov64_imm(w, X64_R8, (nj_u8)(uintptr_t)&vm->statics[f->offset]);
+}
+
+/* Shared null/kind/length/element-kind guards.  On return r9 is the element
+ * address and r11 is the unadjusted element kind (used by baload). */
+static void x64_array_addr(x64_writer *w, int array_slot, int index_slot,
+                           unsigned shift, int lo, int hi, unsigned fault)
+{
+    x64_ld64(w, X64_R8, X64_SP_ARG, array_slot);
+    x64_guard64(w, X64_R8, fault);
+    x64_ld32(w, X64_RCX, X64_SP_ARG, index_slot);
+    x64_ldz16(w, X64_RAX, X64_R8, X64_OBJ_KIND);
+    x64_guard_eq32(w, X64_RAX, (nj_s4)NJ_OBJ_ARRAY, fault);
+    x64_ld32(w, X64_RAX, X64_R8, X64_OBJ_LENGTH);
+    x64_guard_ae32(w, X64_RCX, X64_RAX, fault);
+    x64_ldz16(w, X64_R11, X64_R8, X64_OBJ_AFLAGS);
+    if (lo == hi) {
+        x64_guard_eq32(w, X64_R11, lo, fault);
+    } else {
+        x64_cmp32_imm(w, X64_R11, lo);
+        x64_jcc(w, 2u, X64_FIX_FAULT, fault);
+        x64_cmp32_imm(w, X64_R11, hi);
+        x64_jcc(w, 7u, X64_FIX_FAULT, fault);
+    }
+    x64_ld64(w, X64_R9, X64_R8, X64_OBJ_DATA);
+    if (shift != 0u) x64_shift32_imm(w, X64_RCX, 4u, shift);
+    x64_add64_reg(w, X64_R9, X64_RCX);
+}
+
 static int x64_decode(nj_vm *vm, const nj_method *m, nj_u4 pc,
                       x64_bytecode *b)
 {
@@ -507,10 +601,12 @@ static int x64_decode(nj_vm *vm, const nj_method *m, nj_u4 pc,
     int slots;
     b->local = 0u;
     b->immediate = 0;
+    b->immediate64 = 0;
     b->need = 0;
     b->change = 0;
     b->length = 1u;
     b->field = NULL;
+    b->static_guard = 0;
     b->guarding = 0;
     b->branch = 0;
     b->target = pc;
@@ -598,13 +694,27 @@ static int x64_decode(nj_vm *vm, const nj_method *m, nj_u4 pc,
         b->change = 1;
         return 1;
     }
+    case 0x14: { /* ldc2_w: raw long/double constant */
+        unsigned index;
+        nj_u8 bits;
+        if (!NJ_ENABLE_LONG) return 0;
+        b->length = 3u;
+        if (left < 3u) return 0;
+        index = ((unsigned)code[1] << 8) | code[2];
+        if (!nj_jit_wide_constant(m, index, &bits)) return 0;
+        b->immediate64 = bits;
+        b->change = 2;
+        return 1;
+    }
     case 0x2e: /* iaload */
+    case 0x32: case 0x33: case 0x34: case 0x35: /* aaload/baload/caload/saload */
         if (!vm) return 0; /* array operands cannot be checked without a VM */
         b->need = 2;
         b->change = -1;
         b->guarding = 1;
         return 1;
     case 0x4f: /* iastore */
+    case 0x54: case 0x55: case 0x56: /* bastore/castore/sastore */
         if (!vm) return 0;
         b->need = 3;
         b->change = -3;
@@ -627,6 +737,32 @@ static int x64_decode(nj_vm *vm, const nj_method *m, nj_u4 pc,
         b->need = 2;
         b->change = -1;
         return 1;
+#if NJ_ENABLE_LONG
+    case 0x61: case 0x65: case 0x69:
+    case 0x7f: case 0x81: case 0x83: /* ladd/lsub/lmul/land/lor/lxor */
+        b->need = 4;
+        b->change = -2;
+        return 1;
+    case 0x75: /* lneg */
+        b->need = 2;
+        return 1;
+    case 0x79: case 0x7b: case 0x7d: /* lshl/lshr/lushr */
+        b->need = 3;
+        b->change = -1;
+        return 1;
+    case 0x85: /* i2l */
+        b->need = 1;
+        b->change = 1;
+        return 1;
+    case 0x88: /* l2i */
+        b->need = 2;
+        b->change = -1;
+        return 1;
+    case 0x94: /* lcmp */
+        b->need = 4;
+        b->change = -3;
+        return 1;
+#endif
     case 0x6c: case 0x70: /* idiv/irem, zero divisor faults */
         b->need = 2;
         b->change = -1;
@@ -692,6 +828,33 @@ static int x64_decode(nj_vm *vm, const nj_method *m, nj_u4 pc,
         b->branch = 1;
         b->target = pc + (nj_u4)b->immediate;
         return 1;
+    case 0xb2: /* getstatic */
+    case 0xb3: { /* putstatic */
+        unsigned index;
+        int is_put = op == 0xb3u;
+        const nj_field *f;
+        int size;
+        if (left < 3u) return 0;
+        b->length = 3u;
+        if (!vm) return 0;
+        index = ((unsigned)code[1] << 8) | code[2];
+        if (!x64_static_operand(vm, m, index, b)) return 0;
+        f = b->field;
+        if (f->width != 1u && f->width != 2u) return 0;
+        if (((f->ptype == NJ_PT_LONG || f->ptype == NJ_PT_DOUBLE) ?
+             2u : 1u) != f->width) return 0;
+        size = x64_field_size(f, &slots);
+        if (size < 0) return 0;
+        if (is_put) {
+            b->need = (int)f->width;
+            b->change = -b->need;
+        } else {
+            b->need = 0;
+            b->change = (int)f->width;
+        }
+        b->guarding = b->static_guard;
+        return 1;
+    }
     case 0xb4: /* getfield */
     case 0xb5: { /* putfield */
         const nj_field *f;
@@ -752,8 +915,8 @@ static int x64_decode(nj_vm *vm, const nj_method *m, nj_u4 pc,
     }
 }
 
-static void x64_emit(x64_writer *w, const x64_bytecode *b, int delta,
-                     unsigned fault)
+static void x64_emit(nj_vm *vm, x64_writer *w, const x64_bytecode *b,
+                     int delta, unsigned fault)
 {
     unsigned op = b->op;
     int top = delta * X64_SLOT_BYTES;
@@ -818,6 +981,12 @@ static void x64_emit(x64_writer *w, const x64_bytecode *b, int delta,
         x64_st32(w, X64_RAX, X64_SP_ARG, top + 8);
         return;
     }
+    case 0x14: /* ldc2_w */
+        x64_mov64_imm(w, X64_RAX, b->immediate64);
+        x64_st64(w, X64_RAX, X64_SP_ARG, top);
+        x64_mov32_imm(w, X64_RAX, 0u);
+        x64_st32(w, X64_RAX, X64_SP_ARG, top + 8);
+        return;
     case 0x59: /* dup */
         x64_ld64(w, X64_RAX, X64_SP_ARG, top - 8);
         x64_st64(w, X64_RAX, X64_SP_ARG, top);
@@ -891,34 +1060,116 @@ static void x64_emit(x64_writer *w, const x64_bytecode *b, int delta,
         x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
         return;
     }
-    case 0x2e: { /* iaload: value, then index, then array */
-        x64_ld64(w, X64_R8, X64_SP_ARG, top - 16);
-        x64_guard64(w, X64_R8, fault);
-        x64_ld32(w, X64_RCX, X64_SP_ARG, top - 8);    /* index */
-        x64_ldz16(w, X64_RAX, X64_R8, X64_OBJ_KIND);
-        x64_guard_eq32(w, X64_RAX, (nj_s4)NJ_OBJ_ARRAY, fault);
-        x64_ld32(w, X64_RAX, X64_R8, X64_OBJ_LENGTH);
-        x64_guard_ae32(w, X64_RCX, X64_RAX, fault);
-        x64_ldz16(w, X64_RAX, X64_R8, X64_OBJ_AFLAGS);
-        x64_guard_eq32(w, X64_RAX, (nj_s4)NJ_ARRAY_T_INT, fault);
-        x64_ld64(w, X64_R9, X64_R8, X64_OBJ_DATA);
-        x64_ld32_sib(w, X64_RAX, X64_R9, X64_RCX, 0);
-        x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
+    case 0x2e: /* iaload */
+    case 0x32: case 0x33: case 0x34: case 0x35: {
+        unsigned shift = 2u;
+        int lo = (int)NJ_ARRAY_T_INT, hi = lo;
+        switch (op) {
+        case 0x32: lo = hi = (int)NJ_ARRAY_T_REF; shift = 3u; break;
+        case 0x33: lo = (int)NJ_ARRAY_T_BOOLEAN; hi = (int)NJ_ARRAY_T_BYTE;
+                   shift = 0u; break;
+        case 0x34: lo = hi = (int)NJ_ARRAY_T_CHAR; shift = 1u; break;
+        case 0x35: lo = hi = (int)NJ_ARRAY_T_SHORT; shift = 1u; break;
+        default: break;
+        }
+        x64_array_addr(w, top - 16, top - 8, shift, lo, hi, fault);
+        switch (op) {
+        case 0x2e:
+            x64_ld32(w, X64_RAX, X64_R9, 0);
+            x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
+            break;
+        case 0x32:
+            x64_ld64(w, X64_RAX, X64_R9, 0);
+            x64_st64(w, X64_RAX, X64_SP_ARG, top - 16);
+            break;
+        case 0x33: {
+            x64_lds8(w, X64_RAX, X64_R9, 0);
+            x64_mov32_reg(w, X64_R8, X64_RAX);
+            x64_xor32(w, X64_RAX, X64_RAX);
+            x64_test32(w, X64_R8);
+            x64_setne8(w, X64_RAX);
+            x64_cmp32_imm(w, X64_R11, (nj_s4)NJ_ARRAY_T_BOOLEAN);
+            x64_cmovne32(w, X64_RAX, X64_R8);
+            x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
+            break;
+        }
+        case 0x34:
+            x64_ldz16(w, X64_RAX, X64_R9, 0);
+            x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
+            break;
+        default: /* saload */
+            x64_lds16(w, X64_RAX, X64_R9, 0);
+            x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
+            break;
+        }
         return;
     }
-    case 0x4f: { /* iastore: value, index, array */
-        x64_ld64(w, X64_R8, X64_SP_ARG, top - 24);
-        x64_guard64(w, X64_R8, fault);
-        x64_ld32(w, X64_RCX, X64_SP_ARG, top - 16);   /* index */
-        x64_ldz16(w, X64_RAX, X64_R8, X64_OBJ_KIND);
-        x64_guard_eq32(w, X64_RAX, (nj_s4)NJ_OBJ_ARRAY, fault);
-        x64_ld32(w, X64_RAX, X64_R8, X64_OBJ_LENGTH);
-        x64_guard_ae32(w, X64_RCX, X64_RAX, fault);
-        x64_ldz16(w, X64_RAX, X64_R8, X64_OBJ_AFLAGS);
-        x64_guard_eq32(w, X64_RAX, (nj_s4)NJ_ARRAY_T_INT, fault);
-        x64_ld64(w, X64_R9, X64_R8, X64_OBJ_DATA);
-        x64_ld32(w, X64_RAX, X64_SP_ARG, top - 8);    /* value, after guards */
-        x64_st32_sib(w, X64_RAX, X64_R9, X64_RCX, 0);
+    case 0x4f: /* iastore */
+    case 0x54: case 0x55: case 0x56: {
+        unsigned shift = 2u;
+        int lo = (int)NJ_ARRAY_T_INT, hi = lo;
+        switch (op) {
+        case 0x54: lo = (int)NJ_ARRAY_T_BOOLEAN; hi = (int)NJ_ARRAY_T_BYTE;
+                   shift = 0u; break;
+        case 0x55: lo = hi = (int)NJ_ARRAY_T_CHAR; shift = 1u; break;
+        case 0x56: lo = hi = (int)NJ_ARRAY_T_SHORT; shift = 1u; break;
+        default: break;
+        }
+        x64_array_addr(w, top - 24, top - 16, shift, lo, hi, fault);
+        x64_ld32(w, X64_RAX, X64_SP_ARG, top - 8);
+        if (op == 0x4f) x64_st32(w, X64_RAX, X64_R9, 0);
+        else if (op == 0x54) x64_st8(w, X64_RAX, X64_R9, 0);
+        else x64_st16(w, X64_RAX, X64_R9, 0);
+        return;
+    }
+    case 0xb2: { /* getstatic */
+        const nj_field *f = b->field;
+        int sign = 0, size;
+        if (!f || !vm) { w->failed = 1; return; }
+        size = x64_field_size(f, &sign);
+        if (size < 0) { w->failed = 1; return; }
+        x64_static_prepare(w, b, fault);
+        x64_static_addr(w, vm, f);
+        if (size == 3) {
+            x64_ld64(w, X64_RAX, X64_R8, 0);
+            x64_st64(w, X64_RAX, X64_SP_ARG, top);
+            if (f->width == 2u) {
+                x64_mov32_imm(w, X64_RAX, 0u);
+                x64_st32(w, X64_RAX, X64_SP_ARG, top + 8);
+            }
+        } else {
+            if (size == 0) {
+                if (sign) x64_lds8(w, X64_RAX, X64_R8, 0);
+                else      x64_ldz8(w, X64_RAX, X64_R8, 0);
+            } else if (size == 1) {
+                if (sign) x64_lds16(w, X64_RAX, X64_R8, 0);
+                else      x64_ldz16(w, X64_RAX, X64_R8, 0);
+            } else {
+                x64_ld32(w, X64_RAX, X64_R8, 0);
+            }
+            x64_st32(w, X64_RAX, X64_SP_ARG, top);
+        }
+        return;
+    }
+    case 0xb3: { /* putstatic */
+        const nj_field *f = b->field;
+        int sign = 0, size;
+        int value_slot;
+        if (!f || !vm) { w->failed = 1; return; }
+        size = x64_field_size(f, &sign);
+        if (size < 0) { w->failed = 1; return; }
+        value_slot = top - (int)f->width * X64_SLOT_BYTES;
+        x64_static_prepare(w, b, fault);
+        x64_static_addr(w, vm, f);
+        if (size == 3) {
+            x64_ld64(w, X64_RAX, X64_SP_ARG, value_slot);
+            x64_st64(w, X64_RAX, X64_R8, 0);
+        } else {
+            x64_ld32(w, X64_RAX, X64_SP_ARG, value_slot);
+            if (size == 0) x64_st8(w, X64_RAX, X64_R8, 0);
+            else if (size == 1) x64_st16(w, X64_RAX, X64_R8, 0);
+            else x64_st32(w, X64_RAX, X64_R8, 0);
+        }
         return;
     }
     case 0xbe: { /* arraylength */
@@ -1051,6 +1302,63 @@ static void x64_emit(x64_writer *w, const x64_bytecode *b, int delta,
         x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
         return;
     }
+#if NJ_ENABLE_LONG
+    case 0x61: case 0x65: case 0x69:
+    case 0x7f: case 0x81: case 0x83: {
+        x64_ld64(w, X64_RAX, X64_SP_ARG, top - 32);
+        x64_ld64(w, X64_RCX, X64_SP_ARG, top - 16);
+        switch (op) {
+        case 0x61: x64_arith64(w, 0x01u, X64_RAX, X64_RCX); break;
+        case 0x65: x64_arith64(w, 0x29u, X64_RAX, X64_RCX); break;
+        case 0x69: x64_imul64(w, X64_RAX, X64_RCX); break;
+        case 0x7f: x64_arith64(w, 0x21u, X64_RAX, X64_RCX); break;
+        case 0x81: x64_arith64(w, 0x09u, X64_RAX, X64_RCX); break;
+        default:   x64_arith64(w, 0x31u, X64_RAX, X64_RCX); break;
+        }
+        x64_st64(w, X64_RAX, X64_SP_ARG, top - 32);
+        x64_mov32_imm(w, X64_RAX, 0u);
+        x64_st32(w, X64_RAX, X64_SP_ARG, top - 24);
+        return;
+    }
+    case 0x75: /* lneg */
+        x64_ld64(w, X64_RAX, X64_SP_ARG, top - 16);
+        x64_neg64(w, X64_RAX);
+        x64_st64(w, X64_RAX, X64_SP_ARG, top - 16);
+        x64_mov32_imm(w, X64_RAX, 0u);
+        x64_st32(w, X64_RAX, X64_SP_ARG, top - 8);
+        return;
+    case 0x79: case 0x7b: case 0x7d: { /* lshl/lshr/lushr */
+        unsigned ext = op == 0x79u ? 4u : (op == 0x7bu ? 7u : 5u);
+        x64_ld64(w, X64_RAX, X64_SP_ARG, top - 24);
+        x64_ld32(w, X64_RCX, X64_SP_ARG, top - 8);
+        x64_shift64_cl(w, X64_RAX, ext);
+        x64_st64(w, X64_RAX, X64_SP_ARG, top - 24);
+        x64_mov32_imm(w, X64_RAX, 0u);
+        x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
+        return;
+    }
+    case 0x85: /* i2l */
+        x64_lds32_64(w, X64_RAX, X64_SP_ARG, top - 8);
+        x64_st64(w, X64_RAX, X64_SP_ARG, top - 8);
+        x64_mov32_imm(w, X64_RAX, 0u);
+        x64_st32(w, X64_RAX, X64_SP_ARG, top);
+        return;
+    case 0x88: /* l2i */
+        x64_ld32(w, X64_RAX, X64_SP_ARG, top - 16);
+        x64_st32(w, X64_RAX, X64_SP_ARG, top - 16);
+        return;
+    case 0x94: /* lcmp: signed result in EAX */
+        x64_ld64(w, X64_RAX, X64_SP_ARG, top - 32);
+        x64_ld64(w, X64_RCX, X64_SP_ARG, top - 16);
+        x64_cmp64_reg(w, X64_RAX, X64_RCX);
+        x64_setcc8(w, 0x0fu, X64_R8); /* a > b */
+        x64_setcc8(w, 0x0cu, X64_R9); /* a < b */
+        x64_movzx8_32(w, X64_RAX, X64_R8);
+        x64_movzx8_32(w, X64_RCX, X64_R9);
+        x64_arith32(w, 0x29u, X64_RAX, X64_RCX);
+        x64_st32(w, X64_RAX, X64_SP_ARG, top - 32);
+        return;
+#endif
     default:
         w->failed = 1;
         return;
@@ -1171,12 +1479,22 @@ static int x64_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, x64_scan *s)
         if (b.branch != 0) {
             if (njumps >= NJ_JIT_MAX_BLOCK_INSNS) return 0;
             if (b.target < pos) {
-                /* Only a loop back to the entry with an empty operand stack is
-                 * bounded by the block's own budget check. */
-                if (b.target != s->start || delta != 0) return 0;
-                s->jump_back[njumps] = 1u;
-                loop = 1;
+                /* A loop back to the entry with an empty operand stack is
+                 * bounded by the block's own budget check. An unconditional
+                 * goto before the entry is an ordinary exit now that exit
+                 * offsets are signed; other backward branches stop the prefix
+                 * so the interpreter performs the jump. */
+                if (b.target == s->start && delta == 0) {
+                    s->jump_back[njumps] = 1u;
+                    loop = 1;
+                } else if (b.target < s->start && b.branch == 2) {
+                    s->jump_back[njumps] = 2u;
+                } else {
+                    if (n > 0u) break;
+                    return 0;
+                }
             } else if (b.target == pos) {
+                if (n > 0u) break;
                 return 0; /* one-instruction infinite loop */
             } else {
                 s->jump_back[njumps] = 0u;
@@ -1219,12 +1537,12 @@ static int x64_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, x64_scan *s)
 
     for (i = 0u; i < njumps; ++i) {
         unsigned insn = s->jump_insn[i];
-        if (s->jump_back[i]) {
+        if (s->jump_back[i] == 1u) {
             s->br_kind[insn] = (nj_u1)X64_BR_BACK;
             s->label[0] = 1u;
             continue;
         }
-        if (s->jump_target[i] >= s->end) {
+        if (s->jump_back[i] == 2u || s->jump_target[i] >= s->end) {
             int exit = nj_jit_record_exit(&s->block, s->start,
                                           s->jump_target[i], s->jump_delta[i]);
             if (exit < 0) return 0;
@@ -1384,7 +1702,8 @@ static void x64_emit_branch(x64_writer *w, const x64_scan *s, unsigned insn)
     x64_jcc(w, cc, kind, target);
 }
 
-static int x64_emit_block(x64_writer *w, const x64_scan *s, nj_size capacity)
+static int x64_emit_block(nj_vm *vm, x64_writer *w, const x64_scan *s,
+                          nj_size capacity)
 {
     const nj_jit_block *block = &s->block;
     nj_size label_at[NJ_JIT_MAX_BLOCK_INSNS];
@@ -1440,7 +1759,7 @@ static int x64_emit_block(x64_writer *w, const x64_scan *s, nj_size capacity)
         } else {
             unsigned fault = s->fault_of[i] == X64_NO_FAULT ?
                              0u : (unsigned)s->fault_of[i];
-            x64_emit(w, &s->ins[i], s->delta[i], fault);
+            x64_emit(vm, w, &s->ins[i], s->delta[i], fault);
             if (w->counter && (i + 1u == s->n || s->label[i + 1u] ||
                                s->ins[i + 1u].guarding)) {
                 x64_add_done(w, pending);
@@ -1526,7 +1845,7 @@ int nj_x86_64_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
     w.capacity = capacity;
     w.failed = 0;
     w.nfixups = 0u;
-    if (!x64_emit_block(&w, &scan, capacity)) return 0;
+    if (!x64_emit_block(vm, &w, &scan, capacity)) return 0;
     if (w.used > capacity || w.failed) return 0;
     scan.block.size = w.used;
     *out = scan.block;

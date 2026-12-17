@@ -730,6 +730,11 @@
 #ifndef NJ_JIT_MIN_BLOCK_INSNS
 #  define NJ_JIT_MIN_BLOCK_INSNS 4
 #endif
+/* Methods shorter than this stay interpreted: the probe/entry cost of a tiny
+ * method exceeds the native work it could amortize. 0 probes every method. */
+#ifndef NJ_JIT_MIN_METHOD_BYTECODES
+#  define NJ_JIT_MIN_METHOD_BYTECODES 10
+#endif
 /* Hot counters use 32-bit pending batches, folded at execution boundaries.
  * STATS=0 removes all per-probe/per-execution statistics; slow compilation and
  * memory accounting remain available. Detailed counts are opt-in. */
@@ -770,6 +775,7 @@
     NJ_JIT_HOT_THRESHOLD < 1 || NJ_JIT_HOT_THRESHOLD > 16383 || \
     NJ_JIT_MAX_BLOCK_INSNS < 1 || NJ_JIT_MAX_BLOCK_INSNS > 128 || \
     NJ_JIT_MIN_BLOCK_INSNS < 1 || NJ_JIT_MIN_BLOCK_INSNS > NJ_JIT_MAX_BLOCK_INSNS || \
+    NJ_JIT_MIN_METHOD_BYTECODES < 0 || NJ_JIT_MIN_METHOD_BYTECODES > 65535 || \
     NJ_JIT_MAX_CODE_BYTES < 64 || NJ_JIT_MAX_CODE_BYTES > 16384
 #  error "JIT cache/compilation limits are out of range"
 #endif

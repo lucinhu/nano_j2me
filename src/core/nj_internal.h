@@ -86,8 +86,15 @@ struct nj_method {
     nj_u2         max_locals;
     nj_u2         arg_slots; /* argument slots, excluding `this`   */
     nj_u1         ret_ptype; /* nj_ptype of the return value       */
+    nj_u1         jit_flags; /* lazy JIT method-shape cache, below */
     nj_native_fn  native;    /* bound implementation for ACC_NATIVE */
 };
+
+/* Runtime-only nj_method::jit_flags bits, filled lazily by the JIT. */
+#define NJ_METHOD_JIT_SCANNED   0x01u
+#define NJ_METHOD_JIT_HAS_LOOP  0x02u
+#define NJ_METHOD_JIT_HAS_CALL  0x04u
+#define NJ_METHOD_JIT_EXCLUDED  0x08u
 
 /* ------------------------------------------------------------------ */
 /* Constant pool resolution cache (global, open-addressed)             */
@@ -99,19 +106,23 @@ struct nj_method {
  *     target      - the statically resolved member (invokespecial/static/field)
  *     recv_cls    - receiver class observed last time (virtual dispatch)
  *     ic_target   - the method that class answered with
+ *     recv_cls2   - second receiver class (two-way inline cache)
+ *     ic_target2  - the method that second class answered with
  *
- * Real MIDlets are overwhelmingly monomorphic (one concrete receiver type per
- * call site), so `recv->cls == recv_cls` hits almost every time and dispatch
- * costs one pointer compare instead of a hierarchy walk.  This trades a
- * handful of bytes per call site for the megabytes a per-class vtable array
+ * Real MIDlets are overwhelmingly monomorphic or two-way polymorphic at any
+ * one call site, so two (recv_cls, ic_target) pairs avoid a hierarchy walk on
+ * both common shapes while keeping the cache tiny. This trades a handful of
+ * bytes per constant-pool entry for the megabytes a per-class vtable array
  * would need on a 512 KB microcontroller.
  */
 typedef struct nj_cpentry {
     nj_class *cls;       /* key: declaring class                      */
     nj_u4     cp_index;  /* key: constant pool index                  */
     void     *target;    /* nj_method* or nj_field*                   */
-    nj_class *recv_cls;  /* inline-cache: last receiver class         */
+    nj_class *recv_cls;  /* inline-cache: most recent receiver class  */
     void     *ic_target; /* inline-cache: nj_method* for recv_cls     */
+    nj_class *recv_cls2; /* inline-cache: second receiver class       */
+    void     *ic_target2;/* inline-cache: nj_method* for recv_cls2    */
     nj_u2     slot;      /* field byte offset or static slot index    */
     nj_u1     kind;      /* NJ_LINK_*                                 */
     nj_u1     used;
