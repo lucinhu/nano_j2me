@@ -11334,6 +11334,26 @@ static nj_u4 sw_blend(nj_u4 src, nj_u4 dst, int mode, int awrite)
     return (oa << 24) | (r << 16) | (g << 8) | b;
 }
 
+/* ALPHA blend for opaque ARGB targets with alpha writes enabled; the exact
+ * arithmetic of sw_blend(src, dst, 64, 1) without its mode/alpha branches. */
+static inline nj_u4 sw_blend_alpha_argb(nj_u4 src, nj_u4 dst)
+{
+    nj_u4 a = (src >> 24) & 0xFFu;
+    nj_u4 inv = 255u - a;
+    nj_u4 sr = (src >> 16) & 0xFFu, sg = (src >> 8) & 0xFFu, sb = src & 0xFFu;
+    nj_u4 dr = (dst >> 16) & 0xFFu, dg = (dst >> 8) & 0xFFu, db = dst & 0xFFu;
+    nj_u4 r = (sr * a + dr * inv) / 255u;
+    nj_u4 g = (sg * a + dg * inv) / 255u;
+    nj_u4 b = (sb * a + db * inv) / 255u;
+    nj_u4 oa = a + (((dst >> 24) & 0xFFu) * inv) / 255u;
+
+    if (r > 255u) { r = 255u; }
+    if (g > 255u) { g = 255u; }
+    if (b > 255u) { b = 255u; }
+    if (oa > 255u) { oa = 255u; }
+    return (oa << 24) | (r << 16) | (g << 8) | b;
+}
+
 /*
  * The level chain a texture is sampled through.
  *
@@ -11890,6 +11910,78 @@ static inline nj_s4 sw_depth_key(double key, int clamp)
     return (nj_s4)key;
 }
 
+/*
+ * Fast depth-key iterator for the span loops.
+ *
+ * S31 has single-precision FPU only, so a per-pixel double add and
+ * double->int conversion call two libgcc soft-float routines.  In the
+ * unclamped case every depth lies inside [2, 2^24), which is exactly the
+ * range the original code proved safe.  Accumulate the same affine plane in
+ * Q39 fixed point and fall back to the original sequential double additions
+ * whenever the fixed fractional part is within rounding distance of an
+ * integer (or when clamping is active).  The integer key is then identical
+ * to the original path; the common no-boundary case avoids both calls.
+ */
+#define M3G_Z_SHIFT 39
+#define M3G_Z_SCALE 549755813888.0
+#define M3G_Z_FRAC_MASK ((1ULL << M3G_Z_SHIFT) - 1u)
+#define M3G_Z_GUARD (1ULL << 20)
+typedef struct {
+    double start, step;
+    double pz, dxz;
+    int64_t fixed, dfixed;
+    uint32_t index;
+    int fast;
+} m3g_z;
+
+static inline void m3g_z_init(m3g_z *z, double pz, double dxz, int clamp)
+{
+    z->start = pz;
+    z->step = dxz;
+    z->pz = pz;
+    z->dxz = dxz;
+    z->index = 0;
+    z->fast = 0;
+    if (!clamp && isfinite(pz) && isfinite(dxz) &&
+        pz >= 0.0 && pz < 16777215.5 && dxz > -8388608.0 && dxz < 8388608.0) {
+        double sf = pz * M3G_Z_SCALE;
+        double df = dxz * M3G_Z_SCALE;
+        if (sf >= 0.0 && sf < 9223372036854774784.0 &&
+            df > -9223372036854774784.0 && df < 9223372036854774784.0) {
+            z->fixed = (int64_t)sf;
+            z->dfixed = (int64_t)df;
+            z->fast = 1;
+        }
+    }
+}
+
+static inline nj_s4 m3g_z_next(m3g_z *z, int clamp)
+{
+    if (z->fast) {
+        uint64_t frac = (uint64_t)z->fixed & M3G_Z_FRAC_MASK;
+        if (z->fixed >= 0 && frac >= M3G_Z_GUARD &&
+            frac <= M3G_Z_FRAC_MASK - M3G_Z_GUARD) {
+            nj_s4 key = (nj_s4)(z->fixed >> M3G_Z_SHIFT);
+            z->fixed += z->dfixed;
+            z->index++;
+            return key;
+        }
+        double d = z->start;
+        for (uint32_t i = 0; i < z->index; ++i) d += z->step;
+        nj_s4 key = sw_depth_key(d, clamp);
+        z->fixed += z->dfixed;
+        z->index++;
+        if (!clamp && z->fixed >= 0) return key;
+        z->fast = 0;
+        z->pz = d + z->step;
+        z->dxz = z->step;
+        return key;
+    }
+    nj_s4 key = sw_depth_key(z->pz, clamp);
+    z->pz += z->dxz;
+    return key;
+}
+
 /* Keep sampling paths small enough for register allocation and loop
  * specialization. Span state belongs to one rasterized row; inverse-w and
  * projected depth keep independent interpolation and rounding. */
@@ -11931,15 +12023,40 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
     float ia = p->ia;
     float pg = p->pg;
     float dxg = p->dxg;
-    double pz = p->pz;
-    double dxz = p->dxz;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
     int fog_state = p->fog_state;
 
     const int fog_here = fog_state;
     const nj_u4 fog_const = (flat & 0xFF000000u) | sw->fog_colour;
 
-    for (px = xl; px <= xr; px++, o++, drow += bpp, pz += dxz, pg += dxg) {
-        nj_s4 key = depth_constant ? constant_key : sw_depth_key(pz, depth_clamp);
+    if (format == NJ_PIXFMT_ARGB8888 && !sw->fog) {
+        /* Opaque ARGB target with no fog: skip the format and fog dispatch. */
+        for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg) {
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            if (key > 0 && (!dtest || key >= z[o])) {
+                if (dwrite) z[o] = key;
+                memcpy(drow, &flat, sizeof(flat));
+                drawn = 1u;
+            }
+        }
+        return drawn;
+    }
+    if (format == NJ_PIXFMT_RGB565 && !sw->fog) {
+        nj_u2 flat565 = m3g_pack565(flat);
+        for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg) {
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            if (key > 0 && (!dtest || key >= z[o])) {
+                if (dwrite) z[o] = key;
+                memcpy(drow, &flat565, sizeof(flat565));
+                drawn = 1u;
+            }
+        }
+        return drawn;
+    }
+
+    for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg) {
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
 
         if (key > 0 && (!dtest || key >= z[o])) {
             if (dwrite) {
@@ -11985,8 +12102,8 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
     float dxg = p->dxg;
     float dxh = p->dxh;
     float dxk = p->dxk;
-    double pz = p->pz;
-    double dxz = p->dxz;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
     int fog_state = p->fog_state;
 
     const nj_u4 fr = (flat >> 16) & 0xFFu;
@@ -12000,9 +12117,61 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
     const int awrite = sw->awrite;
     const int fog_here = fog_state;
 
+    if ((fog_here == 1 || (fog_here == 0 && !sw->fog)) && !st_outer &&
+        sw->wrap_s == 240 && sw->wrap_t == 240 && sw->texfunc == 227 &&
+        sw->tex_w > 0 && sw->tex_h > 0 && sw->tex != NULL &&
+        tint && sw->blend == 64 && dtest && dwrite && awrite && bpp4 &&
+        !blend_other && sw->athresh == 0) {
+        const nj_u1 *texp = sw->tex;
+        const int texw = sw->tex_w, texh = sw->tex_h;
+        const int texbpp = sw->tex_bpp;
+        const float texwf = (float)texw, texhf = (float)texh;
+        const nj_u4 flat_a = (flat >> 24) & 0xFFu;
+        for (px = xl; px <= xr;
+             px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            const nj_u1 *tp;
+            nj_u4 tr, tg, tb, ta, c;
+            float cp;
+            if (key <= 0) continue;
+            if (key < z[o]) continue;
+            cp = 1.0f / pg;
+            {
+                float fs = ph * cp;
+                float ft = pk * cp;
+                int uu, vv;
+                fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
+                ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
+                uu = (int)(fs * texwf);
+                vv = (int)(ft * texhf);
+                if (uu < 0) uu = 0; else if (uu >= texw) uu = texw - 1;
+                if (vv < 0) vv = 0; else if (vv >= texh) vv = texh - 1;
+                tp = texp +
+                     ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
+            }
+            ta = flat_a == 255u ? (nj_u4)tp[3] :
+                 (flat_a * (nj_u4)tp[3] + 127u) / 255u;
+            tr = (tp[0] * fr) / 255u;
+            tg = (tp[1] * fg) / 255u;
+            tb = (tp[2] * fb) / 255u;
+            z[o] = key;
+            if (ta < 255u) {
+                nj_u4 d = m3g_pixel_read(drow, NJ_PIXFMT_RGB565);
+                c = (ta << 24) | (tr << 16) | (tg << 8) | tb;
+                d = sw_blend_alpha_argb(c, d);
+                m3g_pixel_write(drow, NJ_PIXFMT_RGB565, d);
+            } else {
+                nj_u2 v2 = (nj_u2)(((tr >> 3) << 11) | ((tg >> 2) << 5) | (tb >> 3));
+                memcpy(drow, &v2, sizeof(v2));
+            }
+            drawn = 1u;
+        }
+        return drawn;
+    }
+
     for (px = xl; px <= xr;
-         px++, o++, drow += bpp, pz += dxz, pg += dxg, ph += dxh, pk += dxk) {
-        nj_s4 key = depth_constant ? constant_key : sw_depth_key(pz, depth_clamp);
+         px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
         const nj_u1 *tp;
         nj_u4 tr, tg, tb, ta, c;
         float cp;
@@ -12091,8 +12260,8 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
     float dxg = p->dxg;
     float dxh = p->dxh;
     float dxk = p->dxk;
-    double pz = p->pz;
-    double dxz = p->dxz;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
     int fog_state = p->fog_state;
 
     const nj_u4 fr = (flat >> 16) & 0xFFu;
@@ -12115,14 +12284,62 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
         const float texwf = (float)texw, texhf = (float)texh;
         const int athresh = sw->athresh;
 
-        /* The dominant in-world case: no blend, alpha tested,
-           near fog, tinted, depth test and write on. */
-        if (fog_here == 1 && tint && !blend_alpha && dtest && dwrite && awrite &&
+        /* Opaque ARGB target, source-over ALPHA blend mode and no fog:
+         * the common opaque/alpha-tested texture case, with the blend branch
+         * left for the rare translucent texels. */
+        if ((fog_here == 1 || (fog_here == 0 && !sw->fog)) && tint &&
+            sw->texfunc == 227 && sw->blend == 64 && dtest && dwrite && awrite &&
+            bpp4 && !blend_other) {
+            const nj_u4 flat_a = (flat >> 24) & 0xFFu;
+            for (px = xl; px <= xr;
+                 px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
+                nj_s4 key =
+                    depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+                const nj_u1 *tp;
+                nj_u4 tr, tg, tb, ta, c;
+                float cp;
+
+                if (key <= 0) continue;
+                if (key < z[o]) continue;
+                cp = 1.0f / pg;
+                {
+                    float fs = ph * cp;
+                    float ft = pk * cp;
+                    int uu, vv;
+
+                    fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
+                    ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
+                    uu = (int)(fs * texwf);
+                    vv = (int)(ft * texhf);
+                    if (uu < 0) uu = 0; else if (uu >= texw) uu = texw - 1;
+                    if (vv < 0) vv = 0; else if (vv >= texh) vv = texh - 1;
+                    tp = texp +
+                         ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
+                }
+                ta = flat_a == 255u ? (nj_u4)tp[3] :
+                     (flat_a * (nj_u4)tp[3] + 127u) / 255u;
+                if (athresh > 0 && (nj_s4)ta < athresh) continue;
+                tr = (tp[0] * fr) / 255u;
+                tg = (tp[1] * fg) / 255u;
+                tb = (tp[2] * fb) / 255u;
+                z[o] = key;
+                c = (ta << 24) | (tr << 16) | (tg << 8) | tb;
+                if (ta < 255u) {
+                    nj_u4 d;
+                    memcpy(&d, drow, sizeof(d));
+                    d = sw_blend_alpha_argb(c, d);
+                    memcpy(drow, &d, sizeof(d));
+                } else {
+                    memcpy(drow, &c, sizeof(c));
+                }
+                drawn = 1u;
+            }
+        } else if (fog_here == 1 && tint && !blend_alpha && dtest && dwrite && awrite &&
             bpp4) {
             for (px = xl; px <= xr;
-                 px++, o++, drow += bpp, pz += dxz, pg += dxg, ph += dxh, pk += dxk) {
+                 px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
                 nj_s4 key =
-                    depth_constant ? constant_key : sw_depth_key(pz, depth_clamp);
+                    depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
                 const nj_u1 *tp;
                 nj_u4 tr, tg, tb, ta, c;
                 float cp;
@@ -12173,9 +12390,9 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
             }
         } else {
             for (px = xl; px <= xr;
-                 px++, o++, drow += bpp, pz += dxz, pg += dxg, ph += dxh, pk += dxk) {
+                 px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
                 nj_s4 key =
-                    depth_constant ? constant_key : sw_depth_key(pz, depth_clamp);
+                    depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
                 const nj_u1 *tp;
                 nj_u4 tr, tg, tb, ta, c;
                 float cp;
@@ -12253,8 +12470,8 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
         }
     } else {
         for (px = xl; px <= xr;
-             px++, o++, drow += bpp, pz += dxz, pg += dxg, ph += dxh, pk += dxk) {
-            nj_s4 key = depth_constant ? constant_key : sw_depth_key(pz, depth_clamp);
+             px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
             const nj_u1 *tp;
             nj_u4 tr, tg, tb, ta, c;
             float cp;
@@ -12349,12 +12566,12 @@ static nj_u4 sw_span_gouraud_texargb(const m3g_span *p)
     float rbc = p->rbc;
     float dxg = p->dxg, dxh = p->dxh, dxk = p->dxk;
     float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb;
-    double pz = p->pz;
-    double dxz = p->dxz;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
 
-    for (px = xl; px <= xr; px++, o++, drow += bpp, pz += dxz, pg += dxg, ph += dxh,
+    for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh,
         pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb) {
-        nj_s4 key = depth_constant ? constant_key : sw_depth_key(pz, depth_clamp);
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
         nj_u4 c, ca;
 
         if (key <= 0) {
@@ -12396,6 +12613,225 @@ static nj_u4 sw_span_gouraud_texargb(const m3g_span *p)
     return drawn;
 }
 #endif
+
+/* Smooth-shaded, untextured ARGB target with opaque destination output:
+ * the general loop without its texture, fog, sprite and alpha-test branches. */
+static nj_u4 sw_span_gouraud_argb(const m3g_span *p)
+{
+    int px;
+    nj_u4 drawn = 0u;
+    m3g_sw *sw = p->sw;
+    int bpp = p->bpp;
+    int depth_constant = p->depth_constant;
+    int depth_clamp = p->depth_clamp;
+    int dtest = p->dtest;
+    int dwrite = p->dwrite;
+    int xl = p->xl, xr = p->xr;
+    nj_u4 flat = p->flat;
+    nj_s4 constant_key = p->constant_key;
+    nj_s4 *z = p->z;
+    nj_size o = p->o;
+    nj_u1 *drow = p->drow;
+    float ia = p->ia;
+    float pg = p->pg;
+    float rr = p->rr, rgc = p->rgc, rbc = p->rbc, ra = p->ra;
+    float dxg = p->dxg;
+    float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
+    int alpha_ramp = p->alpha_ramp;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+
+    (void)sw; (void)bpp;
+    for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg,
+        rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_u4 c;
+        if (key <= 0) continue;
+        if (dtest && key < z[o]) continue;
+        c = (flat & 0xFF000000u) | ((nj_u4)(rr * ia + 0.5f) << 16) |
+            ((nj_u4)(rgc * ia + 0.5f) << 8) | (nj_u4)(rbc * ia + 0.5f);
+        if (alpha_ramp) {
+            float a = ra * ia + 0.5f;
+            nj_u4 alpha = a < 0.0f ? 0u : (a > 255.0f ? 255u : (nj_u4)a);
+            c = (c & 0x00FFFFFFu) | (alpha << 24);
+        }
+        if (dwrite) z[o] = key;
+        if ((c >> 24) < 255u) {
+            nj_u4 d;
+            memcpy(&d, drow, sizeof(d));
+            d = sw_blend_alpha_argb(c, d);
+            memcpy(drow, &d, sizeof(d));
+        } else {
+            memcpy(drow, &c, sizeof(c));
+        }
+        drawn = 1u;
+    }
+    return drawn;
+}
+
+/* Smooth-shaded, untextured RGB565 target. */
+static nj_u4 sw_span_gouraud_rgb565(const m3g_span *p)
+{
+    int px;
+    nj_u4 drawn = 0u;
+    m3g_sw *sw = p->sw;
+    int bpp = p->bpp;
+    int depth_constant = p->depth_constant;
+    int depth_clamp = p->depth_clamp;
+    int dtest = p->dtest;
+    int dwrite = p->dwrite;
+    int xl = p->xl, xr = p->xr;
+    nj_u4 flat = p->flat;
+    nj_s4 constant_key = p->constant_key;
+    nj_s4 *z = p->z;
+    nj_size o = p->o;
+    nj_u1 *drow = p->drow;
+    float ia = p->ia;
+    float pg = p->pg;
+    float rr = p->rr, rgc = p->rgc, rbc = p->rbc, ra = p->ra;
+    float dxg = p->dxg;
+    float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
+    int alpha_ramp = p->alpha_ramp;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+
+    (void)sw; (void)bpp;
+    for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg,
+        rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_u4 c;
+        if (key <= 0) continue;
+        if (dtest && key < z[o]) continue;
+        c = (flat & 0xFF000000u) | ((nj_u4)(rr * ia + 0.5f) << 16) |
+            ((nj_u4)(rgc * ia + 0.5f) << 8) | (nj_u4)(rbc * ia + 0.5f);
+        if (alpha_ramp) {
+            float a = ra * ia + 0.5f;
+            nj_u4 alpha = a < 0.0f ? 0u : (a > 255.0f ? 255u : (nj_u4)a);
+            c = (c & 0x00FFFFFFu) | (alpha << 24);
+        }
+        if (dwrite) z[o] = key;
+        if ((c >> 24) < 255u) {
+            nj_u4 d = m3g_pixel_read(drow, NJ_PIXFMT_RGB565);
+            d = sw_blend_alpha_argb(c, d);
+            m3g_pixel_write(drow, NJ_PIXFMT_RGB565, d);
+        } else {
+            nj_u2 v = m3g_pack565(c);
+            memcpy(drow, &v, sizeof(v));
+        }
+        drawn = 1u;
+    }
+    return drawn;
+}
+
+/* Smooth-shaded, bilinearly sampled RGBA texture on an ARGB8888 target:
+ * exact copy of the general loop's LINEAR/CLAMP/MODULATE/ALPHA path with the
+ * per-pixel state branches hoisted. */
+static nj_u4 sw_span_gouraud_linear_argb(const m3g_span *p)
+{
+    int px;
+    nj_u4 drawn = 0u;
+    m3g_sw *sw = p->sw;
+    int bpp = p->bpp;
+    int st_outer = p->st_outer;
+    int depth_constant = p->depth_constant;
+    int depth_clamp = p->depth_clamp;
+    int dtest = p->dtest;
+    int dwrite = p->dwrite;
+    int xl = p->xl, xr = p->xr;
+    nj_u4 flat = p->flat;
+    nj_s4 constant_key = p->constant_key;
+    nj_s4 *z = p->z;
+    nj_size o = p->o;
+    nj_u1 *drow = p->drow;
+    float ia = p->ia;
+    float pg = p->pg, ph = p->ph, pk = p->pk;
+    float rr = p->rr, rgc = p->rgc, rbc = p->rbc, ra = p->ra;
+    float dxg = p->dxg, dxh = p->dxh, dxk = p->dxk;
+    float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
+    int alpha_ramp = p->alpha_ramp;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    const nj_u1 *texp = sw->tex;
+    const int texw = sw->tex_w, texh = sw->tex_h;
+    const float texwf = (float)texw, texhf = (float)texh;
+    const int last_u = texw - 1, last_v = texh - 1;
+
+    (void)st_outer; (void)bpp;
+    for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh,
+        pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_u4 c, tr, tg, tb, ta;
+
+        if (key <= 0) continue;
+        if (dtest && key < z[o]) continue;
+        c = (flat & 0xFF000000u) | ((nj_u4)(rr * ia + 0.5f) << 16) |
+            ((nj_u4)(rgc * ia + 0.5f) << 8) | (nj_u4)(rbc * ia + 0.5f);
+        if (alpha_ramp) {
+            float a = ra * ia + 0.5f;
+            nj_u4 alpha = a < 0.0f ? 0u : (a > 255.0f ? 255u : (nj_u4)a);
+            c = (c & 0x00FFFFFFu) | (alpha << 24);
+        }
+        {
+            float rcp = 1.0f / pg;
+            float fs = ph * rcp;
+            float ft = pk * rcp;
+            float x, y;
+            int u0, v0, u1, v1, fu, fv;
+            nj_u4 w00, w10, w01, w11;
+            const nj_u1 *p00, *p10, *p01, *p11;
+
+            fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
+            ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
+            x = fs * texwf - 0.5f;
+            y = ft * texhf - 0.5f;
+            u0 = (int)x;
+            v0 = (int)y;
+            if (u0 < 0) u0 = 0;
+            if (u0 > last_u) u0 = last_u;
+            if (v0 < 0) v0 = 0;
+            if (v0 > last_v) v0 = last_v;
+            fu = (int)((x - (float)u0) * 256.0f + 0.5f);
+            fv = (int)((y - (float)v0) * 256.0f + 0.5f);
+            if (fu < 0) fu = 0;
+            if (fu > 256) fu = 256;
+            if (fv < 0) fv = 0;
+            if (fv > 256) fv = 256;
+            u1 = u0 < last_u ? u0 + 1 : u0;
+            v1 = v0 < last_v ? v0 + 1 : v0;
+            w00 = (nj_u4)(256 - fu) * (nj_u4)(256 - fv);
+            w10 = (nj_u4)fu * (nj_u4)(256 - fv);
+            w01 = (nj_u4)(256 - fu) * (nj_u4)fv;
+            w11 = (nj_u4)fu * (nj_u4)fv;
+            p00 = texp + ((nj_size)v0 * (nj_size)texw + (nj_size)u0) * 4u;
+            p10 = p00 + (u1 - u0) * 4;
+            p01 = p00 + (nj_size)(v1 - v0) * (nj_size)texw * 4u;
+            p11 = p01 + (u1 - u0) * 4;
+            ta = (p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11) >> 16;
+            tr = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) >> 16;
+            tg = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) >> 16;
+            tb = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) >> 16;
+        }
+        {
+            nj_u4 a = c >> 24;
+            if (a != 255u) ta = (a * ta + 127u) / 255u;
+            c = (ta << 24) |
+                (((tr * ((c >> 16) & 0xFFu)) / 255u) << 16) |
+                (((tg * ((c >> 8) & 0xFFu)) / 255u) << 8) |
+                ((tb * (c & 0xFFu)) / 255u);
+        }
+        if (dwrite) z[o] = key;
+        if ((c >> 24) < 255u) {
+            nj_u4 d;
+            memcpy(&d, drow, sizeof(d));
+            d = sw_blend_alpha_argb(c, d);
+            memcpy(drow, &d, sizeof(d));
+        } else {
+            memcpy(drow, &c, sizeof(c));
+        }
+        drawn = 1u;
+    }
+    return drawn;
+}
 
 static nj_u4 sw_span(const m3g_span *p)
 {
@@ -12443,8 +12879,8 @@ static nj_u4 sw_span(const m3g_span *p)
     float dxgc = p->dxgc;
     float dxb = p->dxb;
     float dxa = p->dxa;
-    double pz = p->pz;
-    double dxz = p->dxz;
+    m3g_z zi = {0};
+    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
 #if NJ_M3G_FAST_PATHS
     int flat_opaque = p->flat_opaque;
     int flat_tex565 = p->flat_tex565;
@@ -12465,11 +12901,27 @@ static nj_u4 sw_span(const m3g_span *p)
         drawn |= sw_span_flat_texargb(p);
     } else if (gouraud_texargb) {
         drawn |= sw_span_gouraud_texargb(p);
+    } else if (!has_tex && gouraud && format == NJ_PIXFMT_ARGB8888 &&
+               !sw->sprite && !sw->fog && sw->blend == 64 &&
+               sw->awrite && sw->athresh == 0) {
+        drawn |= sw_span_gouraud_argb(p);
+    } else if (!has_tex && gouraud && format == NJ_PIXFMT_RGB565 &&
+               !sw->sprite && !sw->fog && sw->blend == 64 &&
+               sw->awrite && sw->athresh == 0) {
+        drawn |= sw_span_gouraud_rgb565(p);
+    } else if (gouraud && has_tex && !tex_near &&
+               format == NJ_PIXFMT_ARGB8888 && !sw->sprite && !sw->fog &&
+               !st_outer && sw->wrap_s == 240 && sw->wrap_t == 240 &&
+               sw->tex_bpp == 4 && sw->texfunc == 227 &&
+               (sw->filt_image == 209 || sw->filt_image == 129) &&
+               (sw->tex_w > 1 || sw->tex_h > 1) &&
+               sw->blend == 64 && sw->awrite && sw->athresh == 0) {
+        drawn |= sw_span_gouraud_linear_argb(p);
     } else
 #endif
-        for (px = xl; px <= xr; px++, o++, drow += bpp, pz += dxz, pg += dxg, ph += dxh,
+        for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh,
             pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
-            nj_s4 key = depth_constant ? constant_key : sw_depth_key(pz, depth_clamp);
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
             nj_u4 c, ca;
 
             if (sw->sprite) {
