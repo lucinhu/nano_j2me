@@ -2218,7 +2218,13 @@ NJFN(g_drawRGB)
                               : (nj_u8)(src - dst) >= dst_bytes;
     }
     if (disjoint) {
-        if (!alpha && !g.use_xor && !g.mirror &&
+        bool accel = false;
+#if NJ_ENABLE_GFX_ACCEL
+        /* A port back-end may convert straight from the borrowed int[] rows
+         * (and on this S31 board distribute them between both cores). */
+        accel = g.accel && g.accel->blit;
+#endif
+        if (!alpha && !g.use_xor && !g.mirror && !accel &&
             g.surf->format == NJ_PIXFMT_RGB565 && g.clip_w > 0 && g.clip_h > 0 &&
             ((uintptr_t)g.surf->pixels & 1u) == 0u &&
             ((nj_u4)g.surf->stride & 1u) == 0u &&
