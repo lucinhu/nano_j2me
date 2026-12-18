@@ -1016,6 +1016,44 @@ static int jp_restart(jp_bits *b, int *expected)
 }
 
 /*
+ * One 8-point inverse-DCT pass using the even/odd symmetry of the cosine
+ * basis: outputs i and 7-i share the even-frequency sum and differ only by
+ * the sign of the odd-frequency sum.  This halves the multiplications of a
+ * full 8x8 block while keeping the same Q12 kernel and rounding as the
+ * generic (reduced-size) path below.
+ */
+static void jp_idct8_1d(const nj_s4 *in, const nj_s2 (*K)[8],
+                       nj_s4 *out, int shift)
+{
+    nj_s4 even[4] = {0, 0, 0, 0};
+    nj_s4 odd[4] = {0, 0, 0, 0};
+    int u, i;
+
+    for (u = 0; u < 8; u += 2) {
+        nj_s4 cv = in[u];
+
+        if (cv != 0) {
+            for (i = 0; i < 4; i++) {
+                even[i] += cv * (nj_s4)K[u][i];
+            }
+        }
+    }
+    for (u = 1; u < 8; u += 2) {
+        nj_s4 cv = in[u];
+
+        if (cv != 0) {
+            for (i = 0; i < 4; i++) {
+                odd[i] += cv * (nj_s4)K[u][i];
+            }
+        }
+    }
+    for (i = 0; i < 4; i++) {
+        out[i] = jp_descale(even[i] + odd[i], shift);
+        out[7 - i] = jp_descale(even[i] - odd[i], shift);
+    }
+}
+
+/*
  * Dequantise and inverse-transform one block into the component plane.
  *
  * At full size this is the plain separable 8x8 IDCT.  At 1/2 and 1/4 it is
@@ -1076,6 +1114,23 @@ static void jp_idct_store(jp_dec *d, const nj_s4 *coef, jp_comp *c,
         dc = jp_descale(dc * (nj_s4)K[0][0], 12) + 128;
         v = jp_clamp((int)dc, 0, 255);
         memset(out, v, (size_t)(n * n));
+    } else if (n == 8) {
+        /* Full-size fast path: even/odd 1D passes, same kernel and rounding. */
+        for (v = 0; v < 8; v++) {
+            jp_idct8_1d(&blk[v * 8], K, &tmp[v * 8], 14);
+        }
+        for (i = 0; i < 8; i++) {
+            nj_s4 col[8];
+            nj_s4 row[8];
+
+            for (v = 0; v < 8; v++) {
+                col[v] = tmp[v * 8 + i];
+            }
+            jp_idct8_1d(col, K, row, 12);
+            for (j = 0; j < 8; j++) {
+                out[j * 8 + i] = (nj_u1)jp_clamp((int)row[j] + 128, 0, 255);
+            }
+        }
     } else {
         /* Pass 1: horizontal, every u, n output positions per frequency row. */
         for (v = 0; v < 8; v++) {
