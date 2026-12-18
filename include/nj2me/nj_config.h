@@ -482,6 +482,20 @@
 #endif
 
 /*
+ * Row share of a parallel M3G triangle raster assigned to band 0, in
+ * thousandths. The caller runs band 0 and a port worker runs band 1; a port
+ * whose second core has lower effective raster throughput can tune this
+ * without changing pixels, because both bands keep the original serial
+ * accumulator order and only skip pixels outside their rows.
+ */
+#ifndef NJ_PARALLEL_SPLIT_PERMILLE
+#  define NJ_PARALLEL_SPLIT_PERMILLE 500
+#endif
+#if NJ_PARALLEL_SPLIT_PERMILLE < 1 || NJ_PARALLEL_SPLIT_PERMILLE > 999
+#  error "NJ_PARALLEL_SPLIT_PERMILLE must be between 1 and 999"
+#endif
+
+/*
  * Present a full-screen Canvas through its own HD mirror.
  *
  * With HD rendering on, a Canvas' pixels are already drawn into a physical

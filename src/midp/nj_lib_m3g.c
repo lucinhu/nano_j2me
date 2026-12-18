@@ -4366,14 +4366,17 @@ NJFN(m3g_clear)
             nj_gfx_fill_rect(&hg, x0*k, y0*k, (x1-x0)*k, (y1-y0)*k);
         }
         if ((bpp == 2 || bpp == 4) && x1 > x0 && y1 > y0) {
-            /* Opaque solid clear: the same bytes nj_gfx_fill_rect() would
-             * write through nj_span() row by row, but without re-entering the
-             * clip/format machinery once per row.  The clear is one of the
-             * top two raster entries on real 3D titles. */
+            /* Opaque solid clear: offer the same packed-color row fill to the
+             * port hook first, so a PPA/DMA-backed surface can clear without
+             * CPU writes. Fall back to the exact row fill when declined. */
             nj_u4 packed = nj_surface_format_color(surface->format,
                                                    colour | 0xff000000u);
+            int cleared = 0;
+            if (vm->port && vm->port->gfx_fill_rect)
+                cleared = vm->port->gfx_fill_rect(vm->port->ud, surface, x0, y0,
+                                                  x1 - x0, y1 - y0, packed);
             int yy;
-            for (yy = y0; yy < y1; yy++) {
+            for (yy = y0; !cleared && yy < y1; yy++) {
                 nj_u1 *row = (nj_u1 *)surface->pixels
                            + (nj_s8)yy * surface->stride + (nj_s8)x0 * bpp;
                 int n = x1 - x0;
@@ -12963,7 +12966,11 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     /* Keep the serial accumulator order in both bands. Jumping directly to
      * the second band's first row changes floating-point rounding at shared
      * edges and depth ties. Only pixel work is skipped before the midpoint. */
-    int midpoint = miny + (maxy - miny + 1) / 2;
+    int rows = maxy - miny + 1;
+    int split = (int)((long long)rows * NJ_PARALLEL_SPLIT_PERMILLE / 1000);
+    if (split < 1) split = 1;
+    if (split > rows) split = rows;
+    int midpoint = miny + split;
     int endy = band == 0 ? midpoint - 1 : maxy;
     for (py = miny; py <= endy; py++) {
       if (band != 1 || py >= midpoint) {
