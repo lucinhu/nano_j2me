@@ -1989,8 +1989,14 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
  * backoff the mask admits only PCs that may have surviving native code.
  * Native exits probe inside NJ_TRY_JIT, including capacity-split continuations. */
 #define NJ_JIT_REFRESH() do {                                           \
-        jit_probe_mask = ((m)->code_len < (nj_u4)NJ_JIT_MIN_METHOD_BYTECODES) \
-            ? 0u : nj_jit_method_probe_mask(vm, m);                     \
+        if (vm->jit_probe_full &&                                        \
+            ((m)->jit_flags & NJ_METHOD_JIT_ADMITTED) != 0u) {           \
+            jit_probe_mask = 0xffffffffu;                               \
+        } else if ((m)->code_len < (nj_u4)NJ_JIT_MIN_METHOD_BYTECODES) { \
+            jit_probe_mask = 0u;                                        \
+        } else {                                                        \
+            jit_probe_mask = nj_jit_method_probe_mask(vm, m);           \
+        }                                                               \
     } while (0)
 /* op still names the handler we are leaving. Test it before fetching the
  * successor, so normal dispatch carries no per-opcode probe state. Include

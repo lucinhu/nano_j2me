@@ -95,6 +95,7 @@ struct nj_method {
 #define NJ_METHOD_JIT_HAS_LOOP  0x02u
 #define NJ_METHOD_JIT_HAS_CALL  0x04u
 #define NJ_METHOD_JIT_EXCLUDED  0x08u
+#define NJ_METHOD_JIT_ADMITTED  0x10u
 
 /* ------------------------------------------------------------------ */
 /* Constant pool resolution cache (global, open-addressed)             */
@@ -992,6 +993,10 @@ struct nj_vm {
 #if NJ_ENABLE_JIT
     /* Owned built-in JIT, separate from the borrowed execution-engine slot. */
     struct nj_jit *jit;
+    /* Fast path for the interpreter's probe-mask refresh: the built-in JIT
+     * owns the engine and execute-mode allocation backoff is clear (or the
+     * JIT is in probe-only mode). */
+    nj_u1      jit_probe_full;
 #endif
 
     /* ---- GC roots owned by C code (class library, ports) ---- */

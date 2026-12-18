@@ -288,6 +288,11 @@ is never probed. Loop-bearing methods and loop-free leaf methods remain
 eligible. The decision comes from a conservative one-time bytecode scan cached
 on the method (`nj_method.jit_flags`); malformed or unknown instruction layouts
 are treated as loop-bearing so they are not excluded by accident.
+After admission, that cache also lets frame reloads use the full probe mask
+inline while the built-in JIT owns the engine and execute-mode allocation
+backoff is clear. Other states, including allocation backoff, still go through
+the full mask routine so live native code is never hidden and the backoff
+countdown still advances.
 The remaining probe only touches bounded JIT metadata: it never allocates, frees,
 emits code, calls the port or enters Java. At the hot threshold the site becomes
 ready: in execute mode the probe omits the separate decode-only scan whenever
