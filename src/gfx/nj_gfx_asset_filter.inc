@@ -62,6 +62,48 @@ static unsigned hd_asset_weight(int phase, int scale)
     return (unsigned)((((nj_s8)phase * 2 + !(scale & 1)) * 128 + scale / 2) / scale);
 }
 
+typedef struct hd_asset_rgb {
+    nj_u4 r, g, b;
+} hd_asset_rgb;
+
+/* Vertical interpolation for an opaque source.  The generic hd_asset_color
+ * path carries RGB multiplied by alpha and divides by 255 again in the opaque
+ * span; when the whole source region is opaque that factor is 255, so keep
+ * the interpolated 8.8 value directly. */
+static hd_asset_rgb hd_asset_rgb_column(const nj_u1 *top, const nj_u1 *bottom,
+                                        nj_s8 offset, int format, unsigned wy)
+{
+    nj_u4 t = nj_src_pixel(top, offset, format);
+    nj_u4 b = nj_src_pixel(bottom, offset, format);
+    unsigned v = 256 - wy;
+    hd_asset_rgb c;
+
+    c.r = v * ((t >> 16) & 255u) + wy * ((b >> 16) & 255u);
+    c.g = v * ((t >> 8) & 255u) + wy * ((b >> 8) & 255u);
+    c.b = v * (t & 255u) + wy * (b & 255u);
+    return c;
+}
+
+/* The fast path is only valid when every source pixel is opaque.  The
+ * has_alpha flag is only a hint (a MIDP view can leave it clear), so scan the
+ * pixels themselves. */
+static int hd_asset_region_opaque(const nj_u1 *src, nj_s8 stride, int format,
+                                  int bpp, int sx, int sy, int sw, int sh)
+{
+    int y;
+
+    if (format != NJ_PIXFMT_ARGB8888) {
+        return 1;
+    }
+    for (y = 0; y < sh; ++y) {
+        if (!nj_argb_row_opaque(src + (nj_s8)(sy + y) * stride +
+                                (nj_s8)sx * bpp, sw)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* When both columns are opaque the alpha factor of 255 cancels. Round the
  * resulting Q16 RGB value once. This has the same half-up threshold as the
  * premultiplied source-over calculation, including at channel midpoints. */
@@ -87,15 +129,44 @@ static void hd_asset_opaque_span(nj_u1 *dst, int n, hd_asset_color l, hd_asset_c
     }
 }
 
+static void hd_asset_opaque_span_rgb(nj_u1 *dst, int n, hd_asset_rgb l,
+                                     hd_asset_rgb r, const unsigned *weights,
+                                     int phase, int k)
+{
+    nj_u4 red = l.r, green = l.g, blue = l.b;
+    nj_u4 dr, dg, db;
+
+    if (l.r == r.r && l.g == r.g && l.b == r.b) {
+        nj_u4 color = 0xff000000u | (((red + 128u) >> 8) << 16) |
+                      (((green + 128u) >> 8) << 8) | ((blue + 128u) >> 8);
+        for (int i = 0; i < n; ++i) memcpy(dst + (size_t)i * 4, &color, 4);
+        return;
+    }
+    dr = r.r - red;
+    dg = r.g - green;
+    db = r.b - blue;
+    red = (red << 8) + 32768u;
+    green = (green << 8) + 32768u;
+    blue = (blue << 8) + 32768u;
+    for (int i = 0; i < n; ++i) {
+        unsigned w = weights ? weights[phase+i] : hd_asset_weight(phase+i, k);
+        nj_u4 color = 0xff000000u | (((red + w * dr) >> 16) << 16) |
+                      (((green + w * dg) >> 16) << 8) |
+                      ((blue + w * db) >> 16);
+        memcpy(dst + (size_t)i * 4, &color, 4);
+    }
+}
+
 static void hd_filter_bitmap(nj_surface *dst, int k, const nj_u1 *src, nj_s8 stride,
                              int format, int bpp, int sx, int sy, int sw, int sh, int transform,
                              nj_s8 dx, nj_s8 dy, int x0, int y0, int x1, int y1)
 {
     unsigned weights[32]; /* Covers VM scales, with a fallback for other callers. */
     int cached = k <= (int)(sizeof weights / sizeof *weights);
-    int tw, th;
+    int src_opaque, tw, th;
     nj_trans_size(transform, sw, sh, &tw, &th);
     if (cached) for (int n = 0; n < k; ++n) weights[n] = hd_asset_weight(n, k);
+    src_opaque = hd_asset_region_opaque(src, stride, format, bpp, sx, sy, sw, sh);
     nj_s8 step = nj_trans_row_step(transform, bpp, stride);
     int first = (int)(x0 - dx), width = x1 - x0 + 1;
     int end_y = (y1 + 1) * k;
@@ -122,7 +193,7 @@ static void hd_filter_bitmap(nj_surface *dst, int k, const nj_u1 *src, nj_s8 str
             const nj_u1 *a = src + top + (nj_s8)left * bpp;
             const nj_u1 *b = src + bot + (nj_s8)left * bpp;
             if ((a == b || !memcmp(a, b, (size_t)samples * bpp)) &&
-                (format != NJ_PIXFMT_ARGB8888 || nj_argb_row_opaque(a, samples))) {
+                (src_opaque || nj_argb_row_opaque(a, samples))) {
                 rows = k - phase_y;
                 if (rows > end_y - y) rows = end_y - y;
             }
@@ -130,23 +201,37 @@ static void hd_filter_bitmap(nj_surface *dst, int k, const nj_u1 *src, nj_s8 str
         /* Adjacent output intervals share a source column. Reuse its vertical
          * interpolation across the boundary, including for rotated frames. */
         nj_s8 offset = (i < 0 ? 0 : i) * step;
-        hd_asset_color l = hd_asset_column(src + top, src + bot, offset, format, wy);
+        hd_asset_color l, r;
+        hd_asset_rgb lo, ro;
+
+        if (src_opaque) lo = hd_asset_rgb_column(src + top, src + bot, offset, format, wy);
+        else l = hd_asset_column(src + top, src + bot, offset, format, wy);
         while (count) {
             nj_s8 right = (i + 1 < tw ? i + 1 : tw - 1) * step;
-            hd_asset_color r = hd_asset_column(src + top, src + bot, right, format, wy);
             int n = k - phase < count ? k - phase : count;
-            if (l.a == (255u << 8) && r.a == (255u << 8)) {
-                hd_asset_opaque_span(row, n, l, r, cached ? weights : NULL, phase, k);
-            } else if (l.a || r.a) {
-                for (int p = 0; p < n; ++p) {
-                    unsigned wx = cached ? weights[phase+p] : hd_asset_weight(phase+p, k);
-                    hd_asset_over(row + (size_t)p * 4, hd_asset_mix(l, r, wx));
+
+            if (src_opaque) {
+                ro = hd_asset_rgb_column(src + top, src + bot, right, format, wy);
+                hd_asset_opaque_span_rgb(row, n, lo, ro, cached ? weights : NULL,
+                                         phase, k);
+                lo = ro;
+            } else {
+                r = hd_asset_column(src + top, src + bot, right, format, wy);
+                if (l.a == (255u << 8) && r.a == (255u << 8)) {
+                    hd_asset_opaque_span(row, n, l, r, cached ? weights : NULL,
+                                         phase, k);
+                } else if (l.a || r.a) {
+                    for (int p = 0; p < n; ++p) {
+                        unsigned wx = cached ? weights[phase+p]
+                                             : hd_asset_weight(phase+p, k);
+                        hd_asset_over(row + (size_t)p * 4, hd_asset_mix(l, r, wx));
+                    }
                 }
+                l = r;
             }
             row += (size_t)n * 4;
             count -= n;
             phase = 0;
-            l = r;
             ++i;
         }
         hd_repeat_row(row_start, dst->stride, (size_t)(row - row_start), rows);

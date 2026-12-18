@@ -7,13 +7,14 @@
  * ------------
  *  - Zero heap usage and zero mutable global state: every code table is either
  *    a read-only `static const` literal or is built on the caller's stack.
- *    The three Huffman descriptors plus the code-length scratch space fit in
- *    roughly 2.5 KB of stack.
+ *    The three Huffman descriptors (including their small fast-decode tables)
+ *    plus the code-length scratch space fit in roughly 4 KB of stack.
  *  - The API decompresses a whole buffer in one call, so no 32 KB sliding
  *    window is required: back references are resolved directly against the
- *    bytes already produced in `dst`.  Matches are copied one byte at a time,
- *    which makes overlapping matches (distance < length, e.g. run-length
- *    encoding with distance 1) come out right for free.
+ *    bytes already produced in `dst`.  Matches are copied in spans: a
+ *    non-overlapping run is one memcpy, a distance-one run is memset, and an
+ *    overlapping run is copied in distance-sized chunks, so run-length
+ *    references still come out right without a sliding window.
  *  - When `dst` overflows we keep decoding but stop storing: the number of
  *    bytes the stream *would* have produced is then reported exactly, so the
  *    caller can grow-and-retry (see the nj_inflate_raw() contract).
@@ -22,13 +23,15 @@
  *    buffers: this parser is fed untrusted game JARs.
  *
  * The Huffman decoder is written from scratch and uses the canonical
- * (per-length count + sorted symbol) representation, which needs no 32 KB
- * lookup table and therefore no allocation.
+ * (per-length count + sorted symbol) representation.  Each table also builds
+ * a 256-entry (512-byte) lookup table for codes of at most eight bits; longer
+ * codes and incomplete-table corners fall back to the bit-by-bit walk, so no
+ * allocation and no 32 KB table is needed.
  */
 
 #include "nj2me/nj_inflate.h"
 
-#include <string.h>   /* memcpy only; <string.h> is available freestanding */
+#include <string.h>   /* memcpy/memset; <string.h> is available freestanding */
 
 /* ------------------------------------------------------------------ */
 /* Limits and constant tables (read-only, .rodata)                     */
@@ -39,6 +42,8 @@
 #define NJ_DIST_MAX     30   /* distance alphabet size (0..29)    */
 #define NJ_CLEN_MAX     19   /* code-length alphabet size         */
 #define NJ_LEN_SYMS     29   /* length symbols 257..285           */
+#define NJ_FAST_BITS     8   /* direct Huffman lookup width       */
+#define NJ_FAST_SIZE    (1u << NJ_FAST_BITS)
 
 /*
  * Everything between here and the CRC table exists only to decompress, so
@@ -221,6 +226,7 @@ static void bits_align(nj_bits *b)
 typedef struct {
     nj_u2 count[NJ_HUFF_MAXBITS + 1];
     nj_u2 sym[NJ_LITLEN_MAX];
+    nj_u2 fast[NJ_FAST_SIZE];   /* (length << 9) | symbol; 0 = slow path */
 } nj_huff;
 
 /*
@@ -241,8 +247,11 @@ static int huff_build(nj_huff *h, const nj_u1 *lens, int n)
     int len;
     int sym;
     int left;
+    int code;
+    int index;
     nj_u2 offs[NJ_HUFF_MAXBITS + 2];
 
+    memset(h->fast, 0, sizeof h->fast);
     for (len = 0; len <= NJ_HUFF_MAXBITS; len++) {
         h->count[len] = 0;
     }
@@ -277,6 +286,34 @@ static int huff_build(nj_huff *h, const nj_u1 *lens, int n)
             offs[lens[sym]]++;
         }
     }
+
+    /* Build the direct lookup table from the canonical first codes.  DEFLATE
+     * reads code bits LSB-first, so index bits are the reverse of the
+     * canonical (MSB-first) code value. */
+    code = 0;
+    index = 0;
+    for (len = 1; len <= NJ_HUFF_MAXBITS; len++) {
+        code = (code + (int)h->count[len - 1]) << 1;
+        if (len <= NJ_FAST_BITS) {
+            int j;
+            for (j = 0; j < (int)h->count[len]; j++) {
+                unsigned value = (unsigned)(code + j);
+                unsigned rev = 0u;
+                unsigned k;
+                int bit;
+                unsigned step = 1u << len;
+                for (bit = 0; bit < len; bit++) {
+                    rev = (rev << 1) | (value & 1u);
+                    value >>= 1;
+                }
+                for (k = rev; k < NJ_FAST_SIZE; k += step) {
+                    h->fast[k] = (nj_u2)(((unsigned)len << 9) |
+                                         (unsigned)h->sym[index + j]);
+                }
+            }
+        }
+        index += (int)h->count[len];
+    }
     return left;
 }
 
@@ -297,6 +334,28 @@ static int huff_decode(nj_bits *b, const nj_huff *h)
     int code = 0;
     int first = 0;
     int index = 0;
+
+    if (b->err) {
+        return -1;
+    }
+    if (b->cnt < NJ_FAST_BITS) {
+        /* Fill only from bytes that actually exist; near the end of the
+         * stream a shorter code may still be complete, so leave `err` for
+         * the bit-by-bit fallback to set. */
+        while (b->cnt < NJ_FAST_BITS && b->pos < b->len) {
+            b->buf |= (nj_u4)b->src[b->pos++] << b->cnt;
+            b->cnt += 8;
+        }
+    }
+    if (b->cnt >= NJ_FAST_BITS) {
+        nj_u2 e = h->fast[b->buf & (NJ_FAST_SIZE - 1u)];
+        if (e != 0u) {
+            int n = (int)(e >> 9);
+            b->buf >>= n;
+            b->cnt -= n;
+            return (int)(e & 0x1FFu);
+        }
+    }
 
     for (len = 1; len <= NJ_HUFF_MAXBITS; len++) {
         int count;
@@ -341,20 +400,38 @@ static void put_byte(nj_dec *d, nj_u1 v)
  * this very loop become the source, exactly as RFC 1951 requires. */
 static int copy_match(nj_dec *d, nj_u4 dist, nj_u4 len)
 {
+    nj_u4 room, n;
+    nj_u1 *p;
+
     if (dist == 0u || dist > d->out) {
         return -1;                      /* reference before the output start */
     }
     if (d->out > 0xFFFFFFFFu - len) {
         return -1;                      /* would wrap the 32-bit size counter */
     }
-    while (len-- != 0u) {
-        if (d->out >= d->cap) {
-            d->out++;                   /* overflow: count only */
-            continue;
-        }
-        d->dst[d->out] = d->dst[d->out - dist];
-        d->out++;
+    if (d->out >= d->cap) {
+        d->out += len;                  /* overflow: count only */
+        return 0;
     }
+    room = d->cap - d->out;
+    n = len < room ? len : room;
+    p = d->dst + d->out;
+    if (dist >= n) {
+        memcpy(p, p - dist, (size_t)n);
+    } else if (dist == 1u) {
+        memset(p, (unsigned char)p[-1], (size_t)n);
+    } else {
+        nj_u4 done = 0u;
+        while (done < n) {
+            nj_u4 chunk = n - done;
+            if (chunk > dist) {
+                chunk = dist;
+            }
+            memcpy(p + done, p + done - dist, (size_t)chunk);
+            done += chunk;
+        }
+    }
+    d->out += len;
     return 0;
 }
 
