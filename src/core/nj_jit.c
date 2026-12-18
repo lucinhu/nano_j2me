@@ -97,6 +97,13 @@ struct nj_jit {
     nj_u1 compile_buf[NJ_JIT_MAX_CODE_BYTES];
 };
 
+static void jit_probe_full_update(struct nj_jit *jit)
+{
+    if (!jit || !jit->vm) return;
+    jit->vm->jit_probe_full = (nj_u1)(jit->mode == NJ_JIT_MODE_PROBE_ONLY ||
+                                      jit->allocation_backoff == 0u);
+}
+
 #if NJ_JIT_STATS
 #  define JIT_COUNT(jit, field, n) ((jit)->pending.field += (n))
 #else
@@ -178,7 +185,10 @@ static const nj_engine_ops jit_ops = { NJ_JIT_ENGINE_NAME, jit_run, jit_destroy 
 nj_status nj_jit_enable(nj_vm *vm)
 {
     if (!vm) return NJ_ERR;
-    if (vm->jit && vm->engine == &vm->jit->base) return NJ_OK;
+    if (vm->jit && vm->engine == &vm->jit->base) {
+        jit_probe_full_update(vm->jit);
+        return NJ_OK;
+    }
     if (vm->engine) return NJ_ERR;
 #if NJ_JIT_HOST_SUPPORTED
     if (!vm->port || !vm->port->code_alloc || !vm->port->code_commit ||
@@ -194,7 +204,12 @@ nj_status nj_jit_enable(nj_vm *vm)
         jit->stats.detailed_stats_enabled = NJ_JIT_DETAILED_STATS;
         vm->jit = jit;
     }
-    return nj_engine_install(vm, &vm->jit->base);
+    {
+        nj_status st = nj_engine_install(vm, &vm->jit->base);
+        if (st == NJ_OK) jit_probe_full_update(vm->jit);
+        else vm->jit_probe_full = 0u;
+        return st;
+    }
 #else
     return NJ_ERR_UNSUPPORTED;
 #endif
@@ -206,6 +221,7 @@ void nj_jit_disable(nj_vm *vm)
     struct nj_jit *jit;
     if (!vm || !vm->jit) return;
     jit = vm->jit;
+    vm->jit_probe_full = 0u;
     if (vm->engine == &jit->base) vm->engine = NULL;
     vm->jit = NULL;
     for (i = 0; i < NJ_JIT_CACHE_ENTRIES; ++i) {
@@ -241,6 +257,7 @@ nj_status nj_jit_set_mode(nj_vm *vm, nj_jit_mode mode)
     if (!vm || !vm->jit || (mode != NJ_JIT_MODE_EXECUTE &&
                             mode != NJ_JIT_MODE_PROBE_ONLY)) return NJ_ERR;
     vm->jit->mode = mode;
+    jit_probe_full_update(vm->jit);
     return NJ_OK;
 }
 
@@ -512,6 +529,7 @@ static nj_jit_entry *jit_compile(struct nj_jit *jit, nj_u2 *cell,
         if (code) port->code_free(port->ud, code, block.size);
         if (cell) *cell = JIT_CELL_REFUSED;
         jit->allocation_backoff = JIT_ALLOCATION_BACKOFF;
+        jit_probe_full_update(jit);
         jit->stats.memory_failures++;
         jit->stats.declined_blocks++;
         return NULL;
@@ -676,6 +694,7 @@ nj_u4 nj_jit_method_probe_mask(nj_vm *vm, const nj_method *m)
     mut = (nj_method *)m;
     if (!m->code || m->code_len > JIT_ARENA_CELLS) {
         mut->jit_flags |= NJ_METHOD_JIT_EXCLUDED;
+        mut->jit_flags &= (nj_u1)(~NJ_METHOD_JIT_ADMITTED);
         return 0;
     }
     if ((mut->jit_flags & NJ_METHOD_JIT_SCANNED) == 0u) {
@@ -684,9 +703,14 @@ nj_u4 nj_jit_method_probe_mask(nj_vm *vm, const nj_method *m)
             (mut->jit_flags & NJ_METHOD_JIT_HAS_CALL) != 0u)
             mut->jit_flags |= NJ_METHOD_JIT_EXCLUDED;
     }
-    if ((mut->jit_flags & NJ_METHOD_JIT_EXCLUDED) != 0u) return 0;
+    if ((mut->jit_flags & NJ_METHOD_JIT_EXCLUDED) != 0u) {
+        mut->jit_flags &= (nj_u1)(~NJ_METHOD_JIT_ADMITTED);
+        return 0;
+    }
+    mut->jit_flags |= NJ_METHOD_JIT_ADMITTED;
     if (jit->mode == NJ_JIT_MODE_EXECUTE && jit->allocation_backoff) {
         --jit->allocation_backoff;
+        if (jit->allocation_backoff == 0u) jit_probe_full_update(jit);
         return jit->code_methods[jit_method_bucket(m)];
     }
     return 0xffffffffu;
@@ -717,6 +741,7 @@ int nj_jit_probe(nj_vm *vm, const nj_frame *fr, nj_u4 pc, nj_value *sp,
         nj_u4 slot;
         nj_jit_entry *e;
         --jit->allocation_backoff;
+        if (jit->allocation_backoff == 0u) jit_probe_full_update(jit);
         e = jit_entry_find(jit, m, pc, &slot);
         if (!e) return 0;
         if (jit->code_refused[slot]) {

@@ -557,9 +557,11 @@ static void frame_probe_masks(void)
     attempts = allocations = commits = frees = 0; fail_mode = 0;
     vm = nj_vm_create(&port, 1024u * 1024u);
     CHECK(vm && nj_jit_enable(vm) == NJ_OK);
+    CHECK(vm->jit_probe_full != 0u);
     CHECK(nj_jit_method_probe_mask(NULL, &methods[0]) == 0);
     CHECK(nj_jit_method_probe_mask(vm, NULL) == 0);
     CHECK(nj_jit_method_probe_mask(vm, &methods[0]) == 0xffffffffu);
+    CHECK((methods[0].jit_flags & NJ_METHOD_JIT_ADMITTED) != 0u);
     for (i = 0; i < COUNT; ++i) {
         fr.m = &methods[i];
         for (j = 0; j <= NJ_JIT_HOT_THRESHOLD; ++j) {
@@ -623,11 +625,13 @@ static void frame_probe_masks(void)
                                    NJ_METHOD_JIT_EXCLUDED)) ==
               (NJ_METHOD_JIT_SCANNED | NJ_METHOD_JIT_HAS_CALL |
                NJ_METHOD_JIT_EXCLUDED));
+        CHECK((call_m.jit_flags & NJ_METHOD_JIT_ADMITTED) == 0u);
         CHECK(nj_jit_method_probe_mask(vm, &loop_m) == 0xffffffffu);
         CHECK((loop_m.jit_flags & NJ_METHOD_JIT_SCANNED) != 0u);
         CHECK((loop_m.jit_flags & NJ_METHOD_JIT_HAS_LOOP) != 0u);
         CHECK((loop_m.jit_flags & NJ_METHOD_JIT_HAS_CALL) != 0u);
         CHECK((loop_m.jit_flags & NJ_METHOD_JIT_EXCLUDED) == 0u);
+        CHECK((loop_m.jit_flags & NJ_METHOD_JIT_ADMITTED) != 0u);
     }
     CHECK(nj_engine_install(vm, nj_engine_null()) == NJ_OK);
     CHECK(nj_jit_method_probe_mask(vm, &methods[0]) == 0);
@@ -671,6 +675,7 @@ static void allocation_cooldown(void)
     attempts = allocations = commits = frees = 0; fail_mode = 1;
     vm = nj_vm_create(&port, 1024u * 1024u);
     CHECK(vm && nj_jit_enable(vm) == NJ_OK);
+    CHECK(vm->jit_probe_full != 0u);
     fr.m = &methods[0];
     for (i = 0; i <= NJ_JIT_HOT_THRESHOLD; ++i) {
         pc = fr.pc = 0; sp = fr.sp = values;
@@ -678,6 +683,7 @@ static void allocation_cooldown(void)
     }
     CHECK(attempts == 1 && allocations == 0);
     CHECK(nj_jit_get_stats(vm, &before) && before.memory_failures == 1);
+    CHECK(vm->jit_probe_full == 0u);
 
     /* Another site stays eligible, but is not emitted while allocation is
      * unavailable. Its frame is deliberately stale to catch probe writes. */
@@ -693,11 +699,13 @@ static void allocation_cooldown(void)
 
     /* Probe-only measurements remain callback-free during the cooldown. */
     CHECK(nj_jit_set_mode(vm, NJ_JIT_MODE_PROBE_ONLY) == NJ_OK);
+    CHECK(vm->jit_probe_full != 0u);
     fr.m = &methods[2];
     for (i = 0; i <= NJ_JIT_HOT_THRESHOLD; ++i)
         CHECK(!nj_jit_probe(vm, &fr, 0, values, 128, &ticket));
     CHECK(attempts == 1 && commits == 0 && frees == 0);
     CHECK(nj_jit_set_mode(vm, NJ_JIT_MODE_EXECUTE) == NJ_OK);
+    CHECK(vm->jit_probe_full == 0u);
 
     fail_mode = 0;
     fr.m = &methods[1];
@@ -707,6 +715,7 @@ static void allocation_cooldown(void)
     }
     CHECK(n == NJ_JIT_MIN_BLOCK_INSNS && pc == NJ_JIT_MIN_BLOCK_INSNS);
     CHECK(sp == values && attempts == 2 && commits == 1);
+    CHECK(vm->jit_probe_full != 0u);
     CHECK(nj_jit_get_stats(vm, &after) && after.compiled_blocks == 1);
     nj_vm_destroy(vm);
     CHECK(allocations == frees);

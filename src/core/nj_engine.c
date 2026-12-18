@@ -53,6 +53,11 @@ nj_status nj_engine_install(struct nj_vm *vm, struct nj_engine *engine)
         return NJ_ERR;
     }
     vm->engine = engine;
+#if NJ_ENABLE_JIT
+    /* Any engine replacement invalidates the built-in JIT's inline-mask
+     * shortcut until nj_jit_enable() or nj_jit_set_mode() revalidates it. */
+    vm->jit_probe_full = 0u;
+#endif
     return NJ_OK;
 }
 
@@ -65,6 +70,9 @@ struct nj_engine *nj_engine_uninstall(struct nj_vm *vm)
     }
     old = vm->engine;
     vm->engine = NULL;
+#if NJ_ENABLE_JIT
+    vm->jit_probe_full = 0u;
+#endif
     return old;
 }
 
