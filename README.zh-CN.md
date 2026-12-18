@@ -100,7 +100,7 @@
 | **Android 2.x 旧版** | ARMv5 `armeabi` 版本，配轻量启动器，minSdk 5，兼容 Android 2.x 及更老设备；仅软件渲染——见 [docs/ANDROID_LEGACY.md](docs/ANDROID_LEGACY.md) |
 | **网页浏览器** | Emscripten 模块加零依赖 ES-module 外壳——[在线演示](https://lucinhu.github.io/nano_j2me/)，见 [docs/WEB.md](docs/WEB.md) |
 | **RetroArch / libretro** | Linux（x86_64、aarch64、armv7）和 Android（arm64、armv7、x86_64）原生核心 |
-| **ESP32-S3 / ESP32-C3** | ESP-IDF 板上的完整运行时和 MIDlet（VM 需要 PSRAM）；Korvo 开发板移植版在 [lucinhu/esp32s31-korvo-nano-j2me](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) |
+| **ESP32-S31** | ESP-IDF 板上的完整运行时和 MIDlet（VM 需要 PSRAM）；Korvo 开发板移植版在 [lucinhu/esp32s31-korvo-nano-j2me](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) |
 | **无头（headless）** | 测试套件使用的参考移植层，也适合嵌入和 CI |
 
 Arch Linux 上，AUR 包会安装桌面客户端、静态库和头文件、libretro 核心以及桌面
