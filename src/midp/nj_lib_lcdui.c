@@ -2090,6 +2090,63 @@ NJFN(g_drawRegion)
     return NJ_OK;
 }
 
+typedef struct {
+    const nj_u4 *src;
+    nj_u1 *dst;
+    int rows, width, scan, stride;
+    nj_u4 parts;
+} lcdui_rgb565_job;
+
+/* Convert whole ARGB int[] rows to RGB565. Rows are disjoint so both cores
+ * can run the exact original four-pixel packing loop; the source array was
+ * already proven disjoint from the target surface. */
+static void lcdui_rgb565_rows(void *ud, nj_u4 part)
+{
+    lcdui_rgb565_job *job = ud;
+    int split = job->parts > 1u ?
+        (int)((nj_s8)job->rows * NJ_PARALLEL_SPLIT_PERMILLE / 1000) : job->rows;
+    if (split < 1) split = 1;
+    if (split > job->rows) split = job->rows;
+    int first = part ? split : 0;
+    int last = part ? job->rows : split;
+    for (int r = first; r < last; ++r) {
+        const nj_u4 *s = job->src + (nj_s8)r * job->scan;
+        nj_u1 *row_dst = job->dst + (nj_size)r * (nj_size)job->stride;
+        nj_u2 *d2 = (nj_u2 *)row_dst;
+        int n = job->width;
+        if (((uintptr_t)d2 & 2u) != 0u && n > 0) {
+            nj_u4 c = *s++;
+            *d2++ = (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+            n--;
+        }
+        if (n >= 2) {
+            nj_u4 *d4 = (nj_u4 *)d2;
+            while (n >= 4) {
+                nj_u4 c0 = s[0], c1 = s[1], c2 = s[2], c3 = s[3];
+                nj_u4 p0 = ((c0 >> 8) & 0xF800u) | ((c0 >> 5) & 0x07E0u) | ((c0 >> 3) & 0x001Fu);
+                nj_u4 p1 = ((c1 >> 8) & 0xF800u) | ((c1 >> 5) & 0x07E0u) | ((c1 >> 3) & 0x001Fu);
+                nj_u4 p2 = ((c2 >> 8) & 0xF800u) | ((c2 >> 5) & 0x07E0u) | ((c2 >> 3) & 0x001Fu);
+                nj_u4 p3 = ((c3 >> 8) & 0xF800u) | ((c3 >> 5) & 0x07E0u) | ((c3 >> 3) & 0x001Fu);
+                d4[0] = p0 | (p1 << 16);
+                d4[1] = p2 | (p3 << 16);
+                s += 4; d4 += 2; n -= 4;
+            }
+            while (n >= 2) {
+                nj_u4 c0 = s[0], c1 = s[1];
+                nj_u4 p0 = ((c0 >> 8) & 0xF800u) | ((c0 >> 5) & 0x07E0u) | ((c0 >> 3) & 0x001Fu);
+                nj_u4 p1 = ((c1 >> 8) & 0xF800u) | ((c1 >> 5) & 0x07E0u) | ((c1 >> 3) & 0x001Fu);
+                *d4++ = p0 | (p1 << 16);
+                s += 2; n -= 2;
+            }
+            d2 = (nj_u2 *)d4;
+        }
+        if (n > 0) {
+            nj_u4 c = *s;
+            *d2 = (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+        }
+    }
+}
+
 NJFN(g_drawRGB)
 {
     /* drawRGB(int[] rgbData, int offset, int scanlength, int x, int y,
@@ -2185,43 +2242,11 @@ NJFN(g_drawRGB)
                 int ch = (int)(cy1 - cy0 + 1);
                 const nj_u4 *row_src = direct + (nj_s8)offset + (nj_s8)sy0 * scan + sx0;
                 nj_u1 *row_dst = (nj_u1 *)g.surf->pixels + (nj_size)cy0 * (nj_size)g.surf->stride + (nj_size)cx0 * 2u;
-                for (int r = 0; r < ch; r++) {
-                    const nj_u4 *s = row_src;
-                    nj_u2 *d2 = (nj_u2 *)row_dst;
-                    int n = cw;
-                    if (((uintptr_t)d2 & 2u) != 0u && n > 0) {
-                        nj_u4 c = *s++;
-                        *d2++ = (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
-                        n--;
-                    }
-                    if (n >= 2) {
-                        nj_u4 *d4 = (nj_u4 *)d2;
-                        while (n >= 4) {
-                            nj_u4 c0 = s[0], c1 = s[1], c2 = s[2], c3 = s[3];
-                            nj_u4 p0 = ((c0 >> 8) & 0xF800u) | ((c0 >> 5) & 0x07E0u) | ((c0 >> 3) & 0x001Fu);
-                            nj_u4 p1 = ((c1 >> 8) & 0xF800u) | ((c1 >> 5) & 0x07E0u) | ((c1 >> 3) & 0x001Fu);
-                            nj_u4 p2 = ((c2 >> 8) & 0xF800u) | ((c2 >> 5) & 0x07E0u) | ((c2 >> 3) & 0x001Fu);
-                            nj_u4 p3 = ((c3 >> 8) & 0xF800u) | ((c3 >> 5) & 0x07E0u) | ((c3 >> 3) & 0x001Fu);
-                            d4[0] = p0 | (p1 << 16);
-                            d4[1] = p2 | (p3 << 16);
-                            s += 4; d4 += 2; n -= 4;
-                        }
-                        while (n >= 2) {
-                            nj_u4 c0 = s[0], c1 = s[1];
-                            nj_u4 p0 = ((c0 >> 8) & 0xF800u) | ((c0 >> 5) & 0x07E0u) | ((c0 >> 3) & 0x001Fu);
-                            nj_u4 p1 = ((c1 >> 8) & 0xF800u) | ((c1 >> 5) & 0x07E0u) | ((c1 >> 3) & 0x001Fu);
-                            *d4++ = p0 | (p1 << 16);
-                            s += 2; n -= 2;
-                        }
-                        d2 = (nj_u2 *)d4;
-                    }
-                    if (n > 0) {
-                        nj_u4 c = *s;
-                        *d2 = (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
-                    }
-                    row_src += scan;
-                    row_dst += g.surf->stride;
-                }
+                lcdui_rgb565_job job = {row_src, row_dst, ch, cw, scan, g.surf->stride, 1u};
+                if (vm->port && vm->port->parallel_for && (nj_s8)cw * ch >= 16384) {
+                    job.parts = 2u;
+                    vm->port->parallel_for(vm->port->ud, lcdui_rgb565_rows, &job, 2u);
+                } else lcdui_rgb565_rows(&job, 0u);
             }
             return NJ_OK;
         }
