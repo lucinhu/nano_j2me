@@ -4070,7 +4070,7 @@ NJFN(d_getCommandListener)
 static int displayable_width(nj_vm *vm, nj_ref self)
 {
     if (isa(vm, self, NJ_C_CANVAS)) {
-        int w = fget(vm, self, NJ_C_CANVAS, F_C_WIDTH, D_INT);
+        int w = fget_hot(vm, self, NJ_HF_CANVAS_W, NJ_C_CANVAS, F_C_WIDTH, D_INT);
         if (w > 0) {
             return w;
         }
@@ -4091,7 +4091,7 @@ static int displayable_width(nj_vm *vm, nj_ref self)
 static int displayable_height(nj_vm *vm, nj_ref self)
 {
     if (isa(vm, self, NJ_C_CANVAS)) {
-        int h = fget(vm, self, NJ_C_CANVAS, F_C_HEIGHT, D_INT);
+        int h = fget_hot(vm, self, NJ_HF_CANVAS_H, NJ_C_CANVAS, F_C_HEIGHT, D_INT);
         if (h > 0) {
             return h;
         }
@@ -4413,28 +4413,30 @@ NJFN(canvas_noop_ii) { (void)args; (void)ret; return NJ_OK; }
 NJFN(c_getWidth)
 {
     nj_ref self = NJ_THIS(args);
-    if (fget(vm, self, NJ_C_CANVAS, F_C_WIDTH, D_INT) <= 0) {
+    ret->i = fget_hot(vm, self, NJ_HF_CANVAS_W, NJ_C_CANVAS, F_C_WIDTH, D_INT);
+    if (ret->i <= 0) {
         nj_surface *s = nj_midp_screen(vm);
         if (s) {
             fput(vm, self, NJ_C_CANVAS, F_C_WIDTH, D_INT, s->width);
             fput(vm, self, NJ_C_CANVAS, F_C_HEIGHT, D_INT, s->height);
+            ret->i = s->width;
         }
     }
-    ret->i = fget(vm, self, NJ_C_CANVAS, F_C_WIDTH, D_INT);
     return NJ_OK;
 }
 
 NJFN(c_getHeight)
 {
     nj_ref self = NJ_THIS(args);
-    if (fget(vm, self, NJ_C_CANVAS, F_C_HEIGHT, D_INT) <= 0) {
+    ret->i = fget_hot(vm, self, NJ_HF_CANVAS_H, NJ_C_CANVAS, F_C_HEIGHT, D_INT);
+    if (ret->i <= 0) {
         nj_surface *s = nj_midp_screen(vm);
         if (s) {
             fput(vm, self, NJ_C_CANVAS, F_C_WIDTH, D_INT, s->width);
             fput(vm, self, NJ_C_CANVAS, F_C_HEIGHT, D_INT, s->height);
+            ret->i = s->height;
         }
     }
-    ret->i = fget(vm, self, NJ_C_CANVAS, F_C_HEIGHT, D_INT);
     return NJ_OK;
 }
 

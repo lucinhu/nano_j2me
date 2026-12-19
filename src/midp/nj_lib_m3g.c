@@ -12039,7 +12039,6 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
         const nj_u1 *texp = sw->tex;
         const int texw = sw->tex_w, texh = sw->tex_h;
         const int texbpp = sw->tex_bpp;
-        const float texwf = (float)texw, texhf = (float)texh;
         const nj_u4 flat_a = (flat >> 24) & 0xFFu;
         for (px = xl; px <= xr;
              px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
@@ -12051,15 +12050,8 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
             if (key < z[o]) continue;
             cp = 1.0f / pg;
             {
-                float fs = ph * cp;
-                float ft = pk * cp;
-                int uu, vv;
-                fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
-                ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
-                uu = (int)(fs * texwf);
-                vv = (int)(ft * texhf);
-                if (uu < 0) uu = 0; else if (uu >= texw) uu = texw - 1;
-                if (vv < 0) vv = 0; else if (vv >= texh) vv = texh - 1;
+                int uu = sw_nearest_coord(ph * cp, texw);
+                int vv = sw_nearest_coord(pk * cp, texh);
                 tp = texp +
                      ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
             }
@@ -12193,7 +12185,6 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
         const nj_u1 *texp = sw->tex;
         const int texw = sw->tex_w, texh = sw->tex_h;
         const int texbpp = sw->tex_bpp;
-        const float texwf = (float)texw, texhf = (float)texh;
         const int athresh = sw->athresh;
 
         /* Opaque ARGB target, source-over ALPHA blend mode and no fog:
@@ -12215,16 +12206,8 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
                 if (key < z[o]) continue;
                 cp = 1.0f / pg;
                 {
-                    float fs = ph * cp;
-                    float ft = pk * cp;
-                    int uu, vv;
-
-                    fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
-                    ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
-                    uu = (int)(fs * texwf);
-                    vv = (int)(ft * texhf);
-                    if (uu < 0) uu = 0; else if (uu >= texw) uu = texw - 1;
-                    if (vv < 0) vv = 0; else if (vv >= texh) vv = texh - 1;
+                    int uu = sw_nearest_coord(ph * cp, texw);
+                    int vv = sw_nearest_coord(pk * cp, texh);
                     tp = texp +
                          ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
                 }
@@ -12264,24 +12247,8 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
                 }
                 cp = 1.0f / pg;
                 {
-                    float fs = ph * cp;
-                    float ft = pk * cp;
-                    int uu, vv;
-
-                    fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
-                    ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
-                    uu = (int)(fs * texwf);
-                    vv = (int)(ft * texhf);
-                    if (uu < 0) {
-                        uu = 0;
-                    } else if (uu >= texw) {
-                        uu = texw - 1;
-                    }
-                    if (vv < 0) {
-                        vv = 0;
-                    } else if (vv >= texh) {
-                        vv = texh - 1;
-                    }
+                    int uu = sw_nearest_coord(ph * cp, texw);
+                    int vv = sw_nearest_coord(pk * cp, texh);
                     tp = texp +
                          ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
                 }
@@ -12317,24 +12284,8 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
                 }
                 cp = 1.0f / pg;
                 {
-                    float fs = ph * cp;
-                    float ft = pk * cp;
-                    int uu, vv;
-
-                    fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
-                    ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
-                    uu = (int)(fs * texwf);
-                    vv = (int)(ft * texhf);
-                    if (uu < 0) {
-                        uu = 0;
-                    } else if (uu >= texw) {
-                        uu = texw - 1;
-                    }
-                    if (vv < 0) {
-                        vv = 0;
-                    } else if (vv >= texh) {
-                        vv = texh - 1;
-                    }
+                    int uu = sw_nearest_coord(ph * cp, texw);
+                    int vv = sw_nearest_coord(pk * cp, texh);
                     tp = texp +
                          ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
                 }
@@ -12629,15 +12580,20 @@ static nj_u4 sw_span_gouraud_rgb565(const m3g_span *p)
     return drawn;
 }
 
-/* Smooth-shaded, bilinearly sampled RGBA texture on an ARGB8888 target:
+/* Smooth-shaded, bilinearly sampled RGBA texture on either target:
  * exact copy of the general loop's LINEAR/CLAMP/MODULATE/ALPHA path with the
  * per-pixel state branches hoisted. */
-static nj_u4 sw_span_gouraud_linear_argb(const m3g_span *p)
+/* Specialise before register allocation: one shared body with a dynamic
+ * format would branch on both the destination load and store per pixel. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+static inline nj_u4 sw_span_gouraud_linear(const m3g_span *p, int format)
 {
     int px;
     nj_u4 drawn = 0u;
     m3g_sw *sw = p->sw;
-    int bpp = p->bpp;
+    int bpp = format == NJ_PIXFMT_RGB565 ? 2 : 4;
     int st_outer = p->st_outer;
     int depth_constant = p->depth_constant;
     int dtest = p->dtest;
@@ -12692,16 +12648,22 @@ static nj_u4 sw_span_gouraud_linear_argb(const m3g_span *p)
         }
         if (dwrite) z[o] = key;
         if ((c >> 24) < 255u) {
-            nj_u4 d;
-            memcpy(&d, drow, sizeof(d));
-            d = sw_blend_alpha_argb(c, d);
-            memcpy(drow, &d, sizeof(d));
-        } else {
-            memcpy(drow, &c, sizeof(c));
+            c = sw_blend_alpha_argb(c, m3g_pixel_read(drow, format));
         }
+        m3g_pixel_write(drow, format, c);
         drawn = 1u;
     }
     return drawn;
+}
+
+static nj_u4 sw_span_gouraud_linear_argb(const m3g_span *p)
+{
+    return sw_span_gouraud_linear(p, NJ_PIXFMT_ARGB8888);
+}
+
+static nj_u4 sw_span_gouraud_linear_565(const m3g_span *p)
+{
+    return sw_span_gouraud_linear(p, NJ_PIXFMT_RGB565);
 }
 
 static nj_u4 sw_span(const m3g_span *p)
@@ -13202,8 +13164,8 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         {
             double zx = dxz * (double)(maxx - minx);
             double zy = dyz * (double)(maxy - miny);
-            double low = zrow + fmin(0.0, zx) + fmin(0.0, zy);
-            double high = zrow + fmax(0.0, zx) + fmax(0.0, zy);
+            double low = zrow + (zx < 0.0 ? zx : 0.0) + (zy < 0.0 ? zy : 0.0);
+            double high = zrow + (zx > 0.0 ? zx : 0.0) + (zy > 0.0 ? zy : 0.0);
             depth_clamp =
                 !isfinite(low) || !isfinite(high) || low < 2.0 || high >= 16777216.0;
             m3g_z_prepare(&plane, zrow, dxz, dyz, low, high,
@@ -13260,13 +13222,15 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         if (!has_tex) {
             if (format == NJ_PIXFMT_ARGB8888) shade = sw_span_gouraud_argb;
             else if (format == NJ_PIXFMT_RGB565) shade = sw_span_gouraud_rgb565;
-        } else if (!tex_near && format == NJ_PIXFMT_ARGB8888 && !st_outer &&
+        } else if (!tex_near && !st_outer &&
+                   (format == NJ_PIXFMT_ARGB8888 || format == NJ_PIXFMT_RGB565) &&
                    sw->wrap_s == 240 && sw->wrap_t == 240 && sw->tex &&
                    sw->tex_bpp == 4 && sw->texfunc == 227 &&
                    sw->tex_w > 0 && sw->tex_h > 0 && sw->tex_w <= 32768 && sw->tex_h <= 32768 &&
                    (sw->filt_image == 209 || sw->filt_image == 129) &&
                    (sw->tex_w > 1 || sw->tex_h > 1)) {
-            shade = sw_span_gouraud_linear_argb;
+            shade = format == NJ_PIXFMT_RGB565 ? sw_span_gouraud_linear_565 :
+                                                sw_span_gouraud_linear_argb;
         }
     }
 #endif
@@ -16865,7 +16829,7 @@ static int jr_hd_target(m3g_jr *r, m3g_jr *hd)
 static void jr_hd_flush_queued(m3g_jr *r)
 {
 #if NJ_ENABLE_GFX_ACCEL
-    nj_port *port = r->vm->port;
+    const nj_port *port = r->vm->port;
     if (port && port->gfx_hd_journal && r->vm->m3g_journal)
         m3g_journal_flush(r->vm, NJ_M3G_FLUSH_SOFTWARE);
 #else

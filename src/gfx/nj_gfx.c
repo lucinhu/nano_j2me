@@ -2348,6 +2348,16 @@ static nj_s8 nj_trans_row_step(int transform, int bpp, nj_s8 stride)
  * not fully transparent.  Coordinates outside the mask's actual dimensions
  * are transparent, even when it is smaller than the transformed source.
  */
+/* Two 8-bit channels in separate 16-bit lanes. Each weighted sum is at
+ * most 255*255. Adding the rounding bias and the high byte in each lane
+ * gives exactly (sum + 127) / 255, without carries between channels. */
+static inline nj_u4 nj_blend_pair(nj_u4 dst, nj_u4 src, nj_u4 a)
+{
+    const nj_u4 lanes = 0x00ff00ffu;
+    nj_u4 sum = src * a + dst * (255u - a) + 0x00800080u;
+    return ((sum + ((sum >> 8) & lanes)) >> 8) & lanes;
+}
+
 /*
  * One translucent ARGB8888 source pixel onto an RGB565 destination, with the
  * exact arithmetic of nj_gfx_blend_pixel() at full source weight: read the
@@ -2363,39 +2373,17 @@ static nj_s8 nj_trans_row_step(int transform, int bpp, nj_s8 stride)
  */
 static inline void nj_blend565(nj_u1 *dp, nj_u4 argb)
 {
-    nj_u2 v;
-    nj_u4 a, inv_a, sr, sg, sb, dr, dg, db, nr, ng, nb;
-
-    v = nj_get16_ua(dp);
-    {
-        nj_u4 r5 = (v >> 11) & 0x1Fu;
-        nj_u4 g6 = (v >> 5) & 0x3Fu;
-        nj_u4 b5 = v & 0x1Fu;
-
-        dr = (r5 << 3) | (r5 >> 2);
-        dg = (g6 << 2) | (g6 >> 4);
-        db = (b5 << 3) | (b5 >> 2);
-    }
-    a     = (argb >> 24) & 0xFFu;
-    inv_a = 255u - a;
-    sr    = (argb >> 16) & 0xFFu;
-    sg    = (argb >> 8) & 0xFFu;
-    sb    = argb & 0xFFu;
-    nr    = sr * a + dr * inv_a + 128u; nr = (nr + (nr >> 8)) >> 8;
-    ng    = sg * a + dg * inv_a + 128u; ng = (ng + (ng >> 8)) >> 8;
-    nb    = sb * a + db * inv_a + 128u; nb = (nb + (nb >> 8)) >> 8;
-    v = (nj_u2)(((nr >> 3) << 11) | ((ng >> 2) << 5) | (nb >> 3));
-    nj_put16_ua(dp, v);
-}
-
-/* Two 8-bit channels in separate 16-bit lanes. Each weighted sum is at
- * most 255*255. Adding the rounding bias and the high byte in each lane
- * gives exactly (sum + 127) / 255, without carries between channels. */
-static inline nj_u4 nj_blend_pair(nj_u4 dst, nj_u4 src, nj_u4 a)
-{
-    const nj_u4 lanes = 0x00ff00ffu;
-    nj_u4 sum = src * a + dst * (255u - a) + 0x00800080u;
-    return ((sum + ((sum >> 8) & lanes)) >> 8) & lanes;
+    nj_u4 v = nj_get16_ua(dp);
+    nj_u4 a = argb >> 24;
+    /* Expand 5-bit red and blue in separate lanes by replicating their
+     * three high bits. Green needs two replicated bits. */
+    nj_u4 rb = ((v & 0xf800u) << 8) | ((v & 31u) << 3);
+    nj_u4 g = (v >> 3) & 0xfcu;
+    rb |= (rb >> 5) & 0x00070007u;
+    g |= g >> 6;
+    rb = nj_blend_pair(rb, argb & 0x00ff00ffu, a);
+    g = nj_blend_pair(g, (argb >> 8) & 255u, a);
+    nj_put16_ua(dp, (nj_u2)(((rb >> 8) & 0xf800u) | ((g & 0xfcu) << 3) | ((rb >> 3) & 31u)));
 }
 
 static inline nj_u4 nj_blend_argb(nj_u4 dst, nj_u4 src)

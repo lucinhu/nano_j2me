@@ -201,7 +201,7 @@ static void hd_filter_bitmap(nj_surface *dst, int k, const nj_u1 *src, nj_s8 str
         /* Adjacent output intervals share a source column. Reuse its vertical
          * interpolation across the boundary, including for rotated frames. */
         nj_s8 offset = (i < 0 ? 0 : i) * step;
-        hd_asset_color l, r;
+        hd_asset_color l = {0}, r;
         hd_asset_rgb lo, ro;
 
         if (src_opaque) lo = hd_asset_rgb_column(src + top, src + bot, offset, format, wy);

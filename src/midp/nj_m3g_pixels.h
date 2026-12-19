@@ -29,15 +29,36 @@ static inline nj_u4 sw_blend_alpha_argb(nj_u4 src, nj_u4 dst)
     return sw_pair_div255(rb) | (sw_pair_div255(ag) << 8);
 }
 
+/* Keep the clamp in the texel domain. RV32F's unsigned conversion
+ * saturates negative inputs to zero and positive overflow to UINT_MAX.
+ * Use the explicit instruction only on RISC-V, since an out-of-range C
+ * float-to-unsigned cast would be undefined. */
+static inline nj_u4 sw_tex_coord(float x, nj_u4 last)
+{
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    nj_u4 u;
+    __asm__("fcvt.wu.s %0, %1, rtz" : "=r"(u) : "f"(x));
+    return u < last ? u : last;
+#else
+    if (x <= 0.f) return 0;
+    if (!(x < (float)last)) return last;
+    return (nj_u4)x;
+#endif
+}
+
+static inline int sw_nearest_coord(float s, int size)
+{
+    return (int)sw_tex_coord(s * (float)size, (nj_u4)size - 1u);
+}
+
 /* Rounded Q8 coordinate relative to the first texel centre. A weight of
  * 256 selects the next texel with weight zero. Dimensions are <= 32768
  * so the rounding bias is representable even at the far edge. */
 static inline nj_u4 sw_clamp_q8(float s, int size)
 {
     float x = s * (float)size - 0.5f;
-    if (!(x > 0.0f)) return 0;
-    if (x >= (float)(size - 1)) return (nj_u4)(size - 1) << 8;
-    return (nj_u4)(x * 256.0f + 0.5f);
+    if (x != x) return 0;
+    return sw_tex_coord(x * 256.0f + 0.5f, (nj_u4)(size - 1) << 8);
 }
 
 /* RGBA bytes in memory, ARGB word at the call site. */

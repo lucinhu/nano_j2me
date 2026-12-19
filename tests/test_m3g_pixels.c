@@ -68,6 +68,8 @@ int main(void)
             }
         }
     }
+    if (sw_clamp_q8(NAN, 32) || sw_clamp_q8(-INFINITY, 32) ||
+        sw_clamp_q8(INFINITY, 32) != (31u << 8)) return 6;
     for (nj_u4 i = 0; i <= 65152; ++i) {
         if (sw_div255(i) != i/255u) return 1;
         if (i <= 65025) {
@@ -86,6 +88,8 @@ int main(void)
             w = 32;
             if (i & 2u) s = nextafterf(s, i & 4u ? 0.0f : 2.0f);
         }
+        int u = (int)((s < 0 ? 0 : s > 1 ? 1 : s)*w);
+        if (sw_nearest_coord(s,w) != (u < w ? u : w-1)) return 7;
         const nj_u1 *p = pixels + i%4;
         nj_u4 got = sw_linear_rgba(p,w,h,s,t), expected = linear(p,w,h,s,t);
         if (got != expected) {

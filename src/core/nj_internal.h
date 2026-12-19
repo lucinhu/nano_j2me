@@ -480,6 +480,8 @@ enum {
     NJ_HF_LAY_VIS,      /* .lVisible Z */
     NJ_HF_SP_IMG,       /* javax/microedition/lcdui/game/Sprite.spImage LImage; */
     NJ_HF_SP_TRANS,     /* .spTransform I */
+    NJ_HF_CANVAS_W,     /* javax/microedition/lcdui/Canvas width */
+    NJ_HF_CANVAS_H,     /* javax/microedition/lcdui/Canvas height */
     NJ_HF_COUNT
 };
 
