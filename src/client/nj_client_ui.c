@@ -219,17 +219,18 @@ static const char *ui_basename(const char *path)
 /* Join a directory and a child name with a single separator. */
 static int ui_join_path(char *out, int cap, const char *dir, const char *name)
 {
-    int dl, nl, slash, need;
+    size_t dl, nl, slash;
     if (!out || cap <= 0 || !name) return 0;
     if (!dir || !dir[0]) dir = ".";
-    dl = (int)strlen(dir);
-    nl = (int)strlen(name);
-    slash = (dl > 0 && dir[dl - 1] == '/') ? 0 : 1;
-    need = dl + slash + nl + 1;
-    if (need > cap) return 0;
-    memcpy(out, dir, (size_t)dl);
+    dl = strlen(dir);
+    if (dl >= (size_t)cap) return 0;
+    slash = dir[dl - 1] != '/';
+    nl = strlen(name);
+    /* Reserve the separator and trailing NUL before writing either part. */
+    if (nl >= (size_t)cap - dl - slash) return 0;
+    memcpy(out, dir, dl);
     if (slash) out[dl++] = '/';
-    memcpy(out + dl, name, (size_t)nl + 1u);
+    memcpy(out + dl, name, nl + 1);
     return 1;
 }
 
@@ -237,14 +238,14 @@ static int ui_join_path(char *out, int cap, const char *dir, const char *name)
  * no parent to show, e.g. a relative single-component path. */
 static int ui_parent_path(const char *dir, char *out, int cap)
 {
-    int n;
+    size_t n;
     if (!dir || !out || cap <= 0) return 0;
-    n = (int)strlen(dir);
+    n = strlen(dir);
     while (n > 1 && dir[n - 1] == '/') n--;
     while (n > 0 && dir[n - 1] != '/') n--;
     while (n > 1 && dir[n - 1] == '/') n--;
-    if (n <= 0 || n >= cap) return 0;
-    memcpy(out, dir, (size_t)n);
+    if (!n || n >= (size_t)cap) return 0;
+    memcpy(out, dir, n);
     out[n] = '\0';
     return 1;
 }
