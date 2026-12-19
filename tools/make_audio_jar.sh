@@ -135,33 +135,51 @@ public class AudioDemo extends MIDlet implements PlayerListener {
     }
 
     /*
-     * A JSR-135 tone sequence: a BIG-ENDIAN two-byte length, then triples of
-     * (note, duration-units, duration).  The length is the byte count of the
-     * triples that follow, not the whole array.  Three notes: A4, C5, rest.
+     * A standard JSR-135 ToneControl sequence: pairs of command/note and
+     * data.  Version 1, 30 BPM and resolution 40 make one tick 50 ms, so the
+     * two 2-tick notes last 100 ms and the 1-tick rest 50 ms.  SET_VOLUME
+     * stays in force for every note the sequence emits.
      */
     private static final byte[] SEQ = {
-        0, 9,
-        69, 1, 10,
-        72, 1, 10,
-        0,  1, 5
+        ToneControl.VERSION, 1,
+        ToneControl.TEMPO, 30,
+        ToneControl.RESOLUTION, 40,
+        ToneControl.SET_VOLUME, 60,
+        69, 2,
+        72, 2,
+        ToneControl.SILENCE, 1
     };
 
     public void startApp() {
         try {
             /* 1. The one-shot call every game uses for a menu blip. */
-            Manager.playTone(69, 50, Manager.TONE_STOP);
-            Manager.playTone(72, 50, 0);
-            Manager.playTone(60, 25, 0);
+            Manager.playTone(69, 50, 100);
+            Manager.playTone(72, 50, 70);
+            Manager.playTone(60, 25, 50);
+
+            /* The standard validation contract is visible to a MIDlet. */
+            try {
+                Manager.playTone(128, 50, 80);
+                System.out.println("AUDIO badnote=accepted");
+            } catch (IllegalArgumentException e) {
+                System.out.println("AUDIO badnote=IAE");
+            }
+            try {
+                Manager.playTone(60, 0, 80);
+                System.out.println("AUDIO baddur=accepted");
+            } catch (IllegalArgumentException e) {
+                System.out.println("AUDIO baddur=IAE");
+            }
 
             /* 2. A tone Player, through the whole state machine. */
-            Player p = Manager.createPlayer("tone://");
+            Player p = Manager.createPlayer(Manager.TONE_DEVICE_LOCATOR);
             int s0 = p.getState();
             p.addPlayerListener(this);
             p.realize();
             int s1 = p.getState();
             ToneControl tc = (ToneControl) p.getControl("ToneControl");
             if (tc != null) {
-                tc.setToneSequence(SEQ);
+                tc.setSequence(SEQ);
             }
             p.prefetch();
             int s2 = p.getState();

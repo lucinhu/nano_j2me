@@ -3610,7 +3610,33 @@ static int sdl_tone_play(void *ud, const nj_audio_tone *tones, int count)
     for (i = 0; i < count; i++) {
         nj_u4 n = (nj_u4)tones[i].duration_ms * (nj_u4)rate / 1000u;
         nj_u4 k, c;
-        if (tones[i].freq_hz == 0u) {
+        nj_u4 phase = 0u;
+        nj_u4 step = 0u;
+        nj_u4 fade;
+        nj_u4 vol = tones[i].volume;
+        nj_s4 amp;
+
+        if (vol > 100u) {
+            vol = 100u;
+        }
+        amp = (nj_s4)SDL_TONE_AMP * (nj_s4)vol / 100;
+        if (tones[i].freq_hz != 0u && amp > 0) {
+            nj_u4 freq = tones[i].freq_hz;
+            if (freq * 2u > (nj_u4)rate) {
+                freq = (nj_u4)rate / 2u;
+            }
+            step = (nj_u4)(((nj_u8)freq << 32) / (nj_u8)rate);
+        }
+        /*
+         * A one millisecond ramp at each edge removes the click a hard
+         * square edge makes, and the phase accumulator lands on the exact
+         * requested pitch instead of a whole-period-per-half approximation.
+         */
+        fade = (nj_u4)rate / 1000u;
+        if (fade > n / 2u) {
+            fade = n / 2u;
+        }
+        if (step == 0u) {
             for (k = 0; k < n; k++) {
                 for (c = 0; c < (nj_u4)chans; c++) {
                     buf[at++] = 0;     /* a rest is silence, not a low note */
@@ -3619,19 +3645,21 @@ static int sdl_tone_play(void *ud, const nj_audio_tone *tones, int count)
             continue;
         }
         for (k = 0; k < n; k++) {
-            /*
-             * Square, with the period in samples as a running phase rather than
-             * a float: a part with no FPU must be able to play a jingle, and an
-             * integer phase accumulator costs nothing to reason about.
-             */
-            nj_u4 half = (nj_u4)rate / ((nj_u4)tones[i].freq_hz * 2u);
-            nj_s2 v;
-            if (half == 0u) {
-                half = 1u;
+            nj_s4 v = (phase & 0x80000000u) ? amp : -amp;
+            if (fade > 0u) {
+                nj_u4 env;
+                if (k < fade) {
+                    env = k;
+                } else if (n - 1u - k < fade) {
+                    env = n - 1u - k;
+                } else {
+                    env = fade;
+                }
+                v = v * (nj_s4)env / (nj_s4)fade;
             }
-            v = (((k / half) & 1u) != 0u) ? SDL_TONE_AMP : -SDL_TONE_AMP;
+            phase += step;
             for (c = 0; c < (nj_u4)chans; c++) {
-                buf[at++] = v;
+                buf[at++] = (nj_s2)v;
             }
         }
     }

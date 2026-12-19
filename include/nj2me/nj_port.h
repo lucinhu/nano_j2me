@@ -170,6 +170,7 @@ struct nj_file {
 typedef struct nj_audio_tone {
     nj_u2 freq_hz;
     nj_u2 duration_ms;
+    nj_u2 volume;           /* 0..100, 100 is full scale */
 } nj_audio_tone;
 
 /*
@@ -384,13 +385,12 @@ typedef struct nj_port {
     /* ---- audio ---- */
     /*
      * Start a tone sequence.  `tones` is an array of `count` entries, each a
-     * frequency and a duration; a frequency of 0 is a rest.  Returns 0 if the
-     * port took it, negative if it has no audio.
+     * frequency, a duration and a volume (0..100); a frequency of 0 is a rest.
+     * Returns 0 if the port took it, negative if it has no audio.
      *
      * A port with a real device queues all of them and returns; the runtime
-     * does not block either way.  Manager.playTone(TONE_BLOCKING) blocks the
-     * CALLING JAVA THREAD on an emulated timer, not on the port, so a port that
-     * returns early is not a port that is wrong.
+     * does not block either way.  Manager.playTone() is asynchronous in MIDP,
+     * so a port that returns early is not a port that is wrong.
      */
     int   (*tone_play)(void *ud, const nj_audio_tone *tones, int count);
     void  (*tone_stop)(void *ud);

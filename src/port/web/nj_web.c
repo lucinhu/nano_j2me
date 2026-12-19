@@ -999,21 +999,33 @@ static int web_tone_play(void *ud, const nj_audio_tone *tones, int count)
     }
     chans = r->audio_channels > 0 ? r->audio_channels : 1;
     for (i = 0; i < count; i++) {
-        nj_u4 n = (nj_u4)tones[i].duration_ms *
-                  (nj_u4)(r->audio_rate > 0 ? r->audio_rate : 22050) / 1000u;
+        nj_u4 rate = (nj_u4)(r->audio_rate > 0 ? r->audio_rate : 22050);
+        nj_u4 n = (nj_u4)tones[i].duration_ms * rate / 1000u;
         nj_u4 done = 0u;
-        nj_u4 half = 0u;
         nj_u4 nch = (nj_u4)chans;
+        nj_u4 phase = 0u;
+        nj_u4 step = 0u;
+        nj_u4 fade;
+        nj_u4 vol = tones[i].volume;
+        nj_s4 amp;
 
         if (n == 0u) {
             continue;
         }
-        if (tones[i].freq_hz != 0u) {
-            half = (nj_u4)(r->audio_rate > 0 ? r->audio_rate : 22050) /
-                   ((nj_u4)tones[i].freq_hz * 2u);
-            if (half == 0u) {
-                half = 1u;
+        if (vol > 100u) {
+            vol = 100u;
+        }
+        amp = (nj_s4)7000 * (nj_s4)vol / 100;
+        if (tones[i].freq_hz != 0u && amp > 0) {
+            nj_u4 freq = tones[i].freq_hz;
+            if (freq * 2u > rate) {
+                freq = rate / 2u;
             }
+            step = (nj_u4)(((nj_u8)freq << 32) / (nj_u8)rate);
+        }
+        fade = rate / 1000u;
+        if (fade > n / 2u) {
+            fade = n / 2u;
         }
         while (done < n) {
             nj_u4 run = n - done;
@@ -1024,8 +1036,22 @@ static int web_tone_play(void *ud, const nj_audio_tone *tones, int count)
             for (k = 0u; k < run; k++) {
                 nj_s2 v = 0;
                 nj_u4 c;
-                if (tones[i].freq_hz != 0u) {
-                    v = ((((done + k) / half) & 1u) != 0u) ? 7000 : -7000;
+                if (step != 0u) {
+                    nj_s4 s = (phase & 0x80000000u) ? amp : -amp;
+                    if (fade > 0u) {
+                        nj_u4 pos = done + k;
+                        nj_u4 env;
+                        if (pos < fade) {
+                            env = pos;
+                        } else if (n - 1u - pos < fade) {
+                            env = n - 1u - pos;
+                        } else {
+                            env = fade;
+                        }
+                        s = s * (nj_s4)env / (nj_s4)fade;
+                    }
+                    phase += step;
+                    v = (nj_s2)s;
                 }
                 for (c = 0u; c < nch; c++) {
                     chunk[k * nch + c] = v;

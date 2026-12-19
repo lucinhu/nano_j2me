@@ -11,8 +11,10 @@
 #define PLAYER "javax/microedition/media/Player"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%d: %s\n", __LINE__, #c); failures++; } } while (0)
 static int failures;
+/* Three stereo loops of the test phrase plus the bounded-port slack. */
+#define SINK_SAMPLES (NJ_MIDI_RATE * 5u)
 static struct {
-    nj_s2 samples[120000];
+    nj_s2 samples[SINK_SAMPLES];
     int frames, channels, calls, closes, bounded;
     int buffered, queued, capacity;
 } sink;
@@ -45,8 +47,8 @@ static int pcm_write(void *ud, const nj_s2 *samples, int frames)
     }
     if (sink.buffered && n > sink.capacity - sink.queued)
         n = sink.capacity - sink.queued;
-    CHECK(n >= 0 && (sink.frames + n) * sink.channels <= 120000);
-    if (n < 0 || (sink.frames + n) * sink.channels > 120000) return 0;
+    CHECK(n >= 0 && (sink.frames + n) * sink.channels <= (int)SINK_SAMPLES);
+    if (n < 0 || (sink.frames + n) * sink.channels > (int)SINK_SAMPLES) return 0;
     memcpy(sink.samples + sink.frames * sink.channels, samples,
            (size_t)n * sink.channels * sizeof(*samples));
     sink.frames += n;

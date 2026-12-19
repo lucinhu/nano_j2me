@@ -7,17 +7,24 @@
 #ifndef NJ_MIDI_H
 #define NJ_MIDI_H
 
+#include "nj2me/nj_config.h"
 #include "nj2me/nj_types.h"
 
 /*
  * Mono, 16-bit signed, little-endian: the shape nj_port.pcm_write() takes.
  *
- * 22.05 kHz rather than the 8 kHz this started at: a square wave has strong
- * harmonics, and at 8 kHz everything above 4 kHz folded back into the audible
- * band as a metallic buzz - a MIDlet asking for a tone got a telephone.  The
- * cost is 2.75x the PCM buffer (a sixty second song is 2.6 MB).
+ * Hosted ports get 44.1 kHz, the rate JavaSound/Gervill uses for the
+ * reference synth in FreeJ2ME: a square wave has strong harmonics, and at
+ * 22.05 kHz everything above 11 kHz folded back as the metallic buzz that
+ * made the music sound like a toy next to the reference.  Constrained ports
+ * keep 22.05 kHz rather than paying twice the PCM buffer and render time
+ * (a sixty second song is 2.6 MB at that rate).
  */
-#define NJ_MIDI_RATE 22050u
+#if NJ_PLATFORM_HOSTED
+#  define NJ_MIDI_RATE 44100u
+#else
+#  define NJ_MIDI_RATE 22050u
+#endif
 
 /*
  * The whole-file renderers stop here.  A stream does not: that is the point of

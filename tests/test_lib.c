@@ -3917,8 +3917,8 @@ static void test_midi_long_song_streams(nj_vm *vm)
  * setLoopCount() has to mean something to a Player this runtime renders.  It
  * did not: a streamed Player played its song once and fired endOfMedia no
  * matter what the count said, so background music stopped after the first
- * pass instead of repeating.  The song here is half a second long, so three
- * passes are 33,075 frames at 22,050 Hz.
+ * pass instead of repeating.  The song here is half a second long, so a pass
+ * is NJ_MIDI_RATE/2 frames whatever rate the build renders at.
  */
 static void test_midi_loop_count(nj_vm *vm)
 {
@@ -3966,9 +3966,9 @@ static void test_midi_loop_count(nj_vm *vm)
         nj_media_frame(vm);
     }
     pushed = nj_port_headless_pcm_frames(vm->port) - before;
-    OK_MSG(pushed > 2L * 11025L,
+    OK_MSG(pushed > 2L * NJ_MIDI_RATE / 2L,
            "looping three times plays more than two passes (%ld frames)", pushed);
-    OK_MSG(pushed < 5L * 11025L,
+    OK_MSG(pushed < 5L * NJ_MIDI_RATE / 2L,
            "and it stops after the third pass (%ld frames)", pushed);
     OK(nj_call(vm, ret.r, PLAYER, "close", "()V", NULL, NULL) == NJ_OK);
 }
@@ -4023,7 +4023,8 @@ static void test_midi_player_is_pcm(nj_vm *vm)
      * duration does not. */
     dur.bits = 0u;
     OK(nj_call(vm, ret.r, PLAYER, "getDuration", "()J", NULL, &dur) == NJ_OK);
-    /* 14105 frames at 22050 Hz is 639682 us; allow the rounding either way. */
+    /* A pass is NJ_MIDI_RATE/2 frames, but the duration is 639682 us at any
+     * rate; allow the rounding either way. */
     OK_MSG(dur.j >= 630000LL && dur.j <= 650000LL,
            "the MIDI Player knows its duration (got %lld us)",
            (long long)dur.j);

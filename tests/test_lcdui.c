@@ -3101,8 +3101,8 @@ static void pk_power_delivered(nj_vm *vm, nj_ref canvas, int suppressed)
                       (int)chars[i], suppressed);
         downs = pk_down;
         ups = pk_up;
-        /* Canvas advertises no keyRepeated support; held/latch bits for
-         * ordinary game keys must survive an unrelated POWER event. */
+        /* Canvas may see a repeat callback, but held/latch bits for ordinary
+         * game keys must survive an unrelated POWER event. */
         OK(nj_midp_key_repeat(vm, NJ_KEY_POWER) == 1);
         OK(pk_down == downs && pk_up == ups);
         OK(pk_field(vm, canvas, NJ_F_C_HELD) == held);

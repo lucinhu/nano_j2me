@@ -4427,7 +4427,7 @@ NJFN(c_hasPointerMotionEvents)
 
 NJFN(c_hasRepeatEvents)
 {
-    ret->i = 0;
+    ret->i = 1;
     return NJ_OK;
 }
 
@@ -6142,11 +6142,44 @@ int nj_midp_key_repeat(nj_vm *vm, int key)
     if (!vm || !(d = nj_midp_current(vm))) {
         return 0;
     }
-    /* Keep host repeat for List/Form navigation, but honor Canvas's advertised
-     * hasRepeatEvents() == false without changing its held/latch state. */
     if (isa(vm, d, NJ_C_CANVAS)) {
+        nj_value ret;
+        vm->in_callback++;
+        if (nj_call(vm, d, NJ_C_CANVAS, "hasRepeatEvents", "()Z", NULL,
+                    &ret) == NJ_OK && ret.i != 0) {
+            int code = nj_key_to_midp(key);
+            int suppressed = isa(vm, d, NJ_C_GAMECANVAS) &&
+                             fget(vm, d, NJ_C_GAMECANVAS, F_GC_SUPPRESS,
+                                  D_BOOL);
+            if (code == 0 && key != 0) {
+                code = (key > 0 && key < 0x10000) ? key : 0;
+            }
+            if (code != 0 && !(cmd_count(vm, d) > 0 &&
+                               (key == NJ_KEY_SOFT_LEFT ||
+                                key == NJ_KEY_SOFT_RIGHT))) {
+                nj_value a[1];
+                if (vm->motorola_softkeys && key == NJ_KEY_SOFT_LEFT) {
+                    code = -21;
+                } else if (vm->motorola_softkeys &&
+                           key == NJ_KEY_SOFT_RIGHT) {
+                    code = -22;
+                }
+                a[0].i = code;
+                if (!suppressed) {
+                    (void)canvas_visible(vm, d);
+                    (void)canvas_call(vm, d, "keyRepeated", 1, a);
+                }
+                if (!vm->exception &&
+                    !((vm->app_painted & 2u) &&
+                      isa(vm, d, NJ_C_GAMECANVAS))) {
+                    nj_midp_repaint(vm);
+                }
+            }
+        }
+        vm->in_callback--;
         return 1;
     }
+    /* Keep host repeat for List/Form navigation. */
     /*
      * A focused CustomItem sees keyRepeated for the same keys that get
      * keyPressed; UP/DOWN keep repeating the Form's navigation instead.
@@ -11251,6 +11284,9 @@ NJFN(alerttype_playSound)
     nj_audio_tone tones[3];
 
     NJ_UNUSED(args);
+    tones[0].volume = 100u;
+    tones[1].volume = 100u;
+    tones[2].volume = 100u;
     if (!vm->port || !vm->port->tone_play) {
         return NJ_OK;
     }

@@ -1899,22 +1899,45 @@ static int lr_tone_play(void *ud, const nj_audio_tone *tones, int count)
     for (i = 0; i < count; i++) {
         unsigned freq = tones[i].freq_hz;
         unsigned dur  = tones[i].duration_ms;
+        unsigned vol  = tones[i].volume;
         unsigned long long total;
         unsigned long long frame;
         unsigned step = 0;
         unsigned phase = 0;
+        int amp;
+        unsigned fade;
 
         if (dur == 0) continue;
+        if (vol > 100u) vol = 100u;
+        amp = LR_TONE_AMPLITUDE * (int)vol / 100;
         total = ((unsigned long long)dur * LR_AUDIO_RATE) / 1000u;
         if (freq) {
+            if (freq * 2u > LR_AUDIO_RATE) {
+                freq = LR_AUDIO_RATE / 2u;
+            }
             step = (unsigned)(((unsigned long long)freq << 32) /
                               (unsigned long long)LR_AUDIO_RATE);
         }
+        fade = LR_AUDIO_RATE / 1000u;
+        if (fade * 2u > total) {
+            fade = (unsigned)(total / 2u);
+        }
         for (frame = 0; frame < total; frame++) {
             int16_t v = 0;
-            if (freq) {
-                v = (phase & 0x80000000u) ? LR_TONE_AMPLITUDE
-                                          : (int16_t)-LR_TONE_AMPLITUDE;
+            if (freq && amp > 0) {
+                int s = (phase & 0x80000000u) ? amp : -amp;
+                if (fade > 0u) {
+                    unsigned long long env;
+                    if (frame < fade) {
+                        env = frame;
+                    } else if (total - 1u - frame < fade) {
+                        env = total - 1u - frame;
+                    } else {
+                        env = fade;
+                    }
+                    s = s * (int)env / (int)fade;
+                }
+                v = (int16_t)s;
                 phase += step;
             }
             if (!lr_ring_push(s->tone_ring, s->tone_cap, &s->tone_rd,

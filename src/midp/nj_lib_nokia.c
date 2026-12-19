@@ -37,6 +37,9 @@
 #define NJ_C_FSELECT   "com/nokia/mid/ui/FileSelect"
 #define NJ_C_FSDETAIL  "com/nokia/mid/ui/FileSelectDetail"
 #define NJ_C_SOUND     "com/nokia/mid/sound/Sound"
+#define NJ_C_PLISTEN   "javax/microedition/media/PlayerListener"
+#define NJ_C_CONTROL   "javax/microedition/media/Control"
+#define NJ_C_VOLUME    "javax/microedition/media/control/VolumeControl"
 /*
  * Vendor vibration APIs.  They live in this module because it is already the
  * home of the handset-specific classes, and because a separate translation
@@ -476,31 +479,922 @@ NJFN(nokia_vk_visible)  { ret->i = 0; return NJ_OK; }
 /*
  * com.nokia.mid.sound.Sound.
  *
- * Only four members of it are used anywhere in the collected corpus:
- * getState(), play(int), setGain(int) and stop().  Only those are implemented;
- * inventing the rest would be inventing behaviour nobody asked for.
- *
- * play() sets real, observable state and does NOT synthesise audio.  A Sound is
- * built from a Nokia tone string or from WAV bytes, and converting either into
- * portable audio is a job the media module already does for javax.microedition
- * .media - duplicating it here would give games two audio paths that disagree.
- * getState() reports what actually happened, which is what a game polling for
- * "is it still playing" is really asking.
+ * Nokia's Sound is a thin wrapper over a media Player.  TONE bytes are an OTT
+ * notation (Smart Messaging ringing tones) which has to be turned into a
+ * Standard MIDI File before a Player can play it; WAV bytes are already in a
+ * form the media module understands.  The actual audio still goes through the
+ * one javax.microedition.media path, so Sound and the games' own Players share
+ * the same mixer and cannot disagree about what is playing.
  */
 static nj_field *snd_field(nj_vm *vm, const char *name)
 {
     return nj_field_lookup(vm, NJ_C_SOUND, name, "I", 0);
 }
 
-NJFN(nokia_snd_init)
+static nj_field *snd_data_field(nj_vm *vm)
+{
+    return nj_field_lookup(vm, NJ_C_SOUND, "_nj_data", "[B", 0);
+}
+
+static nj_field *snd_player_field(nj_vm *vm)
+{
+    return nj_field_lookup(vm, NJ_C_SOUND, "_nj_player",
+                           "L" NJ_C_PLAYER ";", 0);
+}
+
+static nj_s4 snd_state(nj_vm *vm, nj_ref self)
+{
+    nj_field *f = snd_field(vm, "state");
+    return f ? nj_field_read_int(vm, self, f) : 1;
+}
+
+static void snd_set_state(nj_vm *vm, nj_ref self, nj_s4 state)
 {
     nj_field *f = snd_field(vm, "state");
     if (f) {
-        /* Nokia's own Sound answers SOUND_STOPPED (1) once init() has run,
-         * and its constructor runs init(). */
-        nj_field_write_int(vm, NJ_THIS(args), f, 1);
+        nj_field_write_int(vm, self, f, state);
     }
+}
+
+static void snd_set_gain(nj_vm *vm, nj_ref self, nj_s4 gain)
+{
+    nj_field *f = snd_field(vm, "gain");
+    if (f) {
+        nj_field_write_int(vm, self, f, gain);
+    }
+}
+
+static nj_s4 snd_gain(nj_vm *vm, nj_ref self)
+{
+    nj_field *f = snd_field(vm, "gain");
+    return f ? nj_field_read_int(vm, self, f) : 0;
+}
+
+/*
+ * Nokia's gain is 0..255 while MIDP's VolumeControl is 0..100.  The handset
+ * library maps the two the same way and re-applies the level after play() and
+ * resume(); a game that mutes its Sound between plays must keep the mute.
+ */
+static void snd_apply_volume(nj_vm *vm, nj_ref self)
+{
+    nj_field *fp = snd_player_field(vm);
+    nj_ref p;
+    nj_ref type;
+    nj_ref ctl;
+    nj_s4 gain;
+    nj_s4 level;
+    nj_u4 mark;
+    nj_value a[2];
+    nj_value outv;
+    nj_status st;
+
+    p = fp ? nj_field_read_ref(vm, self, fp) : NULL;
+    if (!p) {
+        return;
+    }
+    gain = snd_gain(vm, self);
+    if (gain < 0) {
+        gain = 0;
+    } else if (gain > 255) {
+        gain = 255;
+    }
+    level = (nj_s4)((float)gain / 255.0f * 100.0f);
+    mark = nj_root_mark(vm);
+    type = nj_root(vm, nj_string_new(vm, "VolumeControl"));
+    if (!type) {
+        nj_root_release(vm, mark);
+        return;
+    }
+    a[0].r = type;
+    outv.r = NULL;
+    st = nj_call(vm, p, NJ_C_PLAYER, "getControl",
+                 "(Ljava/lang/String;)L" NJ_C_CONTROL ";", a, &outv);
+    if (st == NJ_OK && outv.r) {
+        ctl = nj_root(vm, outv.r);
+        a[0].i = level;
+        (void)nj_call(vm, ctl, NJ_C_VOLUME, "setLevel", "(I)I", a, &outv);
+    }
+    if (nj_has_exception(vm)) {
+        nj_clear_exception(vm);
+    }
+    nj_root_release(vm, mark);
+}
+
+/*
+ * OTT commands are not one byte per event: a command describes a song made of
+ * patterns, and patterns schedule note-offs into the future.  Mid-stream that
+ * would produce MIDI events out of tick order, so collect every event first
+ * and stable-sort by tick before writing deltas.
+ */
+typedef struct snd_event {
+    nj_u4 tick;
+    nj_u4 order;
+    nj_u1 len;
+    nj_u1 data[8];
+} snd_event;
+
+#define SND_MAX_EVENTS 16384u
+#define SND_MAX_MIDI   (8u * 1024u * 1024u)
+#define SND_ERR_BAD    1
+#define SND_ERR_NOMEM  2
+
+typedef struct snd_ott {
+    nj_vm *vm;
+    snd_event *events;
+    nj_u4 count;
+    nj_u4 cap;
+    nj_u4 next_order;
+    nj_u4 tick;
+    const nj_u1 *src;
+    nj_u4 src_len;
+    nj_u4 pos;
+    unsigned bit;
+    float scale;
+    nj_u4 style;                    /* 0 natural, 1 continuous, 2 staccato */
+    nj_u4 last_pos;
+    unsigned last_bit;
+    nj_u4 last_len;
+    int err;
+} snd_ott;
+
+static void snd_event_set(snd_event *e, nj_u4 tick, nj_u4 order,
+                          const nj_u1 *data, nj_u1 len)
+{
+    nj_u4 i;
+    e->tick = tick;
+    e->order = order;
+    e->len = len;
+    for (i = 0; i < len; i++) {
+        e->data[i] = data[i];
+    }
+}
+
+static void snd_ott_add(snd_ott *c, nj_u4 tick,
+                        const nj_u1 *data, nj_u1 len)
+{
+    snd_event *e;
+    nj_u4 i;
+
+    if (c->err) {
+        return;
+    }
+    if (c->count >= SND_MAX_EVENTS) {
+        c->err = SND_ERR_BAD;
+        return;
+    }
+    if (c->count == c->cap) {
+        nj_u4 ncap = c->cap ? c->cap * 2u : 64u;
+        snd_event *nb = NULL;
+        if (ncap > SND_MAX_EVENTS) {
+            ncap = SND_MAX_EVENTS;
+        }
+        if (ncap > c->cap) {
+            nb = (snd_event *)nj_host_alloc(
+                c->vm, (nj_size)ncap * (nj_size)sizeof(*nb));
+        }
+        if (!nb) {
+            c->err = SND_ERR_NOMEM;
+            return;
+        }
+        for (i = 0; i < c->count; i++) {
+            nb[i] = c->events[i];
+        }
+        if (c->events) {
+            nj_host_free(c->vm, c->events);
+        }
+        c->events = nb;
+        c->cap = ncap;
+    }
+    e = &c->events[c->count];
+    snd_event_set(e, tick, c->next_order++, data, len);
+    c->count++;
+}
+
+static nj_u4 snd_ott_bits(snd_ott *c, unsigned n)
+{
+    nj_u4 v = 0;
+    unsigned i;
+
+    for (i = 0; i < n; i++) {
+        if (c->pos >= c->src_len) {
+            return 0;
+        }
+        v = (v << 1) | (nj_u4)((c->src[c->pos] >> (7u - c->bit)) & 1u);
+        c->bit++;
+        if (c->bit == 8u) {
+            c->bit = 0;
+            c->pos++;
+        }
+    }
+    return v;
+}
+
+static nj_s4 snd_freq_to_note_i(nj_s4 freq)
+{
+    double n;
+
+    if (freq <= 0) {
+        return 0;
+    }
+    n = log((double)freq / 8.176) * 17.31234;
+    return (nj_s4)(n > 0.0 ? (n + 0.5) : 0.0);
+}
+
+static nj_u4 snd_ott_ticks(nj_u4 duration, nj_u4 spec)
+{
+    nj_u4 ticks = 24u;
+
+    switch (duration) {
+    case 0: ticks *= 4u; break;
+    case 1: ticks *= 2u; break;
+    case 3: ticks /= 2u; break;
+    case 4: ticks /= 4u; break;
+    case 5: ticks /= 8u; break;
+    default: break;
+    }
+    switch (spec) {
+    case 1: ticks = ticks * 15u / 10u; break;
+    case 2: ticks = ticks * 175u / 100u; break;
+    case 3: ticks = ticks * 2u / 3u; break;
+    default: break;
+    }
+    return ticks;
+}
+
+static void snd_ott_instr(snd_ott *c);
+
+static void snd_ott_note(snd_ott *c)
+{
+    static const nj_u2 base[13] = {
+        0, 523, 554, 587, 622, 659, 698,
+        740, 784, 831, 880, 932, 988
+    };
+    nj_u4 value = snd_ott_bits(c, 4);
+    nj_u4 duration = snd_ott_bits(c, 3);
+    nj_u4 spec = snd_ott_bits(c, 2);
+    nj_u4 ticks = snd_ott_ticks(duration, spec);
+
+    if (value >= 1u && value <= 12u && c->tick < 0x40000000u) {
+        nj_s4 note = snd_freq_to_note_i(
+            (nj_s4)((float)base[value] * c->scale));
+        if (note >= 0 && note <= 127) {
+            nj_u1 on[3];
+            nj_u1 off[3];
+            nj_u4 end;
+
+            on[0] = 0x90;
+            on[1] = (nj_u1)note;
+            on[2] = 93;
+            off[0] = 0x80;
+            off[1] = (nj_u1)note;
+            off[2] = 0;
+            if (c->style == 1u) {
+                end = c->tick + ticks;
+            } else if (c->style == 2u) {
+                end = c->tick + ticks / 2u;
+            } else {
+                end = c->tick + ticks * 20u / 21u;
+            }
+            snd_ott_add(c, c->tick, on, 3);
+            snd_ott_add(c, end, off, 3);
+        }
+    }
+    c->tick += ticks;
+}
+
+static void snd_ott_scale(snd_ott *c)
+{
+    switch (snd_ott_bits(c, 2)) {
+    case 0: c->scale = 0.5f; break;
+    case 1: c->scale = 1.0f; break;
+    case 2: c->scale = 2.0f; break;
+    case 3: c->scale = 4.0f; break;
+    }
+}
+
+static void snd_ott_style(snd_ott *c)
+{
+    nj_u4 v = snd_ott_bits(c, 2);
+    if (v < 3u) {
+        c->style = v;
+    }
+}
+
+static void snd_ott_tempo(snd_ott *c)
+{
+    static const nj_u2 bpm[32] = {
+        25, 28, 31, 35, 40, 45, 50, 56, 63, 70, 80, 90, 100, 112, 125, 140,
+        160, 180, 200, 225, 250, 285, 320, 355, 400, 450, 500, 565, 635, 715,
+        800, 900
+    };
+    nj_u4 idx = snd_ott_bits(c, 5);
+    nj_u4 us;
+    nj_u1 d[6];
+
+    if (idx >= 32u) {
+        return;
+    }
+    us = 60000000u / bpm[idx];
+    d[0] = 0xFF;
+    d[1] = 0x51;
+    d[2] = 0x03;
+    d[3] = (nj_u1)(us >> 16);
+    d[4] = (nj_u1)(us >> 8);
+    d[5] = (nj_u1)us;
+    snd_ott_add(c, c->tick, d, 6);
+}
+
+static void snd_ott_volume(snd_ott *c)
+{
+    static const nj_u1 vol[16] = {
+        0, 48, 56, 64, 72, 80, 88, 92,
+        100, 104, 108, 112, 116, 120, 124, 127
+    };
+    nj_u1 d[3];
+
+    d[0] = 0xB0;
+    d[1] = 0x07;
+    d[2] = vol[snd_ott_bits(c, 4) & 15u];
+    snd_ott_add(c, c->tick, d, 3);
+}
+
+static void snd_ott_instr(snd_ott *c)
+{
+    switch (snd_ott_bits(c, 3)) {
+    case 1: snd_ott_note(c); break;
+    case 2: snd_ott_scale(c); break;
+    case 3: snd_ott_style(c); break;
+    case 4: snd_ott_tempo(c); break;
+    case 5: snd_ott_volume(c); break;
+    default: break;
+    }
+}
+
+static void snd_ott_pattern(snd_ott *c)
+{
+    nj_s4 loop;
+    nj_u4 start_pos;
+    unsigned start_bit;
+
+    (void)snd_ott_bits(c, 3);
+    (void)snd_ott_bits(c, 2);
+    loop = (nj_s4)snd_ott_bits(c, 4);
+    if (loop == 15) {
+        loop = 0;
+    }
+    start_pos = c->pos;
+    start_bit = c->bit;
+
+    while (loop >= 0 && !c->err) {
+        nj_u4 spec;
+        c->pos = start_pos;
+        c->bit = start_bit;
+        spec = snd_ott_bits(c, 8);
+        if (spec == 0) {
+            nj_u4 save_pos = c->pos;
+            unsigned save_bit = c->bit;
+            while (loop >= 0 && !c->err) {
+                nj_u4 j;
+                c->pos = c->last_pos;
+                c->bit = c->last_bit;
+                for (j = 0; j < c->last_len && !c->err; j++) {
+                    snd_ott_instr(c);
+                }
+                loop--;
+            }
+            c->pos = save_pos;
+            c->bit = save_bit;
+            return;
+        }
+        c->last_pos = c->pos;
+        c->last_bit = c->bit;
+        c->last_len = spec;
+        c->scale = 1.0f;
+        c->style = 0;
+        {
+            nj_u4 j;
+            for (j = 0; j < spec && !c->err; j++) {
+                snd_ott_instr(c);
+            }
+        }
+        loop--;
+    }
+}
+
+static void snd_ott_sound(snd_ott *c)
+{
+    nj_u4 type = snd_ott_bits(c, 3);
+    nj_u4 count;
+    nj_u4 i;
+
+    if (type == 1u) {
+        nj_u4 title = snd_ott_bits(c, 4);
+        for (i = 0; i < title; i++) {
+            (void)snd_ott_bits(c, 8);
+        }
+    } else if (type != 2u) {
+        c->err = SND_ERR_BAD;
+        return;
+    }
+    count = snd_ott_bits(c, 8);
+    for (i = 0; i < count && !c->err; i++) {
+        snd_ott_pattern(c);
+    }
+}
+
+static void snd_ott_ringing(snd_ott *c)
+{
+    nj_u4 kind = snd_ott_bits(c, 7);
+
+    if (kind == 0x1Du) {
+        snd_ott_sound(c);
+    } else if (kind == 0x22u) {
+        (void)snd_ott_bits(c, 16);
+    } else {
+        c->err = SND_ERR_BAD;
+    }
+}
+
+static int snd_event_before(const snd_event *a, const snd_event *b)
+{
+    if (a->tick != b->tick) {
+        return a->tick < b->tick;
+    }
+    return a->order < b->order;
+}
+
+static int snd_events_sort(nj_vm *vm, snd_event *ev, nj_u4 n)
+{
+    snd_event *tmp;
+    nj_u4 width;
+    nj_u4 i;
+
+    if (n < 2u) {
+        return 1;
+    }
+    tmp = (snd_event *)nj_host_alloc(
+        vm, (nj_size)n * (nj_size)sizeof(*tmp));
+    if (!tmp) {
+        return 0;
+    }
+    width = 1u;
+    while (width < n) {
+        nj_u4 left;
+        for (left = 0; left < n; left += width * 2u) {
+            nj_u4 mid = left + width;
+            nj_u4 right = left + width * 2u;
+            nj_u4 ia, ib, k;
+            if (mid > n) {
+                mid = n;
+            }
+            if (right > n) {
+                right = n;
+            }
+            ia = left;
+            ib = mid;
+            k = left;
+            while (ia < mid && ib < right) {
+                if (snd_event_before(&ev[ia], &ev[ib])) {
+                    tmp[k++] = ev[ia++];
+                } else {
+                    tmp[k++] = ev[ib++];
+                }
+            }
+            while (ia < mid) {
+                tmp[k++] = ev[ia++];
+            }
+            while (ib < right) {
+                tmp[k++] = ev[ib++];
+            }
+        }
+        for (i = 0; i < n; i++) {
+            ev[i] = tmp[i];
+        }
+        width <<= 1;
+    }
+    nj_host_free(vm, tmp);
+    return 1;
+}
+
+static nj_u4 snd_vlq_len(nj_u4 v)
+{
+    nj_u4 n = 1u;
+    while (v >= 0x80u) {
+        v >>= 7;
+        n++;
+    }
+    return n;
+}
+
+static void snd_write_vlq(nj_u1 *p, nj_u4 *pos, nj_u4 v)
+{
+    nj_u1 tmp[5];
+    unsigned n = 0;
+
+    tmp[n++] = (nj_u1)(v & 0x7Fu);
+    while ((v >>= 7) != 0) {
+        tmp[n++] = (nj_u1)((v & 0x7Fu) | 0x80u);
+    }
+    while (n > 0) {
+        p[(*pos)++] = tmp[--n];
+    }
+}
+
+static nj_ref snd_events_to_midi(nj_vm *vm, snd_event *ev, nj_u4 count,
+                                 nj_u4 division)
+{
+    nj_u4 i;
+    nj_u4 last = 0;
+    nj_u4 total = 14u + 8u + 4u;
+    nj_u1 *out;
+    nj_u4 pos;
+    nj_ref ref;
+
+    if (!snd_events_sort(vm, ev, count)) {
+        (void)nj_throw_oom(vm);
+        return NULL;
+    }
+    for (i = 0; i < count; i++) {
+        nj_u4 delta = ev[i].tick >= last ? ev[i].tick - last : 0;
+        nj_u4 add = snd_vlq_len(delta) + ev[i].len;
+        if (total > SND_MAX_MIDI - add) {
+            (void)nj_throw_oom(vm);
+            return NULL;
+        }
+        total += add;
+        last = ev[i].tick;
+    }
+    ref = nj_byte_array_new(vm, total);
+    if (!ref) {
+        return NULL;
+    }
+    out = (nj_u1 *)nj_array_data(ref);
+    if (!out) {
+        return NULL;
+    }
+    out[0] = 'M'; out[1] = 'T'; out[2] = 'h'; out[3] = 'd';
+    out[4] = 0; out[5] = 0; out[6] = 0; out[7] = 6;
+    out[8] = 0; out[9] = 0;
+    out[10] = 0; out[11] = 1;
+    out[12] = (nj_u1)(division >> 8);
+    out[13] = (nj_u1)division;
+    out[14] = 'M'; out[15] = 'T'; out[16] = 'r'; out[17] = 'k';
+    {
+        nj_u4 track_len = total - 22u;
+        out[18] = (nj_u1)(track_len >> 24);
+        out[19] = (nj_u1)(track_len >> 16);
+        out[20] = (nj_u1)(track_len >> 8);
+        out[21] = (nj_u1)track_len;
+    }
+    pos = 22u;
+    last = 0;
+    for (i = 0; i < count; i++) {
+        nj_u4 delta = ev[i].tick >= last ? ev[i].tick - last : 0;
+        nj_u1 j;
+        snd_write_vlq(out, &pos, delta);
+        for (j = 0; j < ev[i].len; j++) {
+            out[pos++] = ev[i].data[j];
+        }
+        last = ev[i].tick;
+    }
+    snd_write_vlq(out, &pos, 0);
+    out[pos++] = 0xFF;
+    out[pos++] = 0x2F;
+    out[pos++] = 0x00;
+    return ref;
+}
+
+static nj_ref snd_tone_to_midi(nj_vm *vm, nj_s4 note, nj_u4 duration)
+{
+    static const nj_u1 bank_msb[3] = { 0xB0, 0x00, 0x01 };
+    static const nj_u1 bank_lsb[3] = { 0xB0, 0x20, 0x00 };
+    static const nj_u1 program[2] = { 0xC0, 0x50 };
+    static const nj_u1 tempo[6] = { 0xFF, 0x51, 0x03, 0x0F, 0x42, 0x40 };
+    snd_event ev[6];
+    nj_u1 on[3];
+    nj_u1 off[3];
+
+    on[0] = 0x90;
+    on[1] = (nj_u1)note;
+    on[2] = 93;
+    off[0] = 0x80;
+    off[1] = (nj_u1)note;
+    off[2] = 0;
+    snd_event_set(&ev[0], 0, 0, bank_msb, 3);
+    snd_event_set(&ev[1], 1, 1, bank_lsb, 3);
+    snd_event_set(&ev[2], 0, 2, program, 2);
+    snd_event_set(&ev[3], 0, 3, tempo, 6);
+    snd_event_set(&ev[4], 0, 4, on, 3);
+    snd_event_set(&ev[5], duration, 5, off, 3);
+    return snd_events_to_midi(vm, ev, 6u, 1000u);
+}
+
+static nj_ref snd_copy_bytes(nj_vm *vm, const nj_u1 *src, nj_u4 len)
+{
+    nj_ref out = nj_byte_array_new(vm, len);
+    nj_u1 *p;
+    nj_u4 i;
+
+    if (!out) {
+        if (!nj_has_exception(vm)) {
+            (void)nj_throw_oom(vm);
+        }
+        return NULL;
+    }
+    p = (nj_u1 *)nj_array_data(out);
+    if (p) {
+        for (i = 0; i < len; i++) {
+            p[i] = src[i];
+        }
+    }
+    return out;
+}
+
+static nj_ref snd_ott_to_midi(nj_vm *vm, const nj_u1 *src, nj_u4 len)
+{
+    static const nj_u1 bank_msb[3] = { 0xB0, 0x00, 0x01 };
+    static const nj_u1 bank_lsb[3] = { 0xB0, 0x20, 0x00 };
+    static const nj_u1 program[2] = { 0xC0, 0x50 };
+    snd_ott c;
+    nj_ref out;
+    nj_u4 count;
+    nj_u4 i;
+
+    c.vm = vm;
+    c.events = NULL;
+    c.count = 0;
+    c.cap = 0;
+    c.next_order = 0;
+    c.tick = 0;
+    c.src = src;
+    c.src_len = len;
+    c.pos = 0;
+    c.bit = 0;
+    c.scale = 1.0f;
+    c.style = 0;
+    c.last_pos = 0;
+    c.last_bit = 0;
+    c.last_len = 0;
+    c.err = 0;
+
+    snd_ott_add(&c, 0, bank_msb, 3);
+    snd_ott_add(&c, 1, bank_lsb, 3);
+    snd_ott_add(&c, 0, program, 2);
+    count = snd_ott_bits(&c, 8);
+    for (i = 0; i < count && !c.err; i++) {
+        nj_u4 cmd = snd_ott_bits(&c, 8);
+        switch (cmd) {
+        case 0x4A:
+            snd_ott_ringing(&c);
+            i++;
+            break;
+        case 0x44:
+            (void)snd_ott_bits(&c, 16);
+            break;
+        case 0x3A:
+            snd_ott_sound(&c);
+            break;
+        case 0x0A:
+            if (snd_ott_bits(&c, 7) == 0x05u) {
+                (void)snd_ott_bits(&c, 16);
+            } else {
+                c.err = SND_ERR_BAD;
+            }
+            break;
+        case 0x00:
+            break;
+        default:
+            break;
+        }
+    }
+    if (c.err == SND_ERR_NOMEM) {
+        if (c.events) {
+            nj_host_free(vm, c.events);
+        }
+        (void)nj_throw_oom(vm);
+        return NULL;
+    }
+    if (c.err) {
+        if (c.events) {
+            nj_host_free(vm, c.events);
+        }
+        return NULL;
+    }
+    out = snd_events_to_midi(vm, c.events, c.count, 24u);
+    if (c.events) {
+        nj_host_free(vm, c.events);
+    }
+    return out;
+}
+
+static nj_ref snd_data_to_midi(nj_vm *vm, const nj_u1 *src, nj_u4 len,
+                               nj_s4 type)
+{
+    if (type == 1) {
+        return snd_ott_to_midi(vm, src, len);
+    }
+    if (len >= 4u) {
+        if (src[0] == 'M' && src[1] == 'T' && src[2] == 'h' && src[3] == 'd') {
+            return snd_copy_bytes(vm, src, len);
+        }
+        if (src[0] == 'R' && src[1] == 'I' && src[2] == 'F' && src[3] == 'F') {
+            return snd_copy_bytes(vm, src, len);
+        }
+    }
+    return snd_ott_to_midi(vm, src, len);
+}
+
+static void snd_close_player(nj_vm *vm, nj_ref self)
+{
+    nj_field *fp = snd_player_field(vm);
+    nj_ref p;
+
+    if (!fp) {
+        return;
+    }
+    p = nj_field_read_ref(vm, self, fp);
+    if (!p) {
+        return;
+    }
+    (void)nj_call(vm, p, NJ_C_PLAYER, "close", "()V", NULL, NULL);
+    if (nj_has_exception(vm)) {
+        nj_clear_exception(vm);
+    }
+    nj_field_write_ref(vm, self, fp, NULL);
+}
+
+/*
+ * A Sound starts life after init() as a decoded byte array without a Player.
+ * This keeps constructing 21 of them cheap and only pays for a Player when
+ * one is actually played.
+ */
+static nj_status snd_ensure_player(nj_vm *vm, nj_ref self)
+{
+    nj_field *fp = snd_player_field(vm);
+    nj_field *fd = snd_data_field(vm);
+    nj_ref p;
+    nj_ref data;
+    nj_ref in;
+    nj_ref midi;
+    nj_u4 mark;
+    nj_value a[2];
+    nj_value ret;
+    nj_status st;
+
+    if (!fp || !fd) {
+        return NJ_OK;
+    }
+    p = nj_field_read_ref(vm, self, fp);
+    if (p) {
+        return NJ_OK;
+    }
+    midi = nj_field_read_ref(vm, self, fd);
+    if (!midi) {
+        return NJ_OK;
+    }
+
+    mark = nj_root_mark(vm);
+    midi = nj_root(vm, midi);
+    data = nj_object_new(vm, "java/io/ByteArrayInputStream");
+    if (!data) {
+        st = nj_has_exception(vm) ? NJ_ERR : nj_throw_oom(vm);
+        goto done;
+    }
+    data = nj_root(vm, data);
+    a[0].r = midi;
+    a[1].r = NULL;
+    st = nj_call_special(vm, data, "java/io/ByteArrayInputStream", "<init>",
+                         "([B)V", a, NULL);
+    if (st != NJ_OK) {
+        goto done;
+    }
+    in = data;
+    a[0].r = in;
+    a[1].r = NULL;
+    ret.r = NULL;
+    st = nj_call_static(vm, NJ_C_MANAGER, "createPlayer",
+                        "(Ljava/io/InputStream;Ljava/lang/String;)L"
+                        NJ_C_PLAYER ";", a, &ret);
+    if (st != NJ_OK) {
+        goto done;
+    }
+    p = ret.r;
+    if (!p) {
+        st = NJ_OK;
+        goto done;
+    }
+    p = nj_root(vm, p);
+    a[0].r = self;
+    st = nj_call(vm, p, NJ_C_PLAYER, "addPlayerListener",
+                 "(L" NJ_C_PLISTEN ";)V", a, NULL);
+    if (st != NJ_OK) {
+        goto done;
+    }
+    nj_field_write_ref(vm, self, fp, p);
+    st = NJ_OK;
+
+done:
+    nj_root_release(vm, mark);
+    return st;
+}
+
+NJFN(nokia_snd_init_freq)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_s4 freq = NJ_ARG_INT(args, 0);
+    nj_s8 duration = NJ_ARG_LONG(args, 1);
+    nj_s4 note;
+    nj_ref midi;
+    nj_field *fd;
+    nj_u4 mark;
+
+    if (duration <= 0) {
+        NJ_THROW(vm, "java/lang/IllegalArgumentException",
+                        "invalid tone duration");
+    }
+    note = snd_freq_to_note_i(freq);
+    if (note < 0 || note > 127) {
+        NJ_THROW(vm, "java/lang/IllegalArgumentException",
+                        "invalid tone frequency");
+    }
+    if ((nj_u8)duration > 0xFFFFFFFFu) {
+        NJ_THROW(vm, "java/lang/IllegalArgumentException",
+                        "tone duration too long");
+    }
+    midi = snd_tone_to_midi(vm, note, (nj_u4)duration);
+    if (!midi) {
+        if (nj_has_exception(vm)) {
+            return NJ_ERR;
+        }
+        NJ_THROW(vm, "java/lang/OutOfMemoryError", NULL);
+    }
+    mark = nj_root_mark(vm);
+    midi = nj_root(vm, midi);
+    snd_close_player(vm, self);
+    fd = snd_data_field(vm);
+    if (fd) {
+        nj_field_write_ref(vm, self, fd, midi);
+    }
+    snd_set_state(vm, self, 1);
+    nj_root_release(vm, mark);
     return NJ_OK;
+}
+
+/*
+ * The constructor gets the handset's default gain; a later init() must not
+ * throw it away, because setGain() and init() can be called in either order.
+ */
+NJFN(nokia_snd_ctor_freq)
+{
+    snd_set_gain(vm, NJ_THIS(args), 255);
+    return nokia_snd_init_freq(vm, th, args, ret);
+}
+
+NJFN(nokia_snd_init_data)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_ref data = NJ_ARG_REF(args, 0);
+    nj_s4 type = NJ_ARG_INT(args, 1);
+    nj_u4 len;
+    const nj_u1 *src;
+    nj_ref midi;
+    nj_field *fd;
+    nj_u4 mark;
+
+    if (type != 1 && type != 5) {
+        NJ_THROW(vm, "java/lang/IllegalArgumentException",
+                        "unsupported Sound format");
+    }
+    if (!data) {
+        NJ_THROW(vm, "java/lang/NullPointerException",
+                        "Sound data is null");
+    }
+    len = nj_array_length(data);
+    src = (const nj_u1 *)nj_array_data(data);
+    midi = snd_data_to_midi(vm, src, len, type);
+    if (!midi) {
+        if (nj_has_exception(vm)) {
+            return NJ_ERR;
+        }
+        NJ_THROW(vm, "java/lang/IllegalArgumentException",
+                        "invalid Sound data");
+    }
+    mark = nj_root_mark(vm);
+    midi = nj_root(vm, midi);
+    snd_close_player(vm, self);
+    fd = snd_data_field(vm);
+    if (fd) {
+        nj_field_write_ref(vm, self, fd, midi);
+    }
+    snd_set_state(vm, self, 1);
+    nj_root_release(vm, mark);
+    return NJ_OK;
+}
+
+NJFN(nokia_snd_ctor_data)
+{
+    snd_set_gain(vm, NJ_THIS(args), 255);
+    return nokia_snd_init_data(vm, th, args, ret);
 }
 
 /*
@@ -530,13 +1424,97 @@ static void snd_notify(nj_vm *vm, nj_ref self, nj_s4 state)
                   "(L" NJ_C_SOUND ";I)V", a, NULL);
 }
 
+static int snd_event_is(nj_ref ev, const char *name)
+{
+    nj_u4 n;
+    nj_u4 i;
+    const nj_u2 *p;
+
+    if (!ev) {
+        return 0;
+    }
+    n = nj_string_length(ev);
+    p = nj_string_data(ev);
+    if (!p) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if (name[i] == '\0' || (nj_u1)name[i] != p[i]) {
+            return 0;
+        }
+    }
+    return name[n] == '\0';
+}
+
+/*
+ * Sound acts as its own PlayerListener.  Only the natural end of the media
+ * is a Sound state transition: the explicit play()/stop()/resume() calls
+ * notify their listeners themselves, and Player's simultaneous "started" or
+ * "stopped" events would otherwise double every callback.
+ */
+NJFN(nokia_snd_playerUpdate)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_ref event = NJ_ARG_REF(args, 1);
+
+    if (snd_event_is(event, "endOfMedia") && snd_state(vm, self) == 0) {
+        snd_set_state(vm, self, 1);
+        snd_notify(vm, self, 1);
+    }
+    return NJ_OK;
+}
+
 NJFN(nokia_snd_play)
 {
-    nj_field *f = snd_field(vm, "state");
-    if (f) {
-        nj_field_write_int(vm, NJ_THIS(args), f, 0);   /* SOUND_PLAYING */
+    nj_ref self = NJ_THIS(args);
+    nj_s4 loop = NJ_ARG_INT(args, 0);
+    nj_field *fp = snd_player_field(vm);
+    nj_ref p;
+    nj_value a[2];
+    nj_value outv;
+    nj_status st;
+
+    if (loop < 0) {
+        NJ_THROW(vm, "java/lang/IllegalArgumentException",
+                        "loop count is negative");
     }
-    snd_notify(vm, NJ_THIS(args), 0);
+    if (snd_state(vm, self) == 3) {
+        return NJ_OK;
+    }
+    st = snd_ensure_player(vm, self);
+    if (st != NJ_OK) {
+        if (nj_has_exception(vm)) {
+            nj_clear_exception(vm);
+        }
+        return NJ_OK;
+    }
+    p = fp ? nj_field_read_ref(vm, self, fp) : NULL;
+    if (!p) {
+        return NJ_OK;
+    }
+    if (snd_state(vm, self) == 0) {
+        (void)nj_call(vm, p, NJ_C_PLAYER, "stop", "()V", NULL, NULL);
+        if (nj_has_exception(vm)) {
+            nj_clear_exception(vm);
+        }
+    }
+    a[0].i = (loop == 0) ? -1 : loop;
+    st = nj_call(vm, p, NJ_C_PLAYER, "setLoopCount", "(I)V", a, NULL);
+    if (st != NJ_OK) {
+        return st;
+    }
+    a[0].j = 0;
+    st = nj_call(vm, p, NJ_C_PLAYER, "setMediaTime", "(J)J", a, &outv);
+    if (st != NJ_OK) {
+        return st;
+    }
+    st = nj_call(vm, p, NJ_C_PLAYER, "start", "()V", NULL, NULL);
+    if (st != NJ_OK) {
+        return st;
+    }
+    snd_set_state(vm, self, 0);
+    snd_apply_volume(vm, self);
+    snd_notify(vm, self, 0);
     return NJ_OK;
 }
 
@@ -552,11 +1530,22 @@ NJFN(nokia_snd_setListener)
 
 NJFN(nokia_snd_stop)
 {
-    nj_field *f = snd_field(vm, "state");
-    if (f) {
-        nj_field_write_int(vm, NJ_THIS(args), f, 1);   /* SOUND_STOPPED */
+    nj_ref self = NJ_THIS(args);
+    nj_field *fp = snd_player_field(vm);
+    nj_ref p;
+
+    if (snd_state(vm, self) != 0) {
+        return NJ_OK;
     }
-    snd_notify(vm, NJ_THIS(args), 1);
+    p = fp ? nj_field_read_ref(vm, self, fp) : NULL;
+    if (p) {
+        (void)nj_call(vm, p, NJ_C_PLAYER, "stop", "()V", NULL, NULL);
+        if (nj_has_exception(vm)) {
+            nj_clear_exception(vm);
+        }
+    }
+    snd_set_state(vm, self, 1);
+    snd_notify(vm, self, 1);
     return NJ_OK;
 }
 
@@ -566,6 +1555,7 @@ NJFN(nokia_snd_setGain)
     if (f) {
         nj_field_write_int(vm, NJ_THIS(args), f, NJ_ARG_INT(args, 0));
     }
+    snd_apply_volume(vm, NJ_THIS(args));
     return NJ_OK;
 }
 
@@ -584,16 +1574,45 @@ NJFN(nokia_snd_getState)
  */
 NJFN(nokia_snd_resume)
 {
-    nj_field *f = snd_field(vm, "state");
-    nj_s4 st = f ? nj_field_read_int(vm, NJ_THIS(args), f) : 0;
+    nj_ref self = NJ_THIS(args);
+    nj_field *fp = snd_player_field(vm);
+    nj_ref p;
+    nj_status st;
 
-    if (st == 0) {                  /* SOUND_PLAYING */
+    if (snd_state(vm, self) == 0 || snd_state(vm, self) == 3) {
         return NJ_OK;
     }
-    if (f) {
-        nj_field_write_int(vm, NJ_THIS(args), f, 0);   /* SOUND_PLAYING */
+    st = snd_ensure_player(vm, self);
+    if (st != NJ_OK) {
+        if (nj_has_exception(vm)) {
+            nj_clear_exception(vm);
+        }
+        return NJ_OK;
     }
-    snd_notify(vm, NJ_THIS(args), 0);
+    p = fp ? nj_field_read_ref(vm, self, fp) : NULL;
+    if (!p) {
+        return NJ_OK;
+    }
+    st = nj_call(vm, p, NJ_C_PLAYER, "start", "()V", NULL, NULL);
+    if (st != NJ_OK) {
+        return st;
+    }
+    snd_set_state(vm, self, 0);
+    snd_apply_volume(vm, self);
+    snd_notify(vm, self, 0);
+    return NJ_OK;
+}
+
+NJFN(nokia_snd_release)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_field *fd = snd_data_field(vm);
+
+    snd_close_player(vm, self);
+    if (fd) {
+        nj_field_write_ref(vm, self, fd, NULL);
+    }
+    snd_set_state(vm, self, 3);
     return NJ_OK;
 }
 
@@ -704,6 +1723,8 @@ static const nj_builtin_field sound_fields[] = {
     { "state", "I", 0 },
     { "gain",  "I", 0 },
     { "_listener", "L" NJ_C_SLISTEN ";", 0 },
+    { "_nj_data",   "[B", 0 },
+    { "_nj_player", "L" NJ_C_PLAYER ";", 0 },
     { "FORMAT_TONE",   "I", NJ_ACC_STATIC | NJ_ACC_FINAL },
     { "FORMAT_WAV",    "I", NJ_ACC_STATIC | NJ_ACC_FINAL },
     { "SOUND_STOPPED", "I", NJ_ACC_STATIC | NJ_ACC_FINAL },
@@ -758,6 +1779,8 @@ static const nj_builtin_method sound_methods[] = {
      * listener itself: the interface has to exist or that class cannot
      * even be loaded. */
     M("setSoundListener", "(L" NJ_C_SLISTEN ";)V", 0),
+    M("playerUpdate",
+      "(L" NJ_C_PLAYER ";Ljava/lang/String;Ljava/lang/Object;)V", 0),
     M("release",       "()V",   0)
 };
 
@@ -3034,10 +4057,13 @@ const nj_native_entry nj_lib_nokia_table[] = {
     { NJ_C_FSELECT, "launch", "(IIZ)[L" NJ_C_FSDETAIL ";",
       nokia_fselect_launch },
     { NJ_C_FSDETAIL, "<init>",  "()V", nokia_fsd_init },
-    { NJ_C_SOUND, "<init>",  "(IJ)V", nokia_snd_init },
-    { NJ_C_SOUND, "<init>",  "([BI)V", nokia_snd_init },
-    { NJ_C_SOUND, "init",    "(IJ)V", nokia_snd_init },
-    { NJ_C_SOUND, "init",    "([BI)V", nokia_snd_init },
+    { NJ_C_SOUND, "<init>",  "(IJ)V", nokia_snd_ctor_freq },
+    { NJ_C_SOUND, "<init>",  "([BI)V", nokia_snd_ctor_data },
+    { NJ_C_SOUND, "init",    "(IJ)V", nokia_snd_init_freq },
+    { NJ_C_SOUND, "init",    "([BI)V", nokia_snd_init_data },
+    { NJ_C_SOUND, "playerUpdate",
+      "(L" NJ_C_PLAYER ";Ljava/lang/String;Ljava/lang/Object;)V",
+      nokia_snd_playerUpdate },
     { NJ_C_SOUND, "setSoundListener",
       "(L" NJ_C_SLISTEN ";)V", nokia_snd_setListener },
     { NJ_C_SOUND, "play",    "(I)V",  nokia_snd_play },
@@ -3049,7 +4075,7 @@ const nj_native_entry nj_lib_nokia_table[] = {
     { NJ_C_SOUND, "getConcurrentSoundCount", "(I)I", nokia_snd_concurrent },
     { NJ_C_SOUND, "getSupportedFormats",     "()[I", nokia_snd_formats },
     { NJ_C_SOUND, "convertFreqToNote",       "(I)I", nokia_snd_freq_to_note },
-    { NJ_C_SOUND, "release", "()V",   nokia_snd_stop },
+    { NJ_C_SOUND, "release", "()V",   nokia_snd_release },
     { NJ_C_FSDETAIL, "getUrl",  "()Ljava/lang/String;", nokia_fsd_getUrl },
     { NJ_C_FSDETAIL, "getName", "()Ljava/lang/String;", nokia_fsd_getName },
     { NJ_C_DUTILS, "createImage", "(II)" NJ_DU_IMAGE_DESC,

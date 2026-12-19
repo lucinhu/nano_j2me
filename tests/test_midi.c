@@ -1372,7 +1372,12 @@ int main(void)
      * than that and the buffer for one of those fits no heap we run on.
      */
     {
-        static nj_u1 got[65536];
+        /*
+         * Room for the whole phrase at the transported sample rate; the
+         * stereo pass needs four bytes per frame and this buffer used to be
+         * sized against a 22.05 kHz build.
+         */
+        static nj_u1 got[NJ_MIDI_RATE * 4u];
         static nj_u1 chunk[4096];
         static const nj_u4 sizes[5] = { 1u, 7u, 64u, 512u, 4096u };
         static const nj_u1 left[] = { 0xB0, 10, 0 };        /* CC10 = 0, hard left */
