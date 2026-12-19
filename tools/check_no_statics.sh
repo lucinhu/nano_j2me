@@ -18,8 +18,8 @@
 # read-only once relocation is done (it lives in the RELRO segment).  nm
 # reports those symbols with the same letters as genuine .data, so a
 # letter-based check produces false positives.  This script resolves each
-# symbol's section index instead, and only .data/.bss/.sdata/.sbss count as
-# mutable state.
+# symbol's section index instead. Include data subsections, common symbols,
+# and thread-local storage in the writable-state check.
 #
 # Usage:
 #   tools/check_no_statics.sh            # builds the objects itself
@@ -30,7 +30,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CC="${CC:-cc}"
 
-for tool in readelf nm; do
+for tool in readelf awk; do
     command -v "$tool" >/dev/null 2>&1 || {
         echo "SKIP: $tool not available" >&2
         exit 0
@@ -59,6 +59,58 @@ else
     while IFS= read -r f; do SRCS+=("$f"); done < <(
         find "$ROOT/src" -name '*.c' 2>/dev/null | sort)
     OBJS=()
+    # Independent compiles dominate this check. Use bounded batches and
+    # collect results in source order, including any missing platform SDKs.
+    jobs=${NJ_STATICS_JOBS:-4}
+    if ! [[ $jobs =~ ^[1-9][0-9]*$ ]]; then
+        echo "NJ_STATICS_JOBS must be a positive integer" >&2
+        exit 2
+    fi
+    compile_source() {
+        local s="$1" rel="$2" o="$3"
+        # Compile optional backends with the feature their public API requires.
+        # This only selects the object inspected here; it does not change builds.
+        local SOURCE_CFLAGS=()
+        case "$rel" in
+        src/port/gles2/nj_gfx_gles2.c) SOURCE_CFLAGS+=(-DNJ_ENABLE_GFX_ACCEL=1) ;;
+        esac
+        # LC_ALL=C so the diagnostic we match on below is not localised.
+        if ! LC_ALL=C "$CC" -std=c99 -O2 -I"$ROOT/include" -I"$ROOT/src/core" \
+                   "${EXTRA_CFLAGS[@]}" "${SOURCE_CFLAGS[@]}" \
+                   -c "$s" -o "$o" 2>"$o.err"; then
+            # A port's own source legitimately needs its platform SDK
+            # (SDL.h, esp_log.h, jni.h).  The gate is about the runtime, so
+            # skip those rather than failing on a header this machine does not
+            # have - but say so, so a genuine compile error cannot hide here.
+            if grep -qE "No such file or directory|fatal error: .*\.h:" "$o.err"; then
+                return 77
+            fi
+            echo "FAIL: cannot compile $rel" >&2
+            cat "$o.err" >&2
+            return 2
+        fi
+        return 0
+    }
+
+    pids=()
+    files=()
+    objects=()
+    collect_batch() {
+        local i rc
+        for i in "${!pids[@]}"; do
+            wait "${pids[i]}"
+            rc=$?
+            case "$rc" in
+                0) OBJS+=("${objects[i]}") ;;
+                77) SKIPPED+=("${files[i]} (needs its platform SDK)") ;;
+                *) exit 2 ;;
+            esac
+        done
+        pids=()
+        files=()
+        objects=()
+    }
+
     for s in "${SRCS[@]}"; do
         rel="${s#"$ROOT"/}"
         # THE ONE EXEMPTION, and it is the ABI's, not the runtime's: libretro
@@ -79,57 +131,47 @@ else
             SKIPPED+=("$rel (Emscripten export ABI: process-global runner)")
             continue ;;
         esac
-        o="$TMP/$(echo "$rel" | tr '/' '_').o"
-        # Compile optional backends with the feature their public API requires.
-        # This only selects the object inspected here; it does not change builds.
-        SOURCE_CFLAGS=()
-        case "$rel" in
-        src/port/gles2/nj_gfx_gles2.c) SOURCE_CFLAGS+=(-DNJ_ENABLE_GFX_ACCEL=1) ;;
-        esac
-        # LC_ALL=C so the diagnostic we match on below is not localised.
-        if ! LC_ALL=C "$CC" -std=c99 -O2 -I"$ROOT/include" -I"$ROOT/src/core" \
-                   "${EXTRA_CFLAGS[@]}" "${SOURCE_CFLAGS[@]}" \
-                   -c "$s" -o "$o" 2>"$TMP/err"; then
-            # A port's own source legitimately needs its platform SDK
-            # (SDL.h, esp_log.h, jni.h).  The gate is about the runtime, so
-            # skip those rather than failing on a header this machine does not
-            # have - but say so, so a genuine compile error cannot hide here.
-            if grep -qE "No such file or directory|fatal error: .*\.h:" "$TMP/err"; then
-                SKIPPED+=("$rel (needs its platform SDK)")
-                continue
-            fi
-            echo "FAIL: cannot compile $rel" >&2
-            cat "$TMP/err" >&2
-            exit 2
-        fi
-        OBJS+=("$o")
+        o="$TMP/${rel//\//_}.o"
+        compile_source "$s" "$rel" "$o" &
+        pids+=("$!")
+        files+=("$rel")
+        objects+=("$o")
+        if (( ${#pids[@]} >= jobs )); then collect_batch; fi
     done
+    collect_batch
 fi
 
-# Section names that mean "mutable global state".
-MUTABLE_RE='^\.(data|bss|sbss|sdata)$'
-
+# Join section indices to symbols in a single readelf pass per object. A
+# separate shell pipeline per symbol can take minutes on large font objects.
 BAD=""
 RELRO=0
 TOTAL=0
-
 for o in "${OBJS[@]}"; do
-    sections="$(readelf -SW "$o" 2>/dev/null |
-        sed -n 's/^ *\[ *\([0-9]*\)\] *\([^ ]*\).*/\1 \2/p')"
-    [ -z "$sections" ] && continue
-
-    while read -r idx name; do
-        [ -z "${idx:-}" ] && continue
-        sec="$(printf '%s\n' "$sections" | awk -v i="$idx" '$1 == i { print $2; exit }')"
-        if [ "$sec" = ".data.rel.ro" ]; then
-            RELRO=$((RELRO + 1))
-            continue
+    if ! LC_ALL=C readelf -SWs "$o" | awk '
+        /^ *\[ *[0-9]+\]/ {
+            sub(/^ *\[ */, "")
+            sub(/\]/, "")
+            sections[$1] = $2
+            next
+        }
+        $4 == "OBJECT" || $4 == "FUNC" || $4 == "TLS" {
+            sec = sections[$7]
+            if (sec ~ /^\.data\.rel\.ro(\.|$)/) relro++
+            else if (sec ~ /^\.(data|bss|sbss|sdata|tbss|tdata)(\.|$)/ || $7 == "COM")
+                print $8, "is in", ($7 == "COM" ? "COMMON" : sec)
+        }
+        END { print relro + 0 }
+    ' > "$TMP/symbols"; then
+        echo "FAIL: cannot inspect $o" >&2
+        exit 2
+    fi
+    while IFS= read -r line; do
+        if [[ $line =~ ^[0-9]+$ ]]; then
+            RELRO=$((RELRO + line))
+        else
+            BAD+="${o##*/}: $line"$'\n'
         fi
-        if printf '%s' "$sec" | grep -qE "$MUTABLE_RE"; then
-            BAD="${BAD}$(basename "$o"): $name is in $sec"$'\n'
-        fi
-    done < <(readelf -sW "$o" 2>/dev/null |
-             awk '$4 == "OBJECT" || $4 == "FUNC" { print $7, $8 }')
+    done < "$TMP/symbols"
     TOTAL=$((TOTAL + 1))
 done
 
