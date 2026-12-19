@@ -395,6 +395,58 @@ static void destroy(target *t)
         if (active[i] == t)
             active[i] = NULL;
 }
+/* Disabling alpha writes on an opaque background preserves the result
+ * and forces the general shader. Compare every byte against the dedicated
+ * nearest/linear loops, including transparent fragments that write depth. */
+static void gouraud_textures(int format)
+{
+    target t, r;
+    target *both[] = {&t, &r};
+    nj_u4 background = replica(pack(0xff355b83u));
+    const nj_u1 rgba[] = {250, 17, 81, 255, 55, 127, 193, 90,
+                          117, 251, 73, 35, 5, 63, 225, 210};
+    for (int i = 0; i < 2; ++i) {
+        target *c = both[i];
+        nj_value a[3];
+        init(c, format);
+        nj_ref va = nj_root(c->vm, nj_object_new(c->vm, C("VertexArray")));
+        nj_ref data = nj_root(c->vm, nj_array_new(c->vm, "B", sizeof(rgba)));
+        CHECK(va && data);
+        memcpy(nj_array_data(data), rgba, sizeof(rgba));
+        a[0].i = 4; a[1].i = 4; a[2].i = 1;
+        CHECK(nj_call_special(c->vm, va, C("VertexArray"), "<init>", "(III)V", a, NULL) == NJ_OK);
+        a[0].i = 0; a[1].i = 4; a[2].r = data;
+        call(c, va, C("VertexArray"), "set", "(II[B)V", a);
+        a[0].r = va;
+        call(c, c->vb, C("VertexBuffer"), "setColors", "(L" C("VertexArray") ";)V", a);
+        integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", 227);
+        integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", 64);
+        integer(c, c->cm, C("CompositingMode"), "setAlphaWriteEnable", "(Z)V", !i);
+        integer(c, c->bg, C("Background"), "setColorClearEnable", "(Z)V", 0);
+        texture(c, 0x00c15329u, 0xc1348159u);
+        ((nj_s2 *)nj_array_data(c->positions))[11] = -6;
+    }
+    for (int mode = 0; mode < 3; ++mode) {
+        for (int i = 0; i < 2; ++i) {
+            target *c = both[i];
+            nj_value a[2];
+            a[0].i = 208; a[1].i = mode == 2 ? 209 : 208;
+            call(c, c->tex, C("Texture2D"), "setFiltering", "(II)V", a);
+            a[0].i = mode == 1 ? 241 : 240; a[1].i = 240;
+            call(c, c->tex, C("Texture2D"), "setWrapping", "(II)V", a);
+            fill(c, background);
+            clear(c);
+            render(c);
+        }
+        compare(&t, &r);
+        CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
+        CHECK(pixel(&t, 30, 160) == background && depth(&t)[160 * W + 30] != 0);
+        CHECK(pixel(&t, 160, 160) != background);
+    }
+    destroy(&t);
+    destroy(&r);
+}
+
 static void cases(int format)
 {
     target t, r;
@@ -641,6 +693,7 @@ static void cases(int format)
     guards(&r);
     destroy(&t);
     destroy(&r);
+    if (format != NJ_PIXFMT_RGB888) gouraud_textures(format);
     printf("PASS native M3G target format=%d: texture, depth, blend modes, alpha test, "
            "translated/empty clip, viewport and padded stride\n",
            format);
