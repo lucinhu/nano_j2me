@@ -52,7 +52,7 @@ paragraph predates the final release and is kept for history.
 | Open PR record: `libretro-super` | [PR-libretro-super.md](libretro/upstream/PR-libretro-super.md) | current title, branch head, body and checklist for the `.info` PR |
 | Open PR record: `libretro/docs` | [PR-libretro-docs.md](libretro/upstream/PR-libretro-docs.md) | current title, branch head, body and checklist for the library-page PR |
 | CI template simulation | [tools/simulate_ci_builds.sh](../tools/simulate_ci_builds.sh) | local pre-submission check that the Linux/Windows/Android template command shapes build and place artifacts where the templates collect them |
-| Bundle validator | [tools/check_libretro_submission_bundle.sh](../tools/check_libretro_submission_bundle.sh) | one command that re-checks the whole local bundle offline: `.info` byte-identity (source/bundle/release tree), the two exact-index patches, the docs page front matter, and optionally clean-clone apply + `mkdocs build`; also registered as the `check_libretro_submission_bundle` CTest case |
+| Bundle validator | [tools/check_libretro_submission_bundle.sh](../tools/check_libretro_submission_bundle.sh) | one command that re-checks the whole local bundle offline: `.info` byte-identity (source to new packages, snapshots to submitted patches), the two exact-index patches, the docs page front matter, and optionally clean-clone apply + `mkdocs build`; also registered as the `check_libretro_submission_bundle` CTest case |
 | Local build/user guide | [LIBRETRO.md](LIBRETRO.md) | project documentation |
 | Liberation font notice | [Liberation-Fonts-OFL.txt](licenses/Liberation-Fonts-OFL.txt) | accompany source and binary packages using the Latin font tables |
 | Source Han font notice | [source-han-sans-OFL.txt](licenses/source-han-sans-OFL.txt) | accompany source and binary packages using the CJK font tables |
@@ -2390,6 +2390,11 @@ Both upstream PRs remain open; neither has been merged or accepted.
 
 ## Upstream status (2026-12-20)
 
+The [current manual](libretro/nano_j2me.md) and source info file now include
+JAD and device options. The [upstream snapshots](libretro/upstream/) still
+describe the released core. Refresh the upstream page and the info PR when
+the first JAD-capable packages ship. Older builds accept only JARs.
+
 * [Docs #1239](https://github.com/libretro/docs/pull/1239) merged in
   [0707866c](https://github.com/libretro/docs/commit/0707866ce1922587d1df195ce975e5f12beea24b).
   Both PR workflows ([Build Docs](https://github.com/libretro/docs/actions/runs/49992834080)
@@ -2401,7 +2406,7 @@ Both upstream PRs remain open; neither has been merged or accepted.
 * [libretro-super #2204](https://github.com/libretro/libretro-super/pull/2204)
   remains open and mergeable at `c79b6434`. The single-file patch applies to
   master `c1bf9485`. The PR description links the published docs and asks
-  about buildbot registration. The source and proposed info files match.
+  about buildbot registration. The proposed info file matches the source at `2a72740f`.
   In the [v0.5.68 archive](https://github.com/lucinhu/nano_j2me/releases/tag/v0.5.68)
   all eight copies differ from the PR only in the wording of `notes` about frontend rewind.
   Run the strict `--dist` check on newly built packages before release.

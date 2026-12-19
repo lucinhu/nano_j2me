@@ -32,10 +32,9 @@
  *       - an event queue the frontend fills and the runtime's input_poll()
  *         drains.
  *
- * What is deliberately not emulated: the handset shell, JAD files (the JAR's
- * manifest names the MIDlet), network and Bluetooth (leave HttpConnection
- * refused by name rather than pretending) and MIDI-to-GM handoff (the runtime
- * renders MIDI itself into the same PCM path).  Save states are supported:
+ * Local JAD files can name a sibling JAR. Sensors and the optional desktop
+ * transports are opt-in. The runtime renders MIDI into the PCM path.
+ * Save states are supported for sessions without external transports:
  * the frontend asks from its own thread, so retro_serialize() hands a request
  * to the VM thread - only the thread that owns the VM may take a snapshot -
  * and waits for it to reach a frame boundary (see "Save states" below).
@@ -47,6 +46,7 @@
 #  define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -68,7 +68,15 @@
 #include "libretro.h"
 #include "nj2me/nj.h"
 #include "nj2me/nj_inflate.h"
+#include "nj2me/nj_zip.h"
 #include "../posix/nj_posix_dir.h"
+#if NJ_HAVE_POSIX_NETWORK
+#  include "../posix/nj_posix_network.h"
+#endif
+#if NJ_HAVE_BLUEZ
+#  define LR_BT_SLOTS 8
+typedef struct { int adapter, fd[LR_BT_SLOTS]; } lr_bluez;
+#endif
 
 #ifndef NJ_LIBRETRO_HW
 #  define NJ_LIBRETRO_HW 0
@@ -257,7 +265,7 @@ static int lr_thread_equal(lr_thread_id a, lr_thread_id b) { return pthread_equa
 #define LR_EVENT_QUEUE     512
 #define LR_PATH_MAX        4096
 #define LR_TONE_AMPLITUDE  6000
-#define LR_MAX_OPTIONS     16
+#define LR_SENSORS          3
 #define LR_MAX_VALUES      32
 #define LR_TEXT_INPUT_MAX  512
 
@@ -361,6 +369,8 @@ typedef struct nj_lr {
     char          game_path[LR_PATH_MAX];
     unsigned char *jar;
     size_t         jar_size;
+    char          *jad;
+    nj_u4          jad_size;
     char           stem[128];
     int            loaded;
     int            dev_retry; /* one load retried with the Nokia profile */
@@ -391,10 +401,21 @@ typedef struct nj_lr {
     int                      rumble_sent;
     int                      fastforward;   /* frontend fast-forward */
     int                      deterministic; /* fixed timestep + virtual clock */
-    int                      rumble_logs;   /* diagnostic: logged requests */
+    enum retro_rumble_effect rumble_motor;
+    uint16_t                 rumble_strength;
+    uint64_t                 rumble_sent_until;
+    struct retro_sensor_interface sensors;
+    unsigned sensor_mask, sensor_valid;
+    double sensor_sample[LR_SENSORS][3];
+    int external_io;
+#if NJ_HAVE_POSIX_NETWORK
+    nj_posix_network network;
+#endif
+#if NJ_HAVE_BLUEZ
+    lr_bluez radio;
+#endif
     uint64_t                 rumble_deadline_ms;
     int                      rumble_warned;
-    int                      vibe_fallback; /* logged the Android fallback */
 
     /* ---- cheat codes ----
      * The patches themselves live in the VM's cheat table (nj_cheat.c), which
@@ -943,7 +964,7 @@ static void lr_mkdir_p(const char *path)
     lr_mkdir(tmp);
 }
 
-static int lr_read_file(const char *path, unsigned char **out, size_t *out_size)
+static int lr_read_file(const char *path, unsigned char **out, size_t *out_size, long limit)
 {
     FILE *f;
     long size;
@@ -956,7 +977,7 @@ static int lr_read_file(const char *path, unsigned char **out, size_t *out_size)
     if (!f) return 0;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
     size = ftell(f);
-    if (size <= 0 || size > (long)(64 * 1024 * 1024)) { fclose(f); return 0; }
+    if (size <= 0 || size > limit) { fclose(f); return 0; }
     if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return 0; }
     buf = (unsigned char *)malloc((size_t)size);
     if (!buf) { fclose(f); return 0; }
@@ -970,6 +991,8 @@ static int lr_read_file(const char *path, unsigned char **out, size_t *out_size)
     *out_size = (size_t)size;
     return 1;
 }
+
+#include "content.inc"
 
 /* ------------------------------------------------------------------ */
 /* Core options                                                       */
@@ -1022,8 +1045,10 @@ static const lr_opt_value lr_heap_values[] = {
  * The heap is one arena the runtime allocates and clears when the MIDlet
  * starts, so "automatic" means a fraction of the host's RAM rather than one of
  * the fixed sizes: one sixteenth, floored at 32 MB (below that a 3D title dies
- * in its own loader) and capped at 128 MB (above that a single MIDlet only
- * holds memory the rest of the machine could use), on the same 8 MB grid the
+ * in its own loader) and capped at 64 MB. Larger arenas force a large
+ * fixed state buffer even for tiny games. RetroArch 1.22.2 did not restore
+ * the 128 MB compressed auto-state in testing. Explicit 128 MB remains
+ * available for demanding games and older states. Use the same 8 MB grid the
  * fixed values use.  The JSR 184 and video titles in the corpus are the reason
  * the floor is not lower.  Hosts that cannot report RAM get the floor.
  */
@@ -1055,8 +1080,8 @@ static int lr_auto_heap_mb(void)
     if (heap < 32) {
         heap = 32;
     }
-    if (heap > 128) {
-        heap = 128;
+    if (heap > 64) {
+        heap = 64;
     }
     return (int)(heap & ~7L);
 }
@@ -1065,6 +1090,15 @@ static const lr_opt_value lr_switch_values[] = {
     { "enabled",  "Enabled"  },
     { "disabled", "Disabled" },
     { NULL, NULL }
+};
+
+static const lr_opt_value lr_opt_in[] = {
+    { "disabled", "Disabled" }, { "enabled", "Enabled" }, { NULL, NULL }
+};
+
+static const lr_opt_value lr_rumble_values[] = {
+    { "auto", "Automatic" }, { "half", "Half strength" },
+    { "strong", "Strong motor" }, { "disabled", "Disabled" }, { NULL, NULL }
 };
 
 static const lr_opt_value lr_font_values[] = {
@@ -1222,7 +1256,7 @@ static const lr_option_meta lr_options[] = {
       "system", "auto", lr_locale_values },
     { "nano_j2me_heap", "Java heap",
       "Size of the Java heap a MIDlet gets. Auto is a sixteenth of the host's "
-      "RAM, 32-128 MB. Needs a content reload.",
+      "RAM, 32-64 MB. Needs a content reload.",
       "system", "auto", lr_heap_values },
     { "nano_j2me_fps", "Frame rate limit",
       "Caps how fast the MIDlet's frames are presented. Old J2ME handsets ran "
@@ -1246,6 +1280,22 @@ static const lr_option_meta lr_options[] = {
     { "nano_j2me_sound", "Audio output",
       "Sample and tone audio from the MIDlet.", "audio", "enabled",
       lr_switch_values },
+    { "nano_j2me_rumble", "Vibration (restart required)",
+      "Automatic tries the weak motor first, then the strong motor.",
+      "input", "auto", lr_rumble_values },
+    { "nano_j2me_sensors", "Device sensors (restart required)",
+      "Expose supported acceleration, gyroscope and light sensors to the game.",
+      "input", "disabled", lr_opt_in },
+#if NJ_HAVE_POSIX_NETWORK
+    { "nano_j2me_network", "Network access (restart required)",
+      "Allow trusted games to use HTTP, HTTPS and TCP. Disables save states and rewind.",
+      "system", "disabled", lr_opt_in },
+#endif
+#if NJ_HAVE_BLUEZ
+    { "nano_j2me_bluetooth", "Bluetooth access (restart required)",
+      "Allow trusted games to use Linux Bluetooth serial clients. Disables save states and rewind.",
+      "system", "disabled", lr_opt_in },
+#endif
     { "nano_j2me_pointer", "Touchscreen pointer",
       "Map the frontend's pointer to the MIDlet's canvas.", "input", "enabled",
       lr_switch_values },
@@ -1264,7 +1314,7 @@ static const lr_option_meta lr_options[] = {
 static struct retro_core_option_v2_definition lr_v2_definitions[LR_OPTION_COUNT + 1];
 static struct retro_core_options_v2              lr_v2_options;
 static char                                      lr_legacy_buf[LR_OPTION_COUNT][2048];
-static const char                               *lr_legacy_variables[LR_OPTION_COUNT + 1];
+static struct retro_variable lr_legacy_variables[LR_OPTION_COUNT + 1];
 static int                                       lr_options_ready;
 
 static const struct retro_core_option_v2_category lr_v2_categories[] = {
@@ -1301,24 +1351,22 @@ static void lr_build_option_definitions(void)
             d->values[j].label = NULL;
         }
 
-        /* Deprecated string form: "key; Label; value1|value2|..." */
-        {
-            size_t n = 0;
-            int wrote = snprintf(lr_legacy_buf[i], sizeof lr_legacy_buf[i],
-                                 "%s; %s;", m->key, m->desc);
-            if (wrote > 0) n = (size_t)wrote;
-            for (j = 0; m->values[j].value && j < LR_MAX_VALUES; j++) {
-                int w = snprintf(lr_legacy_buf[i] + n,
-                                 sizeof lr_legacy_buf[i] - n, "%s%s",
-                                 j ? "|" : "", m->values[j].value);
-                if (w < 0 || (size_t)w >= sizeof lr_legacy_buf[i] - n) break;
-                n += (size_t)w;
-            }
-            lr_legacy_variables[i] = lr_legacy_buf[i];
+        /* Legacy frontends use key/value pairs. The first choice is the
+         * default, so emit it first even when V2 lists it elsewhere. */
+        size_t n = (size_t)snprintf(lr_legacy_buf[i], sizeof lr_legacy_buf[i],
+                                   "%s; %s", m->desc, m->def);
+        for (j = 0; j < LR_MAX_VALUES && m->values[j].value; ++j) {
+            if (!strcmp(m->values[j].value, m->def)) continue;
+            if (n >= sizeof lr_legacy_buf[i]) break;
+            int w = snprintf(lr_legacy_buf[i] + n, sizeof lr_legacy_buf[i] - n,
+                             "|%s", m->values[j].value);
+            if (w < 0) break;
+            n += (size_t)w;
         }
+        lr_legacy_variables[i].key = m->key;
+        lr_legacy_variables[i].value = lr_legacy_buf[i];
     }
     lr_v2_definitions[LR_OPTION_COUNT].key = NULL;
-    lr_legacy_variables[LR_OPTION_COUNT] = NULL;
 
     lr_v2_options.categories  =
         (struct retro_core_option_v2_category *)lr_v2_categories;
@@ -1368,11 +1416,11 @@ static void lr_register_environment(nj_lr *s)
         }
     }
 
-    if (s->environ_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version)) {
-        if (version >= 2 && s->environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2,
-                                          &lr_v2_options)) {
-            return;
-        }
+    if (s->environ_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) &&
+        version >= 2) {
+        /* A false return means no categories. The options still registered. */
+        (void)s->environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &lr_v2_options);
+        return;
     }
     (void)s->environ_cb(RETRO_ENVIRONMENT_SET_VARIABLES,
                         (void *)lr_legacy_variables);
@@ -1561,7 +1609,7 @@ static int lr_try_font(nj_lr *s, const char *path)
 {
     unsigned char *data;
     size_t size;
-    if (!lr_read_file(path, &data, &size)) return 0;
+    if (!lr_read_file(path, &data, &size, 64L * 1024 * 1024)) return 0;
     if (!nj_vm_use_font_data(s->vm, data, (nj_u4)size)) {
         lr_log(s, RETRO_LOG_WARN, "font: unsupported or invalid TrueType font: %s", path);
         free(data);
@@ -2496,11 +2544,6 @@ static void lr_vibe_android(int on, int ms) { (void)on; (void)ms; }
 static void lr_port_vibrate(void *ud, int ms)
 {
     nj_lr *s = (nj_lr *)ud;
-    if (s && ms > 0 && s->rumble_logs < 8) {
-        s->rumble_logs++;
-        lr_log(s, RETRO_LOG_INFO, "MIDlet vibrate(%d ms)", ms);
-    }
-
     if (!s || !s->sync_ready) return;
     if (ms < 0) ms = 0;
 
@@ -2510,63 +2553,40 @@ static void lr_port_vibrate(void *ud, int ms)
     lr_mutex_unlock(&s->lock);
 }
 
-/* One weak-motor channel is the honest mapping: the MIDlet asks for "buzz for
- * N ms" and cannot address a second motor.  Strength is full while active. */
+/* Only the frontend thread touches motors or Android's vibrator. */
 static void lr_service_rumble(nj_lr *s)
 {
-    uint64_t now;
-    uint64_t left;
+    uint64_t now = lr_real_ms(), deadline;
     int want;
-
-    if (!s->rumble_cb) {
-        if (!lr_vibe_init()) {
-            if (!s->vibe_fallback) {
-                s->vibe_fallback = 1;
-                lr_log(s, RETRO_LOG_INFO,
-                       "no rumble interface and no Android vibrator (step %d); "
-                       "vibration requests are ignored",
-                       lr_vibe_step);
+    if (!s->rumble_strength) return;
+    lr_mutex_lock(&s->lock);
+    deadline = s->rumble_deadline_ms;
+    if (now >= deadline) s->rumble_active = 0;
+    want = s->rumble_active;
+    lr_mutex_unlock(&s->lock);
+    if (s->rumble_cb) {
+        if (want == s->rumble_sent) return;
+        if (!s->rumble_cb(0, s->rumble_motor, want ? s->rumble_strength : 0)) {
+            if (!want) return; /* retry stop on the next frame and unload */
+            if (s->rumble_motor != RETRO_RUMBLE_WEAK ||
+                !s->rumble_cb(0, RETRO_RUMBLE_STRONG, s->rumble_strength)) {
+                if (!s->rumble_warned)
+                    lr_log(s, RETRO_LOG_INFO, "frontend rejected vibration");
+                s->rumble_warned = 1;
+                return;
             }
+            s->rumble_motor = RETRO_RUMBLE_STRONG;
+        }
+    } else {
+        if (want == s->rumble_sent && (!want || deadline == s->rumble_sent_until)) return;
+        if (!lr_vibe_init()) {
+            if (!s->rumble_warned)
+                lr_log(s, RETRO_LOG_INFO, "no vibrator available (step %d)", lr_vibe_step);
+            s->rumble_warned = 1;
             return;
         }
-        if (!s->vibe_fallback) {
-            s->vibe_fallback = 1;
-            lr_log(s, RETRO_LOG_INFO,
-                   "frontend has no rumble interface; using the Android "
-                   "vibrator directly");
-        }
-    }
-
-    now = lr_real_ms();
-    lr_mutex_lock(&s->lock);
-    if (s->rumble_active && now >= s->rumble_deadline_ms) {
-        s->rumble_active = 0;
-    }
-    want = s->rumble_active;
-    left = s->rumble_deadline_ms > now ? s->rumble_deadline_ms - now : 0;
-    lr_mutex_unlock(&s->lock);
-
-    if (want == s->rumble_sent) return;
-    if (s->rumble_logs < 16) {
-        s->rumble_logs++;
-        if (s->rumble_cb)
-            lr_log(s, RETRO_LOG_INFO, "rumble set %s",
-                   want ? "on (weak, 0xFFFF)" : "off");
-        else
-            lr_log(s, RETRO_LOG_INFO, "rumble set %s",
-                   want ? "on (android vibrator)" : "off");
-    }
-    if (!s->rumble_cb) {
-        lr_vibe_android(want, want ? (int)(left ? left : 1u) : 0);
-        s->rumble_sent = want;
-        return;
-    }
-    if (!s->rumble_cb(0, RETRO_RUMBLE_WEAK,
-                      (uint16_t)(want ? 0xFFFFu : 0u)) &&
-        want && !s->rumble_warned) {
-        lr_log(s, RETRO_LOG_WARN,
-               "the frontend rejected a rumble request; continuing without it");
-        s->rumble_warned = 1;
+        lr_vibe_android(want, want ? (int)(deadline - now) : 0);
+        s->rumble_sent_until = deadline;
     }
     s->rumble_sent = want;
 }
@@ -2575,10 +2595,12 @@ static void lr_service_rumble(nj_lr *s)
 static void lr_rumble_release(nj_lr *s)
 {
     if (s->rumble_cb && s->rumble_sent) {
-        (void)s->rumble_cb(0, RETRO_RUMBLE_WEAK, 0);
+        (void)s->rumble_cb(0, s->rumble_motor, 0);
     } else if (!s->rumble_cb && s->rumble_sent) {
         lr_vibe_android(0, 0);
     }
+    s->rumble_warned = 0;
+    s->rumble_sent_until = 0;
     s->rumble_sent = 0;
     s->rumble_active = 0;
     s->rumble_deadline_ms = 0;
@@ -2804,6 +2826,9 @@ static const char *lr_port_device_property(void *ud, const char *key)
     return NULL;                    /* honestly unknown */
 }
 
+#include "sensors.inc"
+#include "transports.inc"
+
 static void lr_port_init(nj_lr *s)
 {
     memset(&s->port, 0, sizeof s->port);
@@ -2850,7 +2875,10 @@ static void lr_port_init(nj_lr *s)
     s->port.device_property = lr_port_device_property;
     s->port.sleep_ms = lr_sleep_ms;
     s->port.idle = lr_idle;
-    s->port.vibrate = lr_port_vibrate;
+    const char *motor = lr_option(s, "nano_j2me_rumble", "auto");
+    s->rumble_motor = !strcmp(motor, "strong") ? RETRO_RUMBLE_STRONG : RETRO_RUMBLE_WEAK;
+    s->rumble_strength = !strcmp(motor, "disabled") ? 0 : !strcmp(motor, "half") ? 32768 : 65535;
+    if (s->rumble_strength) s->port.vibrate = lr_port_vibrate;
 
     if (s->sound) {
         s->port.tone_play = lr_tone_play;
@@ -2879,6 +2907,9 @@ static void lr_port_init(nj_lr *s)
      * titles that are known to pace themselves.
      */
     {
+        s->deterministic =
+            strcmp(lr_option(s, "nano_j2me_deterministic", "disabled"),
+                   "enabled") == 0;
         const char *fps = lr_option(s, "nano_j2me_fps", "30");
         int cap = fps ? atoi(fps) : 30;
         if (s->deterministic) {
@@ -2892,14 +2923,13 @@ static void lr_port_init(nj_lr *s)
         s->port.fps_cap = cap;
         lr_log(s, RETRO_LOG_INFO, "frame rate limit: %d fps%s", cap,
                cap == 0 ? " (unlimited)" : "");
-        s->deterministic =
-            strcmp(lr_option(s, "nano_j2me_deterministic", "disabled"),
-                   "enabled") == 0;
         if (s->deterministic) {
             lr_log(s, RETRO_LOG_INFO,
                    "deterministic timing: fixed 60 Hz virtual clock");
         }
     }
+    lr_sensor_init(s);
+    lr_transports_init(s);
     s->port.rms_dir = s->base_dir;
     s->port.fs_dir = s->fs_dir;
     /* FileConnection resolves sandbox URLs to host paths before these calls,
@@ -3036,7 +3066,7 @@ static int lr_apply_state(nj_lr *s, const nj_u1 *blob, nj_size size)
         return NJ_ERR_FORMAT;
     candidate = nj_vm_create(&s->port, (nj_size)s->heap_mb * 1024u * 1024u);
     if (!candidate) return NJ_ERR_NOMEM;
-    app = nj_app_open(candidate, s->jar, (nj_u4)s->jar_size);
+    app = lr_open_suite(s, candidate);
     if (!app) { nj_vm_destroy(candidate); return NJ_ERR_FORMAT; }
     if (s->font_data && !nj_vm_use_font_data(candidate, s->font_data,
                                            (nj_u4)s->font_size)) {
@@ -3148,9 +3178,6 @@ static void lr_serve_state_request(nj_lr *s)
     s->req_done = 1;
     lr_cond_broadcast(&s->cond);
     lr_mutex_unlock(&s->lock);
-    /* A successful load replaced the VM, so the frontend's cached arena
-     * descriptor is stale and must be republished. */
-    if (kind == LR_REQ_LOAD && rc == NJ_OK) lr_publish_memory_maps(s);
 }
 
 /* Frontend owns returned SAVE data; LOAD input is copied so a cancelled wait
@@ -3445,6 +3472,9 @@ started:
 static void lr_release_buffers(nj_lr *s)
 {
     free(s->jar);
+    free(s->jad);
+    s->jad = NULL;
+    s->jad_size = 0;
     free(s->font_data);
     s->font_data = NULL;
     s->font_size = 0;
@@ -3520,6 +3550,8 @@ static void lr_unload(nj_lr *s)
 #endif
     lr_release_buffers(s);
     lr_rumble_release(s);
+    lr_sensor_release(s);
+    lr_transports_release(s);
     free(s->sys_props);
     s->sys_props = NULL;
     s->nsys_props = 0;
@@ -3618,25 +3650,12 @@ static bool lr_load(const struct retro_game_info *info, int resetting)
     if (resetting) s->hw.requested = requested;
 #endif
 
-    if (!lr_read_file(info->path, &s->jar, &s->jar_size)) {
-        if (info->data && info->size > 0) {
-            s->jar = (unsigned char *)malloc(info->size);
-            if (s->jar) {
-                memcpy(s->jar, info->data, info->size);
-                s->jar_size = info->size;
-            }
-        }
-    }
-    if (!s->jar) {
-        lr_log(s, RETRO_LOG_ERROR, "cannot read %s",
+    if (!lr_read_content(s, info)) {
+        lr_log(s, RETRO_LOG_ERROR, "cannot load local JAR or JAD %s",
                info->path ? info->path : "(no path)");
         lr_unload(s);
         return false;
     }
-    if (info->path && info->path[0]) {
-        snprintf(s->game_path, sizeof s->game_path, "%s", info->path);
-    }
-    lr_stem_from_path(s, s->game_path[0] ? s->game_path : "game.jar");
     lr_prepare_directories(s);
 
     if (!lr_video_init(s)) {
@@ -3667,11 +3686,12 @@ static bool lr_load(const struct retro_game_info *info, int resetting)
                      2u * (nj_size)(s->fb_w * s->fb_h * s->bpp);
     s->jar_crc = nj_crc32(s->jar, (nj_u4)s->jar_size, 0);
 
-    s->app = nj_app_open(s->vm, s->jar, (nj_u4)s->jar_size);
+    if (s->jad) s->jar_crc = nj_crc32(s->jad, s->jad_size, s->jar_crc);
+    s->app = lr_open_suite(s, s->vm);
     if (!s->app) {
         lr_log(s, RETRO_LOG_ERROR,
                "not a usable MIDlet suite (bad JAR or no MIDlet-1 in the "
-               "manifest)");
+               "suite)");
         lr_unload(s);
         return false;
     }
@@ -3854,7 +3874,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info)
     memset(info, 0, sizeof *info);
     info->library_name     = "nano_j2me";
     info->library_version  = NJ_VERSION_STRING;
-    info->valid_extensions = "jar";
+    info->valid_extensions = "jar|jad";
     info->need_fullpath    = true;  /* the runtime reads the JAR in place */
     info->block_extract    = true;  /* a JAR is the content, not an archive */
 }
@@ -3943,6 +3963,7 @@ RETRO_API void retro_run(void)
         nj_vm_apply_cheats(s->vm);
         lr_mutex_unlock(&s->lock);
     }
+    lr_sensor_poll(s);
     lr_service_rumble(s);
 #if NJ_LIBRETRO_HW
     hw_active = lr_hw_begin(s);
@@ -4150,7 +4171,7 @@ RETRO_API size_t retro_serialize_size(void)
 {
     nj_lr *s = core();
 
-    if (!s->loaded || s->state_bound == 0) {
+    if (s->external_io || !s->loaded || s->state_bound == 0) {
         return 0;
     }
     /* A stable upper bound includes the VM arena and both framebuffers.
@@ -4165,7 +4186,7 @@ RETRO_API bool retro_serialize(void *data, size_t size)
     nj_u1 *blob = NULL;
     nj_size blob_size = 0;
 
-    if (!data || size < (size_t)s->state_bound || !s->loaded) {
+    if (s->external_io || !data || size < (size_t)s->state_bound || !s->loaded) {
         return false;
     }
     if (lr_request_state(s, LR_REQ_SAVE, NULL, 0, &blob, &blob_size) != NJ_OK || !blob) {
@@ -4187,10 +4208,19 @@ RETRO_API bool retro_serialize(void *data, size_t size)
 RETRO_API bool retro_unserialize(const void *data, size_t size)
 {
     nj_lr *s = core();
-    if (!s->loaded || !data || size < LR_STATE_HEADER ||
+    if (s->external_io || !s->loaded || !data || size < LR_STATE_HEADER ||
         size > (size_t)s->state_bound) return false;
-    return lr_request_state(s, LR_REQ_LOAD, data, (nj_size)size,
-                            NULL, NULL) == NJ_OK;
+    /* The frontend returns the full capacity, including unused heap
+     * padding. Queue only the bounded envelope. The VM worker validates
+     * its checksum, format, content and settings before replacing the VM. */
+    const nj_u1 *blob = (const nj_u1 *)data;
+    nj_u4 used = lr_state_u32(blob + 8);
+    if (used < LR_STATE_HEADER || used > size) return false;
+    if (lr_request_state(s, LR_REQ_LOAD, blob, used, NULL, NULL) != NJ_OK) return false;
+    /* The restored VM owns a new arena. Tell the frontend on its own
+     * thread before returning, never from the VM worker. */
+    lr_publish_memory_maps(s);
+    return true;
 }
 
 RETRO_API void retro_cheat_reset(void)

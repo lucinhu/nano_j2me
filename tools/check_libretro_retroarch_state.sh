@@ -121,6 +121,8 @@ grep -Fq '[nano_j2me] resumed from a save state' "$WORK/load.log" \
    || fail 'second launch did not report "resumed from a save state"'
 
 if [ "$FAILED" -ne 0 ]; then
+   echo '-- state and heap diagnostics --'
+   grep -Ei '\[State\]|\[nano_j2me\].*(heap|state)' "$WORK"/save.log "$WORK"/load.log || true
    echo '-- save run tail --'
    tail -n 20 "$WORK/save.log" 2>/dev/null || true
    echo '-- load run tail --'

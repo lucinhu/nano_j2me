@@ -187,10 +187,16 @@ static void app_zip_free(void *ud, void *p)
 
 nj_app *nj_app_open(nj_vm *vm, const void *data, nj_u4 size)
 {
+    return nj_app_open_with_jad(vm, data, size, NULL, 0u);
+}
+
+nj_app *nj_app_open_with_jad(nj_vm *vm, const void *data, nj_u4 size,
+                             const char *jad, nj_u4 jad_len)
+{
     nj_app *app;
     nj_zip_alloc za;
 
-    if (!vm || !data || size < 22u) {
+    if (!vm || !data || size < 22u || jad_len > 65535u || (jad_len && !jad)) {
         return NULL;
     }
     app = (nj_app *)nj_host_alloc(vm, sizeof(nj_app));
@@ -218,70 +224,74 @@ nj_app *nj_app_open(nj_vm *vm, const void *data, nj_u4 size)
         nj_zip_set_inflate(app->zip, vm->port->inflate_raw, vm->port->ud);
     }
 
-    /* ---- manifest ---- */
+    /* The descriptor is the first section searched by getAppProperty.
+     * Append the manifest after it so both launch and property lookup see
+     * the same values. An absent manifest is valid for a JAD-only entry. */
     {
         const nj_zip_entry *e = nj_zip_find(app->zip, "META-INF/MANIFEST.MF");
-        if (!e) {
-            e = nj_zip_find_ci(app->zip, "META-INF/MANIFEST.MF");
+        if (!e) e = nj_zip_find_ci(app->zip, "META-INF/MANIFEST.MF");
+        nj_u4 n = e && e->uncomp_size < 65536u ? e->uncomp_size : 0u;
+        if (n || jad_len) {
+            char *mf = (char *)nj_host_alloc(vm, n + jad_len + 2u);
+            if (!mf) {
+                nj_app_close(vm, app);
+                return NULL;
+            }
+            if (jad_len) {
+                memcpy(mf, jad, jad_len);
+                mf[jad_len++] = '\n';
+            }
+            nj_s4 got = n ? nj_zip_extract(app->zip, e, mf + jad_len, n) : 0;
+            app->manifest_len = jad_len + (got > 0 ? (nj_u4)got : 0u);
+            mf[app->manifest_len] = '\0';
+            app->manifest = mf;
         }
-        if (e && e->uncomp_size > 0u && e->uncomp_size < 65536u) {
-            char *mf = (char *)nj_host_alloc(vm, (nj_size)e->uncomp_size + 1u);
-            if (mf) {
-                nj_s4 got = nj_zip_extract(app->zip, e, mf, e->uncomp_size);
-                if (got >= 0) {
-                    char v[NJ_APP_CLASS_MAX * 2];
-                    mf[got] = '\0';
-                    /* Keep the text so getAppProperty() can answer later. */
-                    app->manifest = mf;
-                    app->manifest_len = (nj_u4)got;
-                    if (nj_manifest_get(mf, (nj_u4)got, "MIDlet-1", v,
-                                        (nj_u4)sizeof(v)) == NJ_OK) {
-                        parse_midlet_attr(app, v, 0);
-                    }
-                    if (nj_manifest_get(mf, (nj_u4)got, "MIDlet-Name", v,
-                                        (nj_u4)sizeof(v)) == NJ_OK) {
-                        trim_in_place(v);
-                        copy_str(app->jar_name, sizeof(app->jar_name), v);
-                    }
-                    if (nj_manifest_get(mf, (nj_u4)got, "MIDlet-Vendor", v,
-                                        (nj_u4)sizeof(v)) == NJ_OK) {
-                        trim_in_place(v);
-                        copy_str(app->jar_vendor, sizeof(app->jar_vendor), v);
-                    }
-                    if (nj_manifest_get(mf, (nj_u4)got, "MIDlet-Version", v,
-                                        (nj_u4)sizeof(v)) == NJ_OK) {
-                        trim_in_place(v);
-                        copy_str(app->jar_version, sizeof(app->jar_version), v);
-                    }
-                    if (nj_manifest_get(mf, (nj_u4)got, "MicroEdition-Profile", v,
-                                        (nj_u4)sizeof(v)) == NJ_OK) {
-                        trim_in_place(v);
-                        copy_str(app->profile, sizeof(app->profile), v);
-                    }
-                    if (nj_manifest_get(mf, (nj_u4)got, "MicroEdition-Configuration", v,
-                                        (nj_u4)sizeof(v)) == NJ_OK) {
-                        trim_in_place(v);
-                        copy_str(app->configuration, sizeof(app->configuration), v);
-                    }
-                    /* MIDlet-2 .. MIDlet-5 */
-                    {
-                        int k;
-                        for (k = 2; k <= 5; k++) {
-                            char key[16];
-                            key[0] = 'M'; key[1] = 'I'; key[2] = 'D';
-                            key[3] = 'l'; key[4] = 'e'; key[5] = 't';
-                            key[6] = '-';
-                            key[7] = (char)('0' + k);
-                            key[8] = '\0';
-                            if (nj_manifest_get(mf, (nj_u4)got, key, v,
-                                                (nj_u4)sizeof(v)) == NJ_OK) {
-                                parse_midlet_attr(app, v, k - 1);
-                            }
-                        }
-                    }
-                }
-                if (!app->manifest) {
-                    nj_host_free(vm, mf);
+    }
+    if (app->manifest) {
+        const char *mf = app->manifest;
+        char v[NJ_APP_CLASS_MAX * 2];
+        if (nj_manifest_get(mf, app->manifest_len, "MIDlet-1", v,
+                            (nj_u4)sizeof(v)) == NJ_OK) {
+            parse_midlet_attr(app, v, 0);
+        }
+        if (nj_manifest_get(mf, app->manifest_len, "MIDlet-Name", v,
+                            (nj_u4)sizeof(v)) == NJ_OK) {
+            trim_in_place(v);
+            copy_str(app->jar_name, sizeof(app->jar_name), v);
+        }
+        if (nj_manifest_get(mf, app->manifest_len, "MIDlet-Vendor", v,
+                            (nj_u4)sizeof(v)) == NJ_OK) {
+            trim_in_place(v);
+            copy_str(app->jar_vendor, sizeof(app->jar_vendor), v);
+        }
+        if (nj_manifest_get(mf, app->manifest_len, "MIDlet-Version", v,
+                            (nj_u4)sizeof(v)) == NJ_OK) {
+            trim_in_place(v);
+            copy_str(app->jar_version, sizeof(app->jar_version), v);
+        }
+        if (nj_manifest_get(mf, app->manifest_len, "MicroEdition-Profile", v,
+                            (nj_u4)sizeof(v)) == NJ_OK) {
+            trim_in_place(v);
+            copy_str(app->profile, sizeof(app->profile), v);
+        }
+        if (nj_manifest_get(mf, app->manifest_len, "MicroEdition-Configuration", v,
+                            (nj_u4)sizeof(v)) == NJ_OK) {
+            trim_in_place(v);
+            copy_str(app->configuration, sizeof(app->configuration), v);
+        }
+        /* MIDlet-2 .. MIDlet-5 */
+        {
+            int k;
+            for (k = 2; k <= 5; k++) {
+                char key[16];
+                key[0] = 'M'; key[1] = 'I'; key[2] = 'D';
+                key[3] = 'l'; key[4] = 'e'; key[5] = 't';
+                key[6] = '-';
+                key[7] = (char)('0' + k);
+                key[8] = '\0';
+                if (nj_manifest_get(mf, app->manifest_len, key, v,
+                                    (nj_u4)sizeof(v)) == NJ_OK) {
+                    parse_midlet_attr(app, v, k - 1);
                 }
             }
         }

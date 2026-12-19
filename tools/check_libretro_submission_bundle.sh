@@ -97,7 +97,17 @@ check_nonempty() { # check_nonempty <description> <file> [pattern]
 echo "== bundle files"
 check_nonempty "source .info exists" "$INFO"
 check_nonempty "bundle .info copy exists" "$BUNDLE_INFO"
-check "bundle .info is byte-identical to src/port/libretro/nano_j2me_libretro.info" cmp -s "$INFO" "$BUNDLE_INFO"
+# The submitted snapshot predates JAD support. Permit only these three
+# fields to differ until the next release, and check both sets of extensions.
+for name in source submitted; do
+    if [ "$name" = source ]; then file=$INFO; else file=$BUNDLE_INFO; fi
+    sed -E '/^(supported_extensions|description|notes) = /d' "$file" > "$TMP/$name.fields"
+    check_nonempty "$name .info has notes" "$file" '^notes = "..*"$'
+    check_nonempty "$name .info has a description" "$file" '^description = "..*"$'
+done
+check "stable metadata matches the submission" cmp -s "$TMP/source.fields" "$TMP/submitted.fields"
+check "released metadata accepts JAR" grep -Fxq 'supported_extensions = "jar"' "$BUNDLE_INFO"
+check "development metadata accepts JAR and JAD" grep -Fxq 'supported_extensions = "jar|jad"' "$INFO"
 INFO_SHA=$(sha256sum "$INFO" 2>/dev/null | awk '{print $1}')
 printf '     .info SHA-256: %s\n' "${INFO_SHA:-unknown}"
 
@@ -105,7 +115,7 @@ echo "== libretro-super patch"
 check_nonempty "super patch exists" "$SUPER_PATCH"
 check_nonempty "super patch adds dist/info/nano_j2me_libretro.info" "$SUPER_PATCH" '^+++ b/dist/info/nano_j2me_libretro.info$'
 sed -n '/^+++ /d; s/^+//p' "$SUPER_PATCH" > "$TMP/super-info"
-check "super patch payload equals the .info file" cmp -s "$TMP/super-info" "$INFO"
+check "super patch payload equals the .info file" cmp -s "$TMP/super-info" "$BUNDLE_INFO"
 check "super patch has exactly one new file" test "$(grep -c '^diff --git ' "$SUPER_PATCH")" -eq 1
 
 echo "== libretro/docs patch"
@@ -137,10 +147,10 @@ if [ -n "$SUPER_CLONE" ]; then
     fi
     super_info=$SUPER_CLONE/dist/info/nano_j2me_libretro.info
     if [ -f "$super_info" ]; then
-        check "merged .info matches source" cmp -s "$INFO" "$super_info"
+        check "merged .info matches the submission" cmp -s "$BUNDLE_INFO" "$super_info"
     elif [ "$APPLY" -eq 1 ]; then
         check "super patch applies to HEAD" git -C "$SUPER_CLONE" apply "$SUPER_PATCH"
-        check "patched .info matches source" cmp -s "$INFO" "$super_info"
+        check "patched .info matches the submission" cmp -s "$BUNDLE_INFO" "$super_info"
     else
         check "super patch applies to the clone (dry run)" git -C "$SUPER_CLONE" apply --check "$SUPER_PATCH"
     fi

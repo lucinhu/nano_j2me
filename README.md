@@ -142,6 +142,11 @@ cmake --build build          # a few seconds, no dependencies
 runner otherwise. The libretro core is built by default as
 `build/libretro/nano_j2me_libretro.so`; `-DNJ_BUILD_LIBRETRO=OFF` turns it off.
 
+The [libretro manual](docs/libretro/nano_j2me.md) covers local JAR and JAD
+loading, vibration, sensors and optional network and Bluetooth clients.
+Native Linux builds detect libcurl and BlueZ independently. Enable the
+corresponding core options only for trusted games, then reload the content.
+
 To run the test suite, generate its fixtures once (a JDK and Pillow are needed;
 the fixtures are ~1 MB of regenerable data):
 

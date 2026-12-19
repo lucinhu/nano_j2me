@@ -483,6 +483,12 @@ build_target()
             return 2 ;;
     esac
 
+    # Only native builds can use host pkg-config for the transport libraries.
+    if [ "$name" = "$HOST_TARGET" ] && [[ "$name" == linux-* ]]; then
+        extra+=(-DNJ_BUILD_POSIX_NETWORK=ON -DNJ_LIBRETRO_BLUEZ=ON)
+    else
+        extra+=(-DNJ_LIBRETRO_BLUEZ=OFF)
+    fi
     echo "==> $name: configure  ($dir)"
     if [ "$DO_CLEAN" -eq 1 ]; then
         rm -rf "$dir"

@@ -15,8 +15,9 @@
       -DNJ_BUILD_CLI=OFF
       -DNJ_BUILD_SDL2=OFF
       -DNJ_BUILD_EMBEDDED_PORTS=OFF
-      -DNJ_BUILD_POSIX_NETWORK=OFF
+      -DNJ_BUILD_POSIX_NETWORK=$NJ_NETWORK_BUILD
       -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON
+    NJ_NETWORK_BUILD: "OFF"
 
 include:
   - project: 'libretro-infrastructure/ci-templates'
@@ -42,6 +43,8 @@ libretro-build-windows-i686:
     - .core-defs
 
 libretro-build-linux-x64:
+  variables:
+    NJ_NETWORK_BUILD: "ON"
   extends:
     - .libretro-linux-cmake-x86_64
     - .core-defs

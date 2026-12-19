@@ -51,6 +51,11 @@ typedef struct nj_app {
  */
 nj_app *nj_app_open(nj_vm *vm, const void *data, nj_u4 size);
 
+/* As above, with a normalized JAD attribute block (no blank lines or BOM,
+ * at most 65535 bytes). Its values take precedence. The block is copied. */
+nj_app *nj_app_open_with_jad(nj_vm *vm, const void *data, nj_u4 size,
+                             const char *jad, nj_u4 jad_len);
+
 /* Release the app.  Also clears vm->source if it points at this app. */
 void nj_app_close(nj_vm *vm, nj_app *app);
 

@@ -3,10 +3,17 @@
 See [docs/LIMITATIONS.md](LIMITATIONS.md) for the known behavioural limits of this core (handset event-thread model, long-frame state service, GLES2 backend status).
 
 nano_j2me provides a native C99 [libretro](https://www.libretro.com/) core for
-J2ME MIDlets. The runtime is linked into the core; no external JVM or helper
-process is required. Load a local `.jar` containing a `MIDlet-1` manifest entry.
-JAD files and firmware/BIOS files are not required or read.
+J2ME MIDlets. The core includes the runtime and needs no external JVM, helper
+process or BIOS.
 
+Load a local **`.jar`** or **`.jad`** file. A JAD may name a JAR in the same
+directory using `MIDlet-Jar-URL`. Spaces can be written as `%20`. The core
+checks `MIDlet-Jar-Size` when present. JAD attributes override JAR manifest
+attributes, including `MIDlet-1` and values returned by `getAppProperty`.
+Keep both files available. Remote URLs, directories and suite selection are
+unsupported. The descriptor limit is 65,535 bytes and the JAR limit is 64 MiB.
+
+See the [current manual](libretro/nano_j2me.md) for the development build.
 See the [published Libretro manual](https://docs.libretro.com/library/nano_j2me/)
 for controls and options. The [submission record](LIBRETRO_SUBMISSION.md)
 tracks Core Downloader availability, packaging and licenses.
@@ -30,14 +37,17 @@ gate is `tools/check_libretro_determinism.sh` / CTest
 
 ## Build and install
 
-For a core without the CLI, SDL or networking dependencies:
+For a native Linux build, install pkg-config and development files for libcurl
+7.85 or newer and BlueZ. They are detected independently. To build without
+either dependency, set `-DNJ_BUILD_POSIX_NETWORK=OFF -DNJ_LIBRETRO_BLUEZ=OFF`.
+Cross-build packages omit both host backends.
 
 ```sh
 cmake -S . -B build/libretro-local \
   -DCMAKE_BUILD_TYPE=Release \
   -DNJ_BUILD_LIBRETRO=ON -DNJ_BUILD_TESTS=OFF -DNJ_BUILD_CLI=OFF \
   -DNJ_BUILD_SDL2=OFF -DNJ_BUILD_EMBEDDED_PORTS=OFF \
-  -DNJ_BUILD_POSIX_NETWORK=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON
+  -DNJ_BUILD_POSIX_NETWORK=ON -DNJ_LIBRETRO_BLUEZ=ON -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON
 cmake --build build/libretro-local --target nano_j2me_libretro -j4
 ```
 
@@ -200,23 +210,49 @@ when it declines, the core keeps polling each bound button individually. Both
 paths feed the same press/release edge detector, so a press reaches the MIDlet
 exactly once and the two paths are never mixed within a session.
 
-## Rumble
+## Connectivity and device input
 
-When the frontend exposes `RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE`, the Nokia
-UI `DeviceControl.vibrate(ms)`, `startVibra(frequency, duration)` and
-`stopVibra()`, and `Display.vibrate(ms)`, drive one
-`RETRO_RUMBLE_WEAK` channel at full strength (`0xffff`) while active, then send
-zero on `stopVibra()`, on `vibrate(0)`/`startVibra(..., 0)`, or when the
-requested duration expires. Durations are milliseconds; the Nokia
-`frequency` argument has no meaning for this one-motor mapping and is ignored.
-State is serviced on the next `retro_run()` tick, and unload/deinit stops an
-active motor. A negative duration is rejected as
-`IllegalArgumentException`, matching the handset API.
+These options are available in current source builds after v0.5.68. Open
+**Quick Menu → Core Options**, change the settings, then close and reload
+the content. Use a per-game override to allow access only for trusted games.
 
-If the frontend offers no rumble interface, or its `set_rumble_state` callback
-declines, vibration is a silent no-op: the MIDlet keeps running, no error is
-logged, and a callback rejection produces at most one warning for the session.
-The interface is not required for any other feature.
+- **System → Network access** enables HTTP, HTTPS and TCP clients on builds
+  with libcurl. A game may contact remote servers or local network services.
+  This does not restore discontinued game servers or enable RetroArch netplay.
+- **System → Bluetooth access** enables the Linux BlueZ client. Turn on
+  the system adapter and pair devices in the OS first. A game can query the
+  adapter and connected Classic Bluetooth devices, and open a direct serial
+  connection such as `btspp://001122334455:3` on channels 1–30. The core does
+  not run an active scan, publish a service, implement SDP lookup, listen for
+  incoming connections or support L2CAP. Games requiring those features cannot
+  use this path for multiplayer.
+- **Input → Device sensors** exposes the accelerometer (m/s²), gyroscope
+  (rad/s) and ambient light (lux) through JSR 256 when the frontend supplies
+  them on port 1. A missing or declined sensor is omitted.
+- **Input → Vibration** lets MIDP and Nokia vibration requests drive a
+  controller motor. Automatic mode tries the weak motor first and falls back
+  to the strong motor if the frontend declines. The core stops the motor on
+  expiry, cancellation and unload.
+
+Network, Bluetooth and sensor input default to disabled. Deterministic timing
+keeps all three off. A build without a network or Bluetooth backend omits
+that option. When a network or Bluetooth backend is active, manual save states
+and rewind are unavailable for the session because live connections cannot be
+restored. In-game RecordStore saves remain available.
+
+On Android, when the frontend has no rumble interface, the existing JNI
+fallback requests the system vibrator. A frontend that offers no usable
+motor can still play games without vibration.
+
+## Heap and state compatibility
+
+Automatic heap selection now tops out at 64 MB. In a Linux RetroArch 1.22.2
+test, compressed automatic states restored at 16, 32 and 64 MB. At 128 MB
+the frontend reported success but did not restore the game. Uncompressed
+states worked at 128 MB. Games needing more memory can still select 128 MB
+manually. For a state created with the previous automatic setting, use the
+original build and heap size. In-game RecordStore files are independent of
+this setting.
 
 ## Core options
 
@@ -225,11 +261,15 @@ Core Options v2 categories are provided, with a legacy variables fallback.
 
 | Option | Values | Default | Effect |
 | --- | --- | --- | --- |
+| `nano_j2me_rumble` | auto, half, strong, disabled | auto | motor choice or half intensity |
+| `nano_j2me_sensors` | disabled, enabled | disabled | request supported frontend sensors |
+| `nano_j2me_network` | disabled, enabled | disabled | allow HTTP, HTTPS and TCP clients with libcurl |
+| `nano_j2me_bluetooth` | disabled, enabled | disabled | allow Linux BlueZ RFCOMM clients |
 | `nano_j2me_device` | generic, nokia6230, sonyericsson-k750, motorola-e398, samsung-sgh-e700, siemens-s65 | generic | handset properties and keypad conventions |
 | `nano_j2me_rotation` | 0, 90, 180, 270 | 0 | rotate the presented picture inside the core |
 | `nano_j2me_screen` | 240x320, 176x208, 128x160, 320x240 | 240x320 | logical Canvas size the MIDlet sees |
 | `nano_j2me_locale` | auto, en-US, zh-CN, zh-TW, ja-JP, ko-KR, de-DE, fr-FR, es-ES, ru-RU | auto | `microedition.locale`; auto keeps `en-US` |
-| `nano_j2me_heap` | auto, 16, 32, 64, 128 MB | auto | Java heap budget; auto uses host RAM / 16, clamped to 32–128 MB in 8 MB steps; unknown RAM uses 32 MB |
+| `nano_j2me_heap` | auto, 16, 32, 64, 128 MB | auto | Java heap budget; auto uses host RAM / 16, clamped to 32–64 MB in 8 MB steps; unknown RAM uses 32 MB |
 | `nano_j2me_font` | auto, system, builtin | auto | external font selection; see Fonts below |
 | `nano_j2me_sound` | enabled, disabled | enabled | sample and tone output |
 | `nano_j2me_pointer` | enabled, disabled | enabled | canvas pointer events |
@@ -431,11 +471,7 @@ and built-in decoders may produce different PCM. See [system AMR](SYSTEM_AMR.md)
 for platform evidence and configuration, [media documentation](CODECS.md), and
 the [license inventory](LIBRETRO_SUBMISSION.md#license-review).
 
-JAR `MIDlet-1` is the entry point; JAD redirects and suite selection are not
-implemented. Network hooks are absent in this core: online scores, HTTP/socket
-services and downloadable content are unavailable. Bluetooth and sensors are
-not provided by this adapter; vibration is forwarded to the frontend when a
-rumble interface is available (see Rumble above). Cheats are supported in a
+The core launches `MIDlet-1`. See [connectivity and device input](#connectivity-and-device-input) for optional hardware and network support. Cheats are supported in a
 core-specific form over the exposed Java arena (see Cheats below); disc
 control, netplay, runahead and achievements are not implemented. The arena is
 also exposed as `RETRO_MEMORY_SYSTEM_RAM` so a frontend's own cheat search can
@@ -463,11 +499,11 @@ worse than refusing it.
   That is what decides whether rewind feels smooth: at granularity 2 it eats
   roughly half of a 60 Hz frame, so it works but competes with the emulation,
   and the ring holds only about two seconds of history in the default buffer.
-  With the auto heap the snapshot is ~140 MB: the frontend reports "rewind
-  buffer capacity insufficient" and cannot store history; a mock-frontend
-  measurement of the bare request path (`tests/test_libretro_frontend
-  --serialize-timing`) shows ~1 s per save/restore at that size, so the
-  capacity error is honest. Recommended setup if rewind is wanted:
+  With the former 128 MB automatic setting the snapshot was about 150 MiB.
+  The frontend reported "rewind buffer capacity insufficient". The mock
+  frontend benchmark (`tests/test_libretro_frontend
+  --serialize-timing`) took about one second per save or restore at that size.
+  To use rewind, select
   `nano_j2me_heap=16` plus a rewind buffer of at least twice the snapshot
   size, and a coarser `rewind_granularity` to trade history resolution for
   buffer use and CPU -- `tools/check_libretro_rewind.sh` runs exactly that
@@ -764,58 +800,6 @@ frontend in fast-forward): a 300-frame self-paced probe reports its normal
 5000 ms of game time in ~0.5 s of wall time, while the same run without
 fast-forward does not advance at all. A second probe driven by
 `repaint()`/`serviceRepaints()` speeds up the same way.
-
-## Vibration (2026-11-15)
-
-MIDlet vibration reaches the frontend: `Display.vibrate()` and the Nokia
-`DeviceControl.startVibra()`/`startVibra` paths call the port `vibrate` hook,
-which records the request, and `retro_run()` forwards it through
-`RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE` as `RETRO_RUMBLE_WEAK` (full strength
-while active, 0 when the requested duration ends). The port logs
-`MIDlet vibrate(N ms)`, `rumble set on/off`, and `frontend has no rumble
-interface` (at most a few times) so a missing frontend implementation is
-visible in the log instead of being silent.
-
-### Android frontends without a rumble interface
-
-RetroArch 1.19.1 on Android does not answer
-`RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE` (its `enable_device_vibration`
-setting only drives the frontend's own haptics), so the rumble callback is
-`NULL` there and a core that relies on it never buzzes. Since 0.5.10 the core
-falls back to the Android `Vibrator` service through JNI when the frontend has
-no rumble interface: it resolves `JNI_GetCreatedJavaVMs`, attaches the calling
-thread, calls `ActivityThread.currentApplication()`, obtains
-`getSystemService("vibrator")` and unwraps the `VibratorManager` that Android
-12+ returns into its default `Vibrator`, then calls `vibrate(ms)`/`cancel()`.
-The fallback only engages when the libretro rumble callback is missing; a
-frontend that provides the interface keeps the libretro path. Log lines:
-`using the Android vibrator directly` on first use, and
-`no rumble interface and no Android vibrator (step N)` when the fallback
-itself is unavailable (N = 1 resolve the JavaVM, 2 create it, 3 find
-`ActivityThread`, 4 obtain the Application, 5 obtain the vibrator service,
-6 obtain `Vibrator.vibrate`). Verified in RetroArch 1.19.1 on a Xiaomi
-23049RAD8C (Android 15): a game calling `Display.vibrate(500)` produces
-`MIDlet vibrate(500 ms)` followed by `rumble set on (android vibrator)` and
-the phone buzzes; `3D拉力赛-进化汉化版.jar` was the test title.
-
-Verified end-to-end with the headless frontend (which provides a rumble
-callback): a probe that calls `Display.vibrate(600)` four times produces
-`MIDlet vibrate(600 ms)` followed by `rumble set on (weak, 0xFFFF)` and
-`rumble set off` at the end of each request.
-
-The Nokia path is reached through reflection (`Class.forName("com.nokia.mid.ui.DeviceControl")`
-then `getMethod("startVibra", int.class, long.class).invoke(...)`), so the core
-needs the CLDC 1.1 reflection subset: `Integer.TYPE`/`Long.TYPE`/... plus
-`Class.getMethod()` and `java.lang.reflect.Method.invoke()`. Those were added
-to the runtime on 2026-11-15 (see `tests/test_reflect.c`); before that the
-call failed with `NoSuchFieldError: java/lang/Integer.TYPE` and titles that
-only use the vendor API for vibration stayed silent. With the reflection
-subset in place the probe logs `VIBE nokia startVibra 800` and the frontend
-receives a fifth `RUMBLE effect=1 strength=65535` / `strength=0` pair.
-
-Reminder for Android: RetroArch only forwards rumble when its own
-`enable_device_vibration` setting is on (`retroarch.cfg`, default off), so a
-correct core can still stay silent until that switch is enabled.
 
 ## Loading robustness and the async constructor (2026-11-15)
 

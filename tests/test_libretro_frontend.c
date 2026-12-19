@@ -124,7 +124,7 @@ struct config
     * the frontend supports bitmask input and a rumble interface. */
    int input_bitmask;
    int expect_keychars;
-   int rumble_check;
+   int rumble_check, strong_only, sensor_check, legacy_options;
    unsigned screen_expect_w;
    unsigned screen_expect_h;
    char expect_locale[32];
@@ -236,6 +236,7 @@ struct env_state
    unsigned long long bitmask_calls;
 
    /* RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE and the callbacks it hands out. */
+   unsigned sensor_enabled, sensor_disabled, sensor_reads;
    int rumble_interface_supported;
    unsigned long long rumble_interface_calls;
    retro_set_rumble_state_t rumble_cb;
@@ -657,6 +658,8 @@ static bool RETRO_CALLCONV h_set_rumble_state(unsigned port,
 {
    if (port != 0)
       return false;
+   if (cfg.strong_only && effect == RETRO_RUMBLE_WEAK)
+      return false;
    g.env.rumble_calls++;
    if (effect == RETRO_RUMBLE_STRONG || effect == RETRO_RUMBLE_WEAK)
       g.env.rumble_effect_mask |= 1u << (unsigned)effect;
@@ -669,6 +672,25 @@ static bool RETRO_CALLCONV h_set_rumble_state(unsigned port,
    else
       g.env.rumble_stops++;
    return true;
+}
+
+static bool RETRO_CALLCONV h_sensor_state(unsigned port, enum retro_sensor_action action,
+                                         unsigned rate)
+{
+   if (port || action > RETRO_SENSOR_ILLUMINANCE_DISABLE) return false;
+   unsigned mask = 1u << ((unsigned)action / 2);
+   if ((unsigned)action % 2) g.env.sensor_disabled |= mask;
+   else if (rate == 60) g.env.sensor_enabled |= mask;
+   else return false;
+   return true;
+}
+
+static float RETRO_CALLCONV h_sensor_value(unsigned port, unsigned id)
+{
+   static const float values[] = {1.f, 0.f, -1.f, 0.5f, -0.5f, 0.f, 42.f};
+   if (port || id > RETRO_SENSOR_ILLUMINANCE) return 0.f;
+   g.env.sensor_reads |= 1u << id;
+   return values[id];
 }
 
 static bool RETRO_CALLCONV h_environment(unsigned cmd, void *data)
@@ -886,7 +908,7 @@ static bool RETRO_CALLCONV h_environment(unsigned cmd, void *data)
 
       case (RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION & 0xffffu):
          if (data)
-            *(unsigned *)data = 2;
+            *(unsigned *)data = cfg.legacy_options ? 0 : 2;
          g.env.core_options_version_calls++;
          return true;
 
@@ -972,6 +994,12 @@ static bool RETRO_CALLCONV h_environment(unsigned cmd, void *data)
           * instead of asking for every button. */
          g.env.bitmask_calls++;
          return g.env.bitmask_supported != 0;
+
+      case (RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE & 0xffffu):
+         if (!cfg.sensor_check || !data) return false;
+         ((struct retro_sensor_interface *)data)->set_sensor_state = h_sensor_state;
+         ((struct retro_sensor_interface *)data)->get_sensor_input = h_sensor_value;
+         return true;
 
       case (RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE & 0xffffu):
          g.env.rumble_interface_calls++;
@@ -2118,6 +2146,12 @@ static void check_session(int cycle)
             "short)",
             g.env.keychar_lines, cfg.expect_keychars);
 
+   if (cfg.sensor_check)
+      check("sensors_enabled_sampled_and_released",
+            g.env.sensor_enabled == 7 && g.env.sensor_reads == 127 && g.env.sensor_disabled == 7,
+            "enabled=%u reads=%u disabled=%u",
+            g.env.sensor_enabled, g.env.sensor_reads, g.env.sensor_disabled);
+
    if (cfg.rumble_check)
    {
       printf("[info] rumble: interface_calls=%llu calls=%llu nonzero=%llu "
@@ -2131,10 +2165,9 @@ static void check_session(int cycle)
             "(calls=%llu cb=%s)",
             g.env.rumble_interface_calls,
             g.env.rumble_cb ? "set" : "null");
-      check("rumble_weak_motor_only",
-            g.env.rumble_effect_mask == (1u << RETRO_RUMBLE_WEAK),
-            "effects seen=0x%x expected only RETRO_RUMBLE_WEAK (bit %u)",
-            g.env.rumble_effect_mask, (unsigned)RETRO_RUMBLE_WEAK);
+      unsigned effect = cfg.strong_only ? RETRO_RUMBLE_STRONG : RETRO_RUMBLE_WEAK;
+      check("rumble_selected_motor", g.env.rumble_effect_mask == (1u << effect),
+            "effects seen=0x%x expected only bit %u", g.env.rumble_effect_mask, effect);
       check("rumble_nonzero_sent", g.env.rumble_nonzero > 0,
             "no nonzero rumble strength reached set_rumble_state()");
       check("rumble_full_strength", g.env.rumble_max_strength == 0xffffu,
@@ -2216,6 +2249,20 @@ static void check_serialize_roundtrip(size_t size_at_load)
    check("unserialize_null_refused", !api.unserialize(NULL, size),
          "NULL input must be refused");
    ok = api.serialize(buffer, size);
+   /* audiodemo calls notifyDestroyed() during startApp. It can exit between
+    * the last video tick and this save request. The frontend receives the
+    * shutdown notification only on its next tick. */
+   if (!ok && cfg.audio_required)
+   {
+      run_frames(1);
+      if (g.env.shutdown_requested)
+      {
+         check("serialize_stopped_refused", !api.serialize(buffer, size),
+               "an exited MIDlet must refuse a full-sized save request");
+         free(buffer);
+         return;
+      }
+   }
    check("serialize_writes_state", ok, "retro_serialize(%zu) returned %d",
          size, ok);
    if (ok)
@@ -2247,14 +2294,18 @@ static void check_serialize_roundtrip(size_t size_at_load)
           {
               uint32_t total = (uint32_t)buffer[8] | ((uint32_t)buffer[9] << 8) |
                                ((uint32_t)buffer[10] << 16) | ((uint32_t)buffer[11] << 24);
+              check("serialize_used_length", total >= 64 && total <= size,
+                    "state envelope uses %u out of %zu bytes", (unsigned)total, size);
               if (total >= 64 && total <= size) {
+                 check("unserialize_rejects_short_envelope", !api.unserialize(buffer, total - 1),
+                       "missing the last payload byte must fail even with an intact header");
                  buffer[60] ^= 1;
                  state_resign(buffer, total);
                  check("unserialize_rejects_other_font", !api.unserialize(buffer, size),
                        "valid-checksum state with different font identity must be refused");
                  buffer[60] ^= 1;
                  state_resign(buffer, total);
-                 check("unserialize_accepts_resigned_state", api.unserialize(buffer, size),
+                 check("unserialize_accepts_resigned_state", api.unserialize(buffer, total),
                        "restoring original font identity and checksum must succeed");
               }
            }
@@ -2613,6 +2664,9 @@ static void usage(FILE *out, const char *argv0)
            "  --expect-keychars N require exactly N KEYCHAR lines from the "
            "fixture\n"
            "                     (implies a sparse 8-press input schedule)\n"
+           "  --sensor-check     expose and verify sensors, including teardown\n"
+           "  --strong-only      reject weak rumble and require strong fallback\n"
+           "  --legacy-options   use the original SET_VARIABLES interface\n"
            "  --rumble-check     provide a rumble interface and require "
            "weak-motor on/off\n"
            "  --expect-screen WxH require this av_info base geometry\n"
@@ -2746,6 +2800,12 @@ static int parse_args(int argc, char **argv)
             goto bad_value;
          cfg.expect_keychars = (int)value;
       }
+      else if (strcmp(arg, "--sensor-check") == 0)
+         cfg.sensor_check = 1;
+      else if (strcmp(arg, "--strong-only") == 0)
+         cfg.strong_only = cfg.rumble_check = 1;
+      else if (strcmp(arg, "--legacy-options") == 0)
+         cfg.legacy_options = 1;
       else if (strcmp(arg, "--rumble-check") == 0)
          cfg.rumble_check = 1;
       else if (strcmp(arg, "--expect-screen") == 0 && i + 1 < argc)
@@ -3037,6 +3097,9 @@ int main(int argc, char **argv)
             "library_name is %s", info.library_name ? "set" : "missing");
       check("sysinfo_need_fullpath", info.need_fullpath,
             "need_fullpath=%d expected true", info.need_fullpath);
+      check("sysinfo_valid_extensions_has_jad",
+            info.valid_extensions && strstr(info.valid_extensions, "jad") != NULL,
+            "expected jad support");
       check("sysinfo_valid_extensions_has_jar",
             info.valid_extensions &&
                (strstr(info.valid_extensions, "jar") != NULL),

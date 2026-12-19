@@ -34,6 +34,19 @@ if(NJ_BUILD_TESTS AND NJ_BUILD_LIBRETRO AND UNIX
       TIMEOUT 300)
   endif()
 
+  if(NJ_PYTHON)
+    add_test(NAME check_libretro_devices
+      COMMAND ${NJ_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_libretro_devices.py
+              $<TARGET_FILE:test_libretro_frontend> $<TARGET_FILE:nano_j2me_libretro>)
+    set_tests_properties(check_libretro_devices PROPERTIES
+      SKIP_RETURN_CODE 77 TIMEOUT 180 ENVIRONMENT "NJ_REQUIRE_NETWORK=$<BOOL:${NJ_POSIX_NETWORK_ENABLED}>")
+  endif()
+  if(NJ_LIBRETRO_BLUEZ AND TARGET PkgConfig::NJ_BLUEZ)
+    add_executable(test_libretro_bluez tests/test_libretro_bluez.c)
+    target_link_libraries(test_libretro_bluez PRIVATE nj2me PkgConfig::NJ_BLUEZ)
+    add_test(NAME test_libretro_bluez COMMAND test_libretro_bluez)
+  endif()
+
   # Two-finger conformance through the real core ABI: the harness reports
   # RETRO_DEVICE_ID_POINTER_COUNT=2 with independent per-index coordinates, and
   # the fixture (tests/multitouchdemo) must see both ids reach the Java

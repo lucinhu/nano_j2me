@@ -666,8 +666,7 @@ typedef struct nj_port {
      * day, for javax.bluetooth's RFCOMM, which is the same byte stream over a
      * different radio.
      *
-     *   socket_connect  open a stream to `url` ("socket://host:port", or a
-     *                   "btspp://..." URL if the port has Bluetooth).  Returns
+     *   socket_connect  open a stream to "socket://host:port". Returns
      *                   a handle, or NULL after writing a sentence into `err`
      *                   for the MIDlet's ConnectionNotFoundException.
      *                   `timeout_ms` is how long the caller will wait; 0 means
@@ -704,10 +703,8 @@ typedef struct nj_port {
      * game that plays against another handset.  The radio is the port's; what
      * the runtime keeps is the API around it.
      *
-     * A Bluetooth client connection is NOT a hook of its own: Connector.open()
-     * hands "btspp://001122334455:3" to socket_connect(), which is the same
-     * byte stream over a different radio (see the note above), so a port that
-     * has both writes that one function and gets both schemes.
+     * Bluetooth clients use bt_connect and the bt_read/write/close hooks.
+     * A port may provide these independently of its TCP socket support.
      *
      *   bt_local        describe the local device; NJ_ERR_UNSUPPORTED (or a
      *                   NULL hook) means "this machine has no radio", and
