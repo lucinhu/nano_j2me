@@ -8,7 +8,8 @@
 
 #define LR_BT_SLOTS 8
 typedef struct { int adapter, fd[LR_BT_SLOTS]; } lr_bluez;
-typedef struct { lr_bluez radio; nj_port port; } nj_lr;
+typedef struct { lr_bluez radio; nj_port port; int stop; } nj_lr;
+static int lr_io_cancelled(void *ud) { return ((nj_lr *)ud)->stop; }
 static uint64_t lr_real_ms(void) { return 100; }
 static int lr_hex_digit(int c)
 {
@@ -53,6 +54,9 @@ int main(void)
     CHECK(write(pair[1], data, 1) == 1);
     CHECK(lr_bt_read(&s, handle, data, 3, 10) == 1 && data[0] == 42);
     CHECK(lr_bt_read(&s, NULL, data, 1, 1) < 0);
+    s.stop = 1;
+    CHECK(lr_bt_read(&s, handle, data, 3, 100) < 0);
+    CHECK(lr_bt_write(&s, handle, data, 3) < 0);
     lr_bluez_release(&s);
     CHECK(lr_bt_write(&s, handle, data, 3) < 0);
     CHECK(read(pair[1], data, 1) == 0);

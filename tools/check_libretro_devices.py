@@ -7,21 +7,42 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class Probe(socketserver.StreamRequestHandler):
+    def wait_for_close(self):
+        # Accept the request but never send a response.
+        start = time.monotonic()
+        self.request.settimeout(6)
+        if not self.rfile.read(1):
+            self.server.disconnected = time.monotonic() - start
+            self.server.closed.set()
+
     def handle(self):
         self.request.settimeout(4)
         first = self.rfile.read(1)
         self.server.requests.append(first)
         if first == b"Z":
+            if getattr(self.server, "stall", None) == "TCP":
+                return self.wait_for_close()
             self.wfile.write(b"K")
         elif first == b"G":
             while self.rfile.readline(4096) not in (b"\r\n", b"\n", b""):
                 pass
+            if getattr(self.server, "stall", None) == "HTTP":
+                return self.wait_for_close()
+            if getattr(self.server, "reuse", False):
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: keep-alive\r\n\r\nA")
+                if not self.rfile.readline(4096).startswith(b"GET /second "):
+                    return
+                while self.rfile.readline(4096) not in (b"\r\n", b"\n", b""):
+                    pass
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nB")
+                return
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nA")
 
 
@@ -46,7 +67,8 @@ def main(work, frontend, core):
     def run(*args, expect=()):
         cmd = [frontend, "--core", core, "--jar", jad, "--frames", "45", "--pace-us", "1500",
                "--save-dir", work / "save", *args]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=45,
+                                env=dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1"))
         log = result.stdout + result.stderr
         missing = [key for key in expect if key not in log]
         if result.returncode or missing:
@@ -72,11 +94,26 @@ def main(work, frontend, core):
             raise RuntimeError("network active by default")
         print("PASS JAD overrides, reset and state, sensors, strong motor fallback, offline defaults")
         if "key=nano_j2me_network " in base:
+            server.reuse = True
+            jad.write_bytes((attrs + "Probe-Reuse: yes\r\n").encode())
             run("--set", "nano_j2me_network=enabled", expect=(
-                "PORT http=200/65", "PORT tcp=75", "serialize_size=0", "PORT acceleration=absent"))
+                "PORT http=200/65", "PORT reuse=200/66", "PORT tcp=75", "serialize_size=0", "PORT acceleration=absent"))
             if server.requests != [b"G", b"Z"]:
                 raise RuntimeError(f"unexpected loopback requests {server.requests}")
-            print("PASS MIDlet HTTP and TCP loopback")
+            print("PASS MIDlet HTTP keep-alive across two requests and TCP loopback")
+            server.reuse = False
+            jad.write_bytes(attrs.encode())
+            for protocol in ("HTTP", "TCP"):
+                server.closed = threading.Event()
+                server.disconnected = None
+                server.stall = protocol
+                run("--set", "nano_j2me_network=enabled", expect=("serialize_size=0",))
+                server.closed.wait(1)
+                server.stall = None
+                elapsed = server.disconnected
+                if elapsed is None or elapsed > 2:
+                    raise RuntimeError(f"unload left {protocol} pending for {elapsed}s")
+                print(f"PASS unload cancelled stalled {protocol} in {elapsed:.3f}s")
         elif os.environ.get("NJ_REQUIRE_NETWORK") == "1":
             raise RuntimeError("network option missing in network build")
         else:

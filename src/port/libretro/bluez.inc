@@ -95,12 +95,18 @@ static int *lr_bt_slot(nj_lr *s, void *handle)
     return index < LR_BT_SLOTS && s->radio.fd[index] >= 0 ? &s->radio.fd[index] : NULL;
 }
 
-static int lr_bt_wait(int fd, short events, nj_u4 ms)
+static int lr_bt_wait(void *ud, int fd, short events, nj_u4 ms)
 {
     struct pollfd p = {fd, events, 0};
-    int rc = poll(&p, 1, (int)ms);
-    if (rc <= 0) return rc;
-    return (p.revents & events) ? 1 : -1;
+    do {
+        if (lr_io_cancelled(ud)) return -1;
+        nj_u4 slice = ms > 50 ? 50 : ms;
+        int rc = poll(&p, 1, (int)slice);
+        if (rc < 0) return -1;
+        if (rc) return (p.revents & events) ? 1 : -1;
+        ms -= slice;
+    } while (ms);
+    return 0;
 }
 
 static void *lr_bt_connect(void *ud, const char *url, nj_u4 timeout, char *err, nj_size cap)
@@ -110,7 +116,7 @@ static void *lr_bt_connect(void *ud, const char *url, nj_u4 timeout, char *err, 
     struct bt_security security;
     unsigned slot = 0;
     while (slot < LR_BT_SLOTS && s->radio.fd[slot] >= 0) ++slot;
-    if (slot == LR_BT_SLOTS || !lr_bt_endpoint(url, &peer, &security)) {
+    if (lr_io_cancelled(ud) || slot == LR_BT_SLOTS || !lr_bt_endpoint(url, &peer, &security)) {
         if (err && cap) snprintf(err, cap, "expected an available RFCOMM channel (1-30)");
         return NULL;
     }
@@ -120,7 +126,7 @@ static void *lr_bt_connect(void *ud, const char *url, nj_u4 timeout, char *err, 
         int error = 0;
         socklen_t size = sizeof error;
         if (errno != EINPROGRESS ||
-            lr_bt_wait(fd, POLLOUT, timeout && timeout < 4000 ? timeout : 4000) != 1 ||
+            lr_bt_wait(ud, fd, POLLOUT, timeout && timeout < 4000 ? timeout : 4000) != 1 ||
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) || error) goto fail;
     }
     s->radio.fd[slot] = fd;
@@ -136,7 +142,7 @@ static int lr_bt_read(void *ud, void *handle, nj_u1 *data, int len, nj_u4 timeou
     int *fd = lr_bt_slot(ud, handle);
     if (!fd || !data || len < 0) return -1;
     if (!len) return 0;
-    int ready = lr_bt_wait(*fd, POLLIN, timeout && timeout < 250 ? timeout : 250);
+    int ready = lr_bt_wait(ud, *fd, POLLIN, timeout && timeout < 250 ? timeout : 250);
     if (ready <= 0) return ready;
     ssize_t n = recv(*fd, data, (size_t)len, 0);
     return n > 0 ? (int)n : -1;
@@ -150,7 +156,7 @@ static int lr_bt_write(void *ud, void *handle, const nj_u1 *data, int len)
     uint64_t deadline = lr_real_ms() + 4000;
     while (sent < len) {
         uint64_t now = lr_real_ms();
-        if (now >= deadline || lr_bt_wait(*fd, POLLOUT, (nj_u4)(deadline - now)) != 1) return -1;
+        if (now >= deadline || lr_bt_wait(ud, *fd, POLLOUT, (nj_u4)(deadline - now)) != 1) return -1;
         ssize_t n = send(*fd, data + sent, (size_t)(len - sent), MSG_NOSIGNAL);
         if (n <= 0) return -1;
         sent += (int)n;

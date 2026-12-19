@@ -37,6 +37,11 @@ nj_status nj_posix_network_init(nj_posix_network *net)
         curl_global_cleanup();
         return NJ_ERR;
     }
+    net->multi = curl_multi_init();
+    if (!net->multi) {
+        curl_global_cleanup();
+        return NJ_ERR_NOMEM;
+    }
     net->initialized = 1;
     net->timeout_ms = 30000;
     return NJ_OK;
@@ -50,6 +55,7 @@ void nj_posix_socket_close(void *ud, void *handle)
         if (*p == handle) {
             nj_posix_socket *s = *p;
             *p = s->next;
+            curl_multi_remove_handle(net->multi, s->easy);
             curl_easy_cleanup(s->easy);
             free(s);
             return;
@@ -60,8 +66,48 @@ void nj_posix_network_destroy(nj_posix_network *net)
 {
     if (!net || !net->initialized) return;
     while (net->sockets) nj_posix_socket_close(net, net->sockets);
+    curl_multi_cleanup(net->multi);
     curl_global_cleanup();
-    net->initialized = 0;
+    memset(net, 0, sizeof *net);
+}
+
+/* A single VM worker owns the session. Reuse the connection pool across
+ * HTTP requests, and service the frontend's stop flag between polls without
+ * concurrently touching a curl handle from another thread. */
+#define CANCEL_POLL_MS 50
+static int cancelled(nj_posix_network *net)
+{
+    return net->cancelled && net->cancelled(net->cancel_ud);
+}
+
+static CURLcode perform(nj_posix_network *net, CURL *easy, int connect_only)
+{
+    CURLM *pool = net->multi;
+    CURLcode result = CURLE_FAILED_INIT;
+    if (cancelled(net)) return CURLE_ABORTED_BY_CALLBACK;
+    if (curl_multi_add_handle(pool, easy) != CURLM_OK) return result;
+    for (;;) {
+        int running, left;
+        CURLMsg *msg;
+        if (curl_multi_perform(pool, &running) != CURLM_OK) break;
+        while ((msg = curl_multi_info_read(pool, &left)) != NULL) {
+            if (msg->msg == CURLMSG_DONE && msg->easy_handle == easy) {
+                result = msg->data.result;
+                goto done;
+            }
+        }
+        if (!running) break;
+        if (cancelled(net)) {
+            result = CURLE_ABORTED_BY_CALLBACK;
+            break;
+        }
+        if (curl_multi_poll(pool, NULL, 0, net->cancelled ? CANCEL_POLL_MS : 1000,
+                            NULL) != CURLM_OK) break;
+    }
+done:
+    /* CONNECT_ONLY needs its easy handle attached until the stream closes. */
+    if (!connect_only || result != CURLE_OK) curl_multi_remove_handle(pool, easy);
+    return result;
 }
 static void configure(CURL *c, nj_posix_network *net, nj_u4 timeout)
 {
@@ -163,7 +209,7 @@ nj_status nj_posix_http_request(void *ud, const char *url, const char *method,
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &r);
     curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, receive_header);
     curl_easy_setopt(c, CURLOPT_HEADERDATA, &r);
-    code = curl_easy_perform(c);
+    code = perform(net, c, 0);
     if (code != CURLE_OK) goto done;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &http_status);
     if (http_status < 100 || http_status > 599) goto done;
@@ -187,16 +233,18 @@ static long long now_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
-static int wait_fd(curl_socket_t fd, short events, long long deadline)
+static int wait_fd(nj_posix_network *net, curl_socket_t fd, short events, long long deadline)
 {
     struct pollfd p;
     p.fd = fd; p.events = events; p.revents = 0;
     for (;;) {
         long long left = deadline ? deadline - now_ms() : INT_MAX;
         int rc;
+        if (cancelled(net)) return -1;
         if (left <= 0) return 0;
-        rc = poll(&p, 1, left > INT_MAX ? INT_MAX : (int)left);
-        if (rc < 0 && errno == EINTR) continue;
+        int limit = net->cancelled ? CANCEL_POLL_MS : INT_MAX;
+        rc = poll(&p, 1, left > limit ? limit : (int)left);
+        if ((rc < 0 && errno == EINTR) || (!rc && left > limit)) continue;
         return rc;
     }
 }
@@ -224,9 +272,10 @@ void *nj_posix_socket_connect(void *ud, const char *url, nj_u4 timeout_ms,
     curl_easy_setopt(s->easy, CURLOPT_PROXY, "");
     curl_easy_setopt(s->easy, CURLOPT_URL, target);
     curl_easy_setopt(s->easy, CURLOPT_CONNECT_ONLY, 1L);
-    code = curl_easy_perform(s->easy);
+    code = perform(net, s->easy, 1);
     if (code != CURLE_OK || curl_easy_getinfo(s->easy, CURLINFO_ACTIVESOCKET, &s->fd) != CURLE_OK || s->fd == CURL_SOCKET_BAD) {
         if (err && err_cap) snprintf(err, err_cap, "TCP connect: %s", curl_easy_strerror(code));
+        if (code == CURLE_OK) curl_multi_remove_handle(net->multi, s->easy);
         curl_easy_cleanup(s->easy); free(s); return NULL;
     }
     if (info) {
@@ -247,8 +296,8 @@ int nj_posix_socket_read(void *ud, void *handle, nj_u1 *buf, int len, nj_u4 time
 {
     nj_posix_socket *s = handle;
     long long deadline = timeout_ms ? now_ms() + timeout_ms : 0;
-    (void)ud;
-    if (!s || len < 0 || (!buf && len)) return -1;
+    nj_posix_network *net = ud;
+    if (!net || !s || len < 0 || (!buf && len)) return -1;
     if (!len) return 0;
     for (;;) {
         size_t n = 0;
@@ -256,7 +305,7 @@ int nj_posix_socket_read(void *ud, void *handle, nj_u1 *buf, int len, nj_u4 time
         int ready;
         if (code == CURLE_OK) return n ? (int)n : -1;
         if (code != CURLE_AGAIN) return -1;
-        ready = wait_fd(s->fd, POLLIN, deadline);
+        ready = wait_fd(net, s->fd, POLLIN, deadline);
         if (ready <= 0) return ready;
     }
 }
@@ -281,7 +330,7 @@ int nj_posix_socket_write(void *ud, void *handle, const nj_u1 *buf, int len)
         CURLcode code = curl_easy_send(s->easy, buf+sent, (size_t)len-sent, &n);
         if (code != CURLE_OK && code != CURLE_AGAIN) return -1;
         sent += n;
-        if (sent < (size_t)len && wait_fd(s->fd, POLLOUT, deadline) <= 0) return -1;
+        if (sent < (size_t)len && wait_fd(net, s->fd, POLLOUT, deadline) <= 0) return -1;
     }
     return len;
 }

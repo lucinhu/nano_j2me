@@ -5,6 +5,9 @@
 typedef struct nj_posix_socket nj_posix_socket;
 typedef struct nj_posix_network {
     nj_posix_socket *sockets;
+    void *multi;                  /* private libcurl pool for this session */
+    int (*cancelled)(void *ud);   /* optional, polled by the owning thread */
+    void *cancel_ud;
     int initialized;
     nj_u4 timeout_ms;           /* HTTP total and TCP write deadline, default 30s */
     const char *ca_file;         /* optional caller-owned trusted CA file */

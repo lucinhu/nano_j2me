@@ -1,5 +1,16 @@
 /* These transports are used by the VM worker only. Never restore a state
  * containing a live host socket. Unload joins the worker before cleanup. */
+#if NJ_HAVE_POSIX_NETWORK || NJ_HAVE_BLUEZ
+static int lr_io_cancelled(void *ud)
+{
+    nj_lr *s = (nj_lr *)ud;
+    lr_mutex_lock(&s->lock);
+    int stop = s->stop;
+    lr_mutex_unlock(&s->lock);
+    return stop;
+}
+#endif
+
 #if NJ_HAVE_POSIX_NETWORK
 static nj_status lr_http_request(void *ud, const char *url, const char *method,
     const char *headers, const nj_u1 *body, nj_u4 body_len, int *status,
@@ -52,6 +63,8 @@ static void lr_transports_init(nj_lr *s)
     if (!strcmp(lr_option(s, "nano_j2me_network", "disabled"), "enabled")) {
         if (nj_posix_network_init(&s->network) == NJ_OK) {
             s->network.timeout_ms = 4000;
+            s->network.cancelled = lr_io_cancelled;
+            s->network.cancel_ud = s;
             s->port.http_request = lr_http_request;
             s->port.socket_connect = lr_socket_connect;
             s->port.socket_read = lr_socket_read;

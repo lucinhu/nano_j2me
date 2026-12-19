@@ -55,6 +55,11 @@ public class PortDemo extends MIDlet {
                 HttpConnection h = (HttpConnection)Connector.open("http://127.0.0.1:" + port + "/");
                 System.out.println("PORT http=" + h.getResponseCode() + "/" + h.openInputStream().read());
                 h.close();
+                if ("yes".equals(getAppProperty("Probe-Reuse"))) {
+                    h = (HttpConnection)Connector.open("http://127.0.0.1:" + port + "/second");
+                    System.out.println("PORT reuse=" + h.getResponseCode() + "/" + h.openInputStream().read());
+                    h.close();
+                }
             } catch (Throwable t) {
                 System.out.println("PORT http=failed " + t);
             }
