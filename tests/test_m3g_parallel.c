@@ -112,10 +112,36 @@ static void cache_collision(void)
     destroy(&t);
 }
 
+/* Each horizontal edge has a single view-space z. The projected depth
+ * changes between scanlines and must stay constant across both triangles
+ * on a row, including where the two worker bands meet. */
+static void row_depth_case(void)
+{
+    target t;
+    init(&t, NJ_PIXFMT_RGB565);
+    nj_s2 *p = nj_array_data(t.positions);
+    p[2] = p[5] = -6;
+    clear(&t);
+    render(&t);
+    nj_s4 *keys = depth(&t);
+    for (int y = H / 4; y < 3 * H / 4; ++y) {
+        nj_s4 key = keys[y * W + W / 2];
+        CHECK(key > 0);
+        if (y > H / 4) CHECK(key != keys[(y - 1) * W + W / 2]);
+        for (int x = W / 4; x < 3 * W / 4; ++x)
+            CHECK(keys[y * W + x] == key);
+    }
+    guards(&t);
+    CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
+    CHECK(fwrite(keys, sizeof(*keys), W * H, capture) == W * H);
+    destroy(&t);
+}
+
 static void run_cases(FILE *file)
 {
     capture = file;
     cache_collision();
+    row_depth_case();
     batch_case(NJ_PIXFMT_RGB565);
     batch_case(NJ_PIXFMT_RGB888);
     batch_case(NJ_PIXFMT_ARGB8888);

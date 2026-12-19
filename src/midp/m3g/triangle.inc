@@ -347,7 +347,10 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     span.tex_near = tex_near;
     span.st_outer = st_outer;
     span.has_tex = has_tex;
-    span.depth_constant = depth_constant;
+    /* A plane may slope vertically yet have exactly one key per row.
+     * Test the original double step: a zero Q32 step alone can still
+     * cross a depth tie in the reference iterator. */
+    span.depth_constant = dxz == 0.0;
     span.zi = (m3g_z){0};
     span.dtest = dtest;
     span.dwrite = dwrite;
@@ -508,7 +511,10 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             span.rgc = rgc;
             span.rbc = rbc;
             span.ra = ra;
-            if (!depth_constant) m3g_z_begin(&span.zi, &plane, py - miny, xl - minx);
+            if (!depth_constant) {
+                m3g_z_begin(&span.zi, &plane, py - miny, xl - minx);
+                if (span.depth_constant) span.constant_key = m3g_z_next(&span.zi, 0);
+            }
 #if NJ_ENABLE_GFX_ACCEL
             if (sw->collect) {
                 double pz = depth_constant ? zrow :

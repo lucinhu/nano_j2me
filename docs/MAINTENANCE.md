@@ -35,6 +35,14 @@
 
 裁剪和坐标平移只读取目标、原点和必要的裁剪信息。[Graphics](../src/midp/lcdui/graphics.inc) 中的 `GFX_REPLACE_CLIP` 用于替换原裁剪框，`GFX_CLIP` 用于求交或平移。这两种模式只初始化几何字段，不能把返回值传给绘图函数。颜色、描边和异或状态保留在 Java 对象里。
 
+## drawRGB 与 RGB565
+
+[Graphics](../src/midp/lcdui/graphics.inc) 先验证整个 Java 数组视图，再按屏幕裁剪范围缩小读取区域。改变这个顺序会让完全离屏的调用漏报越界。零步长能用很短的数组重复铺满屏幕，负步长会反向取行。源和目标重叠时，所有可见源像素必须在写入前完成快照。
+
+[RGB565 像素运算](../include/nj2me/nj_rgb565.h) 供[软件渲染器](../src/gfx/nj_gfx.c)和移植层共用。`nj_rgb565_paint_row` 要求源和目标分别按 4 和 2 字节对齐，且内存不重叠。行首未对齐时使用软件渲染器的安全读写路径。
+
+修改后运行 `test_lcdui` 和 `test_gfx`。[绘制基准](../tools/bench_gfx.c) 的 `--rgb565` 比较 240×320 对齐画面及 37×29 非对齐图块，覆盖不透明、全透明、半透明和混合像素。比较每像素耗时前先确认各组输出校验值相同。
+
 ## GameCanvas 地图闪烁
 
 游戏可以在 `setCurrent()` 后立即提交第一帧，并在系统处理首次显示请求前开始画下一帧。[显示调度](../src/midp/lcdui/display.inc)用 `NJ_MIDP_REPAINT_SHOW` 区分系统的首次显示与游戏主动调用的 `repaint()`。如果首次显示前已经 `flushGraphics()`，仍要递送可见性回调，并保留已提交的像素。局部提交只能改变指定区域。
@@ -80,6 +88,8 @@ ctest --test-dir build-check -R '^test_m3g_(pixels|targets|depth_iterator)$' --o
 ```
 
 完整回归需要[首页所列的测试输入](../README.zh-CN.md#构建)。独立检查可写全局变量时，`tools/check_no_statics.sh` 默认分批并行编译，每批最多四个任务。内存有限时可用 `NJ_STATICS_JOBS=1 bash tools/check_no_statics.sh`。也可传入已编译的目标文件进行检查。
+
+当深度平面的水平步长精确为零时，同一行复用首个像素的深度键。不能只根据定点近似是否为零判断，接近深度分界的数值仍需保留双精度回退。`test_m3g_parallel` 对照串行与并行的颜色和深度。[深度基准](../tools/bench_m3g_depth.c) 中的 `row_depth` 两项分别检查纯色和贴图三角形。
 
 ## 历史资料
 
