@@ -136,6 +136,7 @@ int main(void)
     vm = nj_vm_create(&port, 2u * 1024u * 1024u);
     CHECK(vm != NULL);
     if (!vm) {
+        nj_port_shutdown(&port);
         return 1;
     }
     CHECK(nj_class_load(vm, "SyncRunThread", SyncRunThread,
@@ -148,6 +149,7 @@ int main(void)
         test_contended(vm, runs);
     }
     nj_vm_destroy(vm);
+    nj_port_shutdown(&port);
     if (failures) {
         fprintf(stderr, "test_monitor_compat: %d failure(s)\n", failures);
         return 1;

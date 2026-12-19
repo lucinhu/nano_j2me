@@ -37,6 +37,7 @@
  */
 #include "nj_internal.h"
 #include "nj_midp.h"
+#include "nj_m3g_pixels.h"
 #include "nj2me/nj_inflate.h"
 #include "nj2me/nj_gfx_triangles.h"
 
@@ -1300,10 +1301,10 @@ static void m3g_free_refs(nj_vm *vm, nj_m3g_object *objs, nj_u4 nobj)
 }
 #endif
 
-nj_status nj_m3g_scan_objects(nj_vm *vm, const nj_u1 *p, nj_u4 n,
+static nj_status m3g_scan_objects(nj_vm *vm, const nj_u1 *p, nj_u4 n,
                               nj_m3g_object *out, nj_u4 out_cap,
                               nj_u4 *count, nj_u4 *sections,
-                              char *err, nj_u4 errcap)
+                              char *err, nj_u4 errcap, int borrow_plain)
 {
     nj_u4 off, nsec = 0, nobj = 0, scratch_cap = 0;
     nj_u1 *scratch = NULL;
@@ -1406,7 +1407,10 @@ nj_status nj_m3g_scan_objects(nj_vm *vm, const nj_u1 *p, nj_u4 n,
                          * overflow children are copied from the original bytes. */
                         if (f->nrefs_total) { f->ref_off += header - 12u; }
                     }
-                    if (f->data && f->data_len) {
+                    /* Loader.load(String) owns the JAR resource until linking
+                     * finishes. Plain sections can point straight into it.
+                     * Inflated scratch is overwritten on the next section. */
+                    if (f->data && f->data_len && (!borrow_plain || body == scratch)) {
                         f->owned_data = (nj_u1 *)nj_host_alloc(vm, f->data_len);
                         if (!f->owned_data) { M3G_SCAN_FAIL("out of host memory for object data"); }
                         memcpy(f->owned_data, f->data, f->data_len);
@@ -1505,6 +1509,14 @@ nj_status nj_m3g_scan_objects(nj_vm *vm, const nj_u1 *p, nj_u4 n,
     return NJ_OK;
 }
 
+
+nj_status nj_m3g_scan_objects(nj_vm *vm, const nj_u1 *p, nj_u4 n,
+                              nj_m3g_object *out, nj_u4 out_cap,
+                              nj_u4 *count, nj_u4 *sections,
+                              char *err, nj_u4 errcap)
+{
+    return m3g_scan_objects(vm, p, n, out, out_cap, count, sections, err, errcap, 0);
+}
 
 /*
  * Walk the object stream inside one inflated section.
@@ -7007,7 +7019,7 @@ static nj_status m3g_build_objects(nj_vm *vm, const nj_u1 *data, nj_u4 len,
     /* Count before decoding. A fixed 4096-entry table consumed hundreds of
      * kilobytes even for a single texture, and nested external loads kept
      * several such tables alive. The count-only scan owns only section
-     * scratch; object payloads are copied once, in the second pass. */
+     * scratch. The second pass borrows only stable, host-owned input. */
     if (nj_m3g_scan_objects(vm, data, len, NULL, 0u,
                             &nobj, &nsec, err, sizeof(err)) != NJ_OK) {
         return nj_throw(vm, "java/io/IOException", err);
@@ -7021,8 +7033,8 @@ static nj_status m3g_build_objects(nj_vm *vm, const nj_u1 *data, nj_u4 len,
     if (!objs) {
         return nj_throw(vm, "java/lang/OutOfMemoryError", "the object table");
     }
-    if (nj_m3g_scan_objects(vm, (const nj_u1 *)data, len, objs, cap,
-                            &nobj, &nsec, err, sizeof(err)) != NJ_OK) {
+    if (m3g_scan_objects(vm, data, len, objs, cap, &nobj, &nsec, err, sizeof(err),
+                         base != NULL) != NJ_OK) {
         m3g_free_refs(vm, objs, nobj);
         nj_host_free(vm, objs);
         return nj_throw(vm, "java/io/IOException", err);
@@ -8142,7 +8154,7 @@ static const nj_builtin_field tsa_fields[] = {
 };
 
 /*
- * Validate a strip table before it can reach the rasteriser.  jr_strip()
+ * Validate a strip table before it can reach the rasteriser.  jr_primitives()
  * trusts idx[first + i] and walks exactly the length the table names, so a
  * length that runs past the index array is a heap read overrun; a length
  * below three is an invalid strip, and a NULL table is a NullPointerException.
@@ -11306,9 +11318,9 @@ static nj_u4 sw_blend(nj_u4 src, nj_u4 dst, int mode, int awrite)
     nj_u4 r, g, b, oa;
 
     if (mode == 65) {                     /* ALPHA_ADD: src*a + dst */
-        r = (sr * a) / 255u + dr;
-        g = (sg * a) / 255u + dg;
-        b = (sb * a) / 255u + db;
+        r = sw_div255(sr * a) + dr;
+        g = sw_div255(sg * a) + dg;
+        b = sw_div255(sb * a) + db;
     } else if (mode == 66 || mode == 67) {  /* MODULATE, MODULATE_X2 */
         nj_u4 m = (mode == 67) ? 2u : 1u;
 
@@ -11316,9 +11328,9 @@ static nj_u4 sw_blend(nj_u4 src, nj_u4 dst, int mode, int awrite)
         g = (sg * dg * m) / 255u;
         b = (sb * db * m) / 255u;
     } else {                              /* 64 ALPHA: src over dst */
-        r = (sr * a + dr * inv) / 255u;
-        g = (sg * a + dg * inv) / 255u;
-        b = (sb * a + db * inv) / 255u;
+        r = sw_div255(sr * a + dr * inv);
+        g = sw_div255(sg * a + dg * inv);
+        b = sw_div255(sb * a + db * inv);
     }
     if (r > 255u) { r = 255u; }
     if (g > 255u) { g = 255u; }
@@ -11326,31 +11338,11 @@ static nj_u4 sw_blend(nj_u4 src, nj_u4 dst, int mode, int awrite)
     if (!awrite) {
         oa = (dst >> 24) & 0xFFu;
     } else if (mode == 64) {
-        oa = a + (((dst >> 24) & 0xFFu) * inv) / 255u;
+        oa = a + sw_div255(((dst >> 24) & 0xFFu) * inv);
         if (oa > 255u) { oa = 255u; }
     } else {
         oa = 255u;
     }
-    return (oa << 24) | (r << 16) | (g << 8) | b;
-}
-
-/* ALPHA blend for opaque ARGB targets with alpha writes enabled; the exact
- * arithmetic of sw_blend(src, dst, 64, 1) without its mode/alpha branches. */
-static inline nj_u4 sw_blend_alpha_argb(nj_u4 src, nj_u4 dst)
-{
-    nj_u4 a = (src >> 24) & 0xFFu;
-    nj_u4 inv = 255u - a;
-    nj_u4 sr = (src >> 16) & 0xFFu, sg = (src >> 8) & 0xFFu, sb = src & 0xFFu;
-    nj_u4 dr = (dst >> 16) & 0xFFu, dg = (dst >> 8) & 0xFFu, db = dst & 0xFFu;
-    nj_u4 r = (sr * a + dr * inv) / 255u;
-    nj_u4 g = (sg * a + dg * inv) / 255u;
-    nj_u4 b = (sb * a + db * inv) / 255u;
-    nj_u4 oa = a + (((dst >> 24) & 0xFFu) * inv) / 255u;
-
-    if (r > 255u) { r = 255u; }
-    if (g > 255u) { g = 255u; }
-    if (b > 255u) { b = 255u; }
-    if (oa > 255u) { oa = 255u; }
     return (oa << 24) | (r << 16) | (g << 8) | b;
 }
 
@@ -11601,7 +11593,7 @@ static inline nj_u4 sw_tex_alpha(const m3g_sw *sw, nj_u4 ta, nj_u4 argb)
         return a;                 /* DECAL, or REPLACE without texture alpha */
     }
     if (sw->texfunc == 228) { return ta; }
-    return (a * ta + 127u) / 255u; /* MODULATE, ADD and BLEND */
+    return sw_div255(a * ta + 127u); /* MODULATE, ADD and BLEND */
 }
 
 static int sw_filtered(int filter)
@@ -11634,7 +11626,15 @@ static nj_u4 sw_texel(const m3g_sw *sw, float s, float t, nj_u4 argb)
         if (ft < 0.0f) { ft += 1.0f; }
         if (ft >= 1.0f) { ft = 0.999f; }
     }
-    if (sw_filtered(sw->filt_image) &&
+    if (!sw->sprite && sw->tex_bpp == 4 && sw->wrap_s == 240 && sw->wrap_t == 240 &&
+        (sw->filt_image == 209 || sw->filt_image == 129) &&
+        sw->tex_w <= 32768 && sw->tex_h <= 32768) {
+        nj_u4 texel = sw_linear_rgba(sw->tex, sw->tex_w, sw->tex_h, fs, ft);
+        ta = texel >> 24;
+        tr = (texel >> 16) & 255u;
+        tg = (texel >> 8) & 255u;
+        tb = texel & 255u;
+    } else if (sw_filtered(sw->filt_image) &&
         (sw->tex_w > 1 || sw->tex_h > 1)) {
         /*
          * FILTER_LINEAR: the four texels around the sample point, weighted by
@@ -11736,9 +11736,9 @@ static nj_u4 sw_texel(const m3g_sw *sw, float s, float t, nj_u4 argb)
         return (ta << 24) | (tr << 16) | (tg << 8) | tb;
     }
     return (ta << 24)
-         | (((tr * ((argb >> 16) & 0xFFu)) / 255u) << 16)
-         | (((tg * ((argb >> 8) & 0xFFu)) / 255u) << 8)
-         | ((tb * (argb & 0xFFu)) / 255u);
+         | ((sw_div255(tr * ((argb >> 16) & 0xFFu))) << 16)
+         | ((sw_div255(tg * ((argb >> 8) & 0xFFu))) << 8)
+         | (sw_div255(tb * (argb & 0xFFu)));
 }
 
 /* Nearest sampling shared by the flat textured spans. Keep the wrap and
@@ -11899,88 +11899,7 @@ static inline int sw_ceil_i(float f)
     return i;
 }
 
-/* Non-finite offset arguments have no specified Java exception. Saturate
- * infinities and discard an indeterminate NaN instead of converting it to int. */
-static inline nj_s4 sw_depth_key(double key, int clamp)
-{
-    if (!clamp) { return (nj_s4)key; }
-    if (key != key) { return 0; }
-    if (key <= 1.0) { return 1; }
-    if (key >= 16777216.0) { return 16777216; }
-    return (nj_s4)key;
-}
-
-/*
- * Fast depth-key iterator for the span loops.
- *
- * S31 has single-precision FPU only, so a per-pixel double add and
- * double->int conversion call two libgcc soft-float routines.  In the
- * unclamped case every depth lies inside [2, 2^24), which is exactly the
- * range the original code proved safe.  Accumulate the same affine plane in
- * Q39 fixed point and fall back to the original sequential double additions
- * whenever the fixed fractional part is within rounding distance of an
- * integer (or when clamping is active).  The integer key is then identical
- * to the original path; the common no-boundary case avoids both calls.
- */
-#define M3G_Z_SHIFT 39
-#define M3G_Z_SCALE 549755813888.0
-#define M3G_Z_FRAC_MASK ((1ULL << M3G_Z_SHIFT) - 1u)
-#define M3G_Z_GUARD (1ULL << 20)
-typedef struct {
-    double start, step;
-    double pz, dxz;
-    int64_t fixed, dfixed;
-    uint32_t index;
-    int fast;
-} m3g_z;
-
-static inline void m3g_z_init(m3g_z *z, double pz, double dxz, int clamp)
-{
-    z->start = pz;
-    z->step = dxz;
-    z->pz = pz;
-    z->dxz = dxz;
-    z->index = 0;
-    z->fast = 0;
-    if (!clamp && isfinite(pz) && isfinite(dxz) &&
-        pz >= 0.0 && pz < 16777215.5 && dxz > -8388608.0 && dxz < 8388608.0) {
-        double sf = pz * M3G_Z_SCALE;
-        double df = dxz * M3G_Z_SCALE;
-        if (sf >= 0.0 && sf < 9223372036854774784.0 &&
-            df > -9223372036854774784.0 && df < 9223372036854774784.0) {
-            z->fixed = (int64_t)sf;
-            z->dfixed = (int64_t)df;
-            z->fast = 1;
-        }
-    }
-}
-
-static inline nj_s4 m3g_z_next(m3g_z *z, int clamp)
-{
-    if (z->fast) {
-        uint64_t frac = (uint64_t)z->fixed & M3G_Z_FRAC_MASK;
-        if (z->fixed >= 0 && frac >= M3G_Z_GUARD &&
-            frac <= M3G_Z_FRAC_MASK - M3G_Z_GUARD) {
-            nj_s4 key = (nj_s4)(z->fixed >> M3G_Z_SHIFT);
-            z->fixed += z->dfixed;
-            z->index++;
-            return key;
-        }
-        double d = z->start;
-        for (uint32_t i = 0; i < z->index; ++i) d += z->step;
-        nj_s4 key = sw_depth_key(d, clamp);
-        z->fixed += z->dfixed;
-        z->index++;
-        if (!clamp && z->fixed >= 0) return key;
-        z->fast = 0;
-        z->pz = d + z->step;
-        z->dxz = z->step;
-        return key;
-    }
-    nj_s4 key = sw_depth_key(z->pz, clamp);
-    z->pz += z->dxz;
-    return key;
-}
+#include "nj_m3g_depth.h"
 
 /* Keep sampling paths small enough for register allocation and loop
  * specialization. Span state belongs to one rasterized row; inverse-w and
@@ -11988,7 +11907,7 @@ static inline nj_s4 m3g_z_next(m3g_z *z, int clamp)
 typedef struct {
     m3g_sw *sw;
     int format, bpp, gouraud, alpha_ramp, tex_near, st_outer, has_tex, depth_constant,
-        depth_clamp, dtest, dwrite, xl, xr, py;
+        dtest, dwrite, xl, xr, py;
     nj_u4 flat;
     nj_s4 constant_key;
     nj_s4 *z;
@@ -11996,9 +11915,8 @@ typedef struct {
     nj_u1 *drow;
     float x0, y0, x1, y1, x2, y2, area, ia, pg, ph, pk, rr, rgc, rbc, ra, dxg, dxh, dxk,
         dxr, dxgc, dxb, dxa;
-    double pz, dxz;
-    int flat_opaque, flat_tex565, flat_texargb, fog_state;
-    int gouraud_texargb;
+    m3g_z zi;
+    int fog_state;
 } m3g_span;
 
 #if NJ_M3G_FAST_PATHS
@@ -12010,7 +11928,6 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
     int format = p->format;
     int bpp = p->bpp;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl;
@@ -12023,8 +11940,7 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
     float ia = p->ia;
     float pg = p->pg;
     float dxg = p->dxg;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    m3g_z zi = p->zi;
     int fog_state = p->fog_state;
 
     const int fog_here = fog_state;
@@ -12033,7 +11949,7 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
     if (format == NJ_PIXFMT_ARGB8888 && !sw->fog) {
         /* Opaque ARGB target with no fog: skip the format and fog dispatch. */
         for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg) {
-            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
             if (key > 0 && (!dtest || key >= z[o])) {
                 if (dwrite) z[o] = key;
                 memcpy(drow, &flat, sizeof(flat));
@@ -12045,7 +11961,7 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
     if (format == NJ_PIXFMT_RGB565 && !sw->fog) {
         nj_u2 flat565 = m3g_pack565(flat);
         for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg) {
-            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
             if (key > 0 && (!dtest || key >= z[o])) {
                 if (dwrite) z[o] = key;
                 memcpy(drow, &flat565, sizeof(flat565));
@@ -12056,7 +11972,7 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
     }
 
     for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg) {
-        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
 
         if (key > 0 && (!dtest || key >= z[o])) {
             if (dwrite) {
@@ -12085,7 +12001,6 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
     int bpp = p->bpp;
     int st_outer = p->st_outer;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl;
@@ -12102,8 +12017,7 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
     float dxg = p->dxg;
     float dxh = p->dxh;
     float dxk = p->dxk;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    m3g_z zi = p->zi;
     int fog_state = p->fog_state;
 
     const nj_u4 fr = (flat >> 16) & 0xFFu;
@@ -12129,7 +12043,7 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
         const nj_u4 flat_a = (flat >> 24) & 0xFFu;
         for (px = xl; px <= xr;
              px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
-            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
             const nj_u1 *tp;
             nj_u4 tr, tg, tb, ta, c;
             float cp;
@@ -12150,10 +12064,10 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
                      ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
             }
             ta = flat_a == 255u ? (nj_u4)tp[3] :
-                 (flat_a * (nj_u4)tp[3] + 127u) / 255u;
-            tr = (tp[0] * fr) / 255u;
-            tg = (tp[1] * fg) / 255u;
-            tb = (tp[2] * fb) / 255u;
+                 sw_div255(flat_a * (nj_u4)tp[3] + 127u);
+            tr = sw_div255(tp[0] * fr);
+            tg = sw_div255(tp[1] * fg);
+            tb = sw_div255(tp[2] * fb);
             z[o] = key;
             if (ta < 255u) {
                 nj_u4 d = m3g_pixel_read(drow, NJ_PIXFMT_RGB565);
@@ -12171,7 +12085,7 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
 
     for (px = xl; px <= xr;
          px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
-        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
         const nj_u1 *tp;
         nj_u4 tr, tg, tb, ta, c;
         float cp;
@@ -12193,9 +12107,9 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
         tg = tp[1];
         tb = tp[2];
         if (tint) {
-            tr = (tr * fr) / 255u;
-            tg = (tg * fg) / 255u;
-            tb = (tb * fb) / 255u;
+            tr = sw_div255(tr * fr);
+            tg = sw_div255(tg * fg);
+            tb = sw_div255(tb * fb);
         }
         if (fog_here == 2) {
             tr = (sw->fog_colour >> 16) & 0xFFu;
@@ -12243,7 +12157,6 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
     int bpp = p->bpp;
     int st_outer = p->st_outer;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl;
@@ -12260,8 +12173,7 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
     float dxg = p->dxg;
     float dxh = p->dxh;
     float dxk = p->dxk;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    m3g_z zi = p->zi;
     int fog_state = p->fog_state;
 
     const nj_u4 fr = (flat >> 16) & 0xFFu;
@@ -12294,7 +12206,7 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
             for (px = xl; px <= xr;
                  px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
                 nj_s4 key =
-                    depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+                    depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
                 const nj_u1 *tp;
                 nj_u4 tr, tg, tb, ta, c;
                 float cp;
@@ -12317,11 +12229,11 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
                          ((nj_size)vv * (nj_size)texw + (nj_size)uu) * (nj_size)texbpp;
                 }
                 ta = flat_a == 255u ? (nj_u4)tp[3] :
-                     (flat_a * (nj_u4)tp[3] + 127u) / 255u;
+                     sw_div255(flat_a * (nj_u4)tp[3] + 127u);
                 if (athresh > 0 && (nj_s4)ta < athresh) continue;
-                tr = (tp[0] * fr) / 255u;
-                tg = (tp[1] * fg) / 255u;
-                tb = (tp[2] * fb) / 255u;
+                tr = sw_div255(tp[0] * fr);
+                tg = sw_div255(tp[1] * fg);
+                tb = sw_div255(tp[2] * fb);
                 z[o] = key;
                 c = (ta << 24) | (tr << 16) | (tg << 8) | tb;
                 if (ta < 255u) {
@@ -12339,7 +12251,7 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
             for (px = xl; px <= xr;
                  px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
                 nj_s4 key =
-                    depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+                    depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
                 const nj_u1 *tp;
                 nj_u4 tr, tg, tb, ta, c;
                 float cp;
@@ -12380,9 +12292,9 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
                 tr = tp[0];
                 tg = tp[1];
                 tb = tp[2];
-                tr = (tr * fr) / 255u;
-                tg = (tg * fg) / 255u;
-                tb = (tb * fb) / 255u;
+                tr = sw_div255(tr * fr);
+                tg = sw_div255(tg * fg);
+                tb = sw_div255(tb * fb);
                 z[o] = key;
                 c = (ta << 24) | (tr << 16) | (tg << 8) | tb;
                 memcpy(drow, &c, sizeof(c));
@@ -12392,7 +12304,7 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
             for (px = xl; px <= xr;
                  px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
                 nj_s4 key =
-                    depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+                    depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
                 const nj_u1 *tp;
                 nj_u4 tr, tg, tb, ta, c;
                 float cp;
@@ -12434,9 +12346,9 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
                 tg = tp[1];
                 tb = tp[2];
                 if (tint) {
-                    tr = (tr * fr) / 255u;
-                    tg = (tg * fg) / 255u;
-                    tb = (tb * fb) / 255u;
+                    tr = sw_div255(tr * fr);
+                    tg = sw_div255(tg * fg);
+                    tb = sw_div255(tb * fb);
                 }
                 if (fog_here == 2) {
                     tr = (sw->fog_colour >> 16) & 0xFFu;
@@ -12471,7 +12383,7 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
     } else {
         for (px = xl; px <= xr;
              px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
-            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
             const nj_u1 *tp;
             nj_u4 tr, tg, tb, ta, c;
             float cp;
@@ -12493,9 +12405,9 @@ static nj_u4 sw_span_flat_texargb(const m3g_span *p)
             tg = tp[1];
             tb = tp[2];
             if (tint) {
-                tr = (tr * fr) / 255u;
-                tg = (tg * fg) / 255u;
-                tb = (tb * fb) / 255u;
+                tr = sw_div255(tr * fr);
+                tg = sw_div255(tg * fg);
+                tb = sw_div255(tb * fb);
             }
             if (fog_here == 2) {
                 tr = (sw->fog_colour >> 16) & 0xFFu;
@@ -12547,7 +12459,6 @@ static nj_u4 sw_span_gouraud_texargb(const m3g_span *p)
     int bpp = p->bpp;
     int st_outer = p->st_outer;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl;
@@ -12566,12 +12477,11 @@ static nj_u4 sw_span_gouraud_texargb(const m3g_span *p)
     float rbc = p->rbc;
     float dxg = p->dxg, dxh = p->dxh, dxk = p->dxk;
     float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    m3g_z zi = p->zi;
 
     for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh,
         pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb) {
-        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
         nj_u4 c, ca;
 
         if (key <= 0) {
@@ -12589,9 +12499,9 @@ static nj_u4 sw_span_gouraud_texargb(const m3g_span *p)
             nj_u4 tr = tp[0], tg = tp[1], tb = tp[2];
             nj_u4 ta = sw_tex_alpha(sw, (sw->tex_bpp == 4) ? (nj_u4)tp[3] : 255u, c);
 
-            c = (ta << 24) | (((tr * ((c >> 16) & 0xFFu)) / 255u) << 16) |
-                (((tg * ((c >> 8) & 0xFFu)) / 255u) << 8) |
-                ((tb * (c & 0xFFu)) / 255u);
+            c = (ta << 24) | (sw_div255(tr * ((c >> 16) & 0xFFu)) << 16) |
+                (sw_div255(tg * ((c >> 8) & 0xFFu)) << 8) |
+                sw_div255(tb * (c & 0xFFu));
         }
         ca = (c >> 24) & 0xFFu;
         if (dwrite) {
@@ -12623,7 +12533,6 @@ static nj_u4 sw_span_gouraud_argb(const m3g_span *p)
     m3g_sw *sw = p->sw;
     int bpp = p->bpp;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl, xr = p->xr;
@@ -12638,13 +12547,12 @@ static nj_u4 sw_span_gouraud_argb(const m3g_span *p)
     float dxg = p->dxg;
     float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
     int alpha_ramp = p->alpha_ramp;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    m3g_z zi = p->zi;
 
     (void)sw; (void)bpp;
     for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg,
         rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
-        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
         nj_u4 c;
         if (key <= 0) continue;
         if (dtest && key < z[o]) continue;
@@ -12677,7 +12585,6 @@ static nj_u4 sw_span_gouraud_rgb565(const m3g_span *p)
     m3g_sw *sw = p->sw;
     int bpp = p->bpp;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl, xr = p->xr;
@@ -12692,13 +12599,12 @@ static nj_u4 sw_span_gouraud_rgb565(const m3g_span *p)
     float dxg = p->dxg;
     float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
     int alpha_ramp = p->alpha_ramp;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    m3g_z zi = p->zi;
 
     (void)sw; (void)bpp;
     for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg,
         rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
-        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
         nj_u4 c;
         if (key <= 0) continue;
         if (dtest && key < z[o]) continue;
@@ -12734,7 +12640,6 @@ static nj_u4 sw_span_gouraud_linear_argb(const m3g_span *p)
     int bpp = p->bpp;
     int st_outer = p->st_outer;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl, xr = p->xr;
@@ -12749,17 +12654,15 @@ static nj_u4 sw_span_gouraud_linear_argb(const m3g_span *p)
     float dxg = p->dxg, dxh = p->dxh, dxk = p->dxk;
     float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
     int alpha_ramp = p->alpha_ramp;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
+    m3g_z zi = p->zi;
     const nj_u1 *texp = sw->tex;
     const int texw = sw->tex_w, texh = sw->tex_h;
-    const float texwf = (float)texw, texhf = (float)texh;
-    const int last_u = texw - 1, last_v = texh - 1;
+
 
     (void)st_outer; (void)bpp;
     for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh,
         pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
-        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
         nj_u4 c, tr, tg, tb, ta;
 
         if (key <= 0) continue;
@@ -12773,51 +12676,19 @@ static nj_u4 sw_span_gouraud_linear_argb(const m3g_span *p)
         }
         {
             float rcp = 1.0f / pg;
-            float fs = ph * rcp;
-            float ft = pk * rcp;
-            float x, y;
-            int u0, v0, u1, v1, fu, fv;
-            nj_u4 w00, w10, w01, w11;
-            const nj_u1 *p00, *p10, *p01, *p11;
-
-            fs = fs < 0.0f ? 0.0f : (fs > 1.0f ? 1.0f : fs);
-            ft = ft < 0.0f ? 0.0f : (ft > 1.0f ? 1.0f : ft);
-            x = fs * texwf - 0.5f;
-            y = ft * texhf - 0.5f;
-            u0 = (int)x;
-            v0 = (int)y;
-            if (u0 < 0) u0 = 0;
-            if (u0 > last_u) u0 = last_u;
-            if (v0 < 0) v0 = 0;
-            if (v0 > last_v) v0 = last_v;
-            fu = (int)((x - (float)u0) * 256.0f + 0.5f);
-            fv = (int)((y - (float)v0) * 256.0f + 0.5f);
-            if (fu < 0) fu = 0;
-            if (fu > 256) fu = 256;
-            if (fv < 0) fv = 0;
-            if (fv > 256) fv = 256;
-            u1 = u0 < last_u ? u0 + 1 : u0;
-            v1 = v0 < last_v ? v0 + 1 : v0;
-            w00 = (nj_u4)(256 - fu) * (nj_u4)(256 - fv);
-            w10 = (nj_u4)fu * (nj_u4)(256 - fv);
-            w01 = (nj_u4)(256 - fu) * (nj_u4)fv;
-            w11 = (nj_u4)fu * (nj_u4)fv;
-            p00 = texp + ((nj_size)v0 * (nj_size)texw + (nj_size)u0) * 4u;
-            p10 = p00 + (u1 - u0) * 4;
-            p01 = p00 + (nj_size)(v1 - v0) * (nj_size)texw * 4u;
-            p11 = p01 + (u1 - u0) * 4;
-            ta = (p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11) >> 16;
-            tr = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) >> 16;
-            tg = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) >> 16;
-            tb = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) >> 16;
+            nj_u4 texel = sw_linear_rgba(texp, texw, texh, ph * rcp, pk * rcp);
+            ta = texel >> 24;
+            tr = (texel >> 16) & 255u;
+            tg = (texel >> 8) & 255u;
+            tb = texel & 255u;
         }
         {
             nj_u4 a = c >> 24;
-            if (a != 255u) ta = (a * ta + 127u) / 255u;
+            if (a != 255u) ta = sw_div255(a * ta + 127u);
             c = (ta << 24) |
-                (((tr * ((c >> 16) & 0xFFu)) / 255u) << 16) |
-                (((tg * ((c >> 8) & 0xFFu)) / 255u) << 8) |
-                ((tb * (c & 0xFFu)) / 255u);
+                (sw_div255(tr * ((c >> 16) & 0xFFu)) << 16) |
+                (sw_div255(tg * ((c >> 8) & 0xFFu)) << 8) |
+                sw_div255(tb * (c & 0xFFu));
         }
         if (dwrite) z[o] = key;
         if ((c >> 24) < 255u) {
@@ -12846,7 +12717,6 @@ static nj_u4 sw_span(const m3g_span *p)
     int st_outer = p->st_outer;
     int has_tex = p->has_tex;
     int depth_constant = p->depth_constant;
-    int depth_clamp = p->depth_clamp;
     int dtest = p->dtest;
     int dwrite = p->dwrite;
     int xl = p->xl;
@@ -12879,49 +12749,10 @@ static nj_u4 sw_span(const m3g_span *p)
     float dxgc = p->dxgc;
     float dxb = p->dxb;
     float dxa = p->dxa;
-    m3g_z zi = {0};
-    if (!depth_constant) m3g_z_init(&zi, p->pz, p->dxz, depth_clamp);
-#if NJ_M3G_FAST_PATHS
-    int flat_opaque = p->flat_opaque;
-    int flat_tex565 = p->flat_tex565;
-    int flat_texargb = p->flat_texargb;
-    int gouraud_texargb = p->gouraud_texargb;
-#endif
-#if NJ_M3G_FAST_PATHS
-    /* Window depth is independent of 1/w (used only for UV/fog).
-     * All paths share the same depth plane and key conversion. */
-    if (flat_opaque) {
-        drawn |= sw_span_flat_opaque(p);
-    } else
-#endif
-#if NJ_M3G_FAST_PATHS
-        if (flat_tex565) {
-        drawn |= sw_span_flat_tex565(p);
-    } else if (flat_texargb) {
-        drawn |= sw_span_flat_texargb(p);
-    } else if (gouraud_texargb) {
-        drawn |= sw_span_gouraud_texargb(p);
-    } else if (!has_tex && gouraud && format == NJ_PIXFMT_ARGB8888 &&
-               !sw->sprite && !sw->fog && sw->blend == 64 &&
-               sw->awrite && sw->athresh == 0) {
-        drawn |= sw_span_gouraud_argb(p);
-    } else if (!has_tex && gouraud && format == NJ_PIXFMT_RGB565 &&
-               !sw->sprite && !sw->fog && sw->blend == 64 &&
-               sw->awrite && sw->athresh == 0) {
-        drawn |= sw_span_gouraud_rgb565(p);
-    } else if (gouraud && has_tex && !tex_near &&
-               format == NJ_PIXFMT_ARGB8888 && !sw->sprite && !sw->fog &&
-               !st_outer && sw->wrap_s == 240 && sw->wrap_t == 240 &&
-               sw->tex_bpp == 4 && sw->texfunc == 227 &&
-               (sw->filt_image == 209 || sw->filt_image == 129) &&
-               (sw->tex_w > 1 || sw->tex_h > 1) &&
-               sw->blend == 64 && sw->awrite && sw->athresh == 0) {
-        drawn |= sw_span_gouraud_linear_argb(p);
-    } else
-#endif
+    m3g_z zi = p->zi;
         for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh,
             pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
-            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, depth_clamp);
+            nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
             nj_u4 c, ca;
 
             if (sw->sprite) {
@@ -12983,9 +12814,9 @@ static nj_u4 sw_span(const m3g_span *p)
                     if (sw->texfunc == 228 || sw->texfunc == 226) {
                         c = (ta << 24) | (tr << 16) | (tg << 8) | tb;
                     } else {
-                        c = (ta << 24) | (((tr * ((c >> 16) & 0xFFu)) / 255u) << 16) |
-                            (((tg * ((c >> 8) & 0xFFu)) / 255u) << 8) |
-                            ((tb * (c & 0xFFu)) / 255u);
+                        c = (ta << 24) | (sw_div255(tr * ((c >> 16) & 0xFFu)) << 16) |
+                            (sw_div255(tg * ((c >> 8) & 0xFFu)) << 8) |
+                            sw_div255(tb * (c & 0xFFu));
                     }
                 } else {
                     c = sw_texel(sw, st_outer ? ph / pg : ph * rcp,
@@ -12998,7 +12829,7 @@ static nj_u4 sw_span(const m3g_span *p)
                 c = sw_fog(sw, pg * ia, c);
             }
             if (sw->sprite) {
-                nj_u4 a = ((c >> 24) * (nj_u4)sw->sprite_alpha + 127u) / 255u;
+                nj_u4 a = sw_div255((c >> 24) * (nj_u4)sw->sprite_alpha + 127u);
                 float f = sw->sprite_fog;
                 int ch;
                 nj_u4 fogged = a << 24;
@@ -13046,7 +12877,7 @@ static nj_u4 sw_span(const m3g_span *p)
 
 static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
                     const double depth[3], const float st[6], int has_tex,
-                    const nj_u4 rgb[3], const nj_u4 rgb2[3], int twosided, int band)
+                    const nj_u4 rgb[3], const nj_u4 rgb2[3], int twosided, int band, int cut)
 {
     float x0 = xy[0], y0 = xy[1], x1 = xy[2], y1 = xy[3], x2 = xy[4], y2 = xy[5];
     float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
@@ -13058,6 +12889,7 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     float dxe0, dye0, dxe1, dye1, dxe2, dye2, dxg, dyg, dxh, dyh, dxk, dyk;
     double zrow = 1.0, dxz = 0.0, dyz = 0.0;
     m3g_span span;
+    m3g_z_plane plane = {0};
     int depth_clamp = 0, depth_constant;
     nj_s4 constant_key;
     nj_u1 *dst;
@@ -13246,7 +13078,8 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     if (maxy > sw->vy + sw->vh - 1) {
         maxy = sw->vy + sw->vh - 1;
     }
-    if (minx > maxx || miny > maxy) {
+    if (minx > maxx || miny > maxy ||
+        (cut >= 0 && (band == 0 ? miny >= cut : maxy < cut))) {
         return 0u;
     }
     dst = (nj_u1 *)sw->surf->pixels;
@@ -13333,7 +13166,11 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     int dwrite = sw->dwrite;
     nj_s4 *z = sw->z;
 
-    if (dtest || dwrite) {
+    if ((dtest || dwrite) && depth[0] == depth[1] && depth[0] == depth[2] &&
+        sw->depth_factor == 0.0f && sw->depth_units == 0.0f) {
+        zrow = 1.5 + (1.0 - depth[0]) * 16777215.0;
+        depth_clamp = 1;
+    } else if (dtest || dwrite) {
         double ax = (double)x1 - x0, ay = (double)y1 - y0;
         double bx = (double)x2 - x0, by = (double)y2 - y0;
         double da = ax * by - bx * ay;
@@ -13369,6 +13206,8 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             double high = zrow + fmax(0.0, zx) + fmax(0.0, zy);
             depth_clamp =
                 !isfinite(low) || !isfinite(high) || low < 2.0 || high >= 16777216.0;
+            m3g_z_prepare(&plane, zrow, dxz, dyz, low, high,
+                          maxx - minx, maxy - miny, depth_clamp);
         }
     }
     depth_constant = dxz == 0.0 && dyz == 0.0;
@@ -13386,7 +13225,7 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     span.st_outer = st_outer;
     span.has_tex = has_tex;
     span.depth_constant = depth_constant;
-    span.depth_clamp = depth_clamp;
+    span.zi = (m3g_z){0};
     span.dtest = dtest;
     span.dwrite = dwrite;
     span.flat = flat;
@@ -13407,13 +13246,29 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     span.dxgc = dxgc;
     span.dxb = dxb;
     span.dxa = dxa;
-    span.dxz = dxz;
+    /* All rows in this band share a shader. Select it once so the
+     * register-heavy general loop is never entered on a dedicated path. */
+    nj_u4 (*shade)(const m3g_span *) = sw_span;
 #if NJ_M3G_FAST_PATHS
-    span.flat_opaque = flat_opaque;
-    span.flat_tex565 = flat_tex565;
-    span.flat_texargb = flat_texargb;
-    span.gouraud_texargb = gouraud_texargb;
     span.fog_state = fog_state;
+    if (flat_opaque) shade = sw_span_flat_opaque;
+    else if (flat_tex565) shade = sw_span_flat_tex565;
+    else if (flat_texargb) shade = sw_span_flat_texargb;
+    else if (gouraud_texargb) shade = sw_span_gouraud_texargb;
+    else if (gouraud && !sw->sprite && !sw->fog && sw->blend == 64 &&
+             sw->awrite && sw->athresh == 0) {
+        if (!has_tex) {
+            if (format == NJ_PIXFMT_ARGB8888) shade = sw_span_gouraud_argb;
+            else if (format == NJ_PIXFMT_RGB565) shade = sw_span_gouraud_rgb565;
+        } else if (!tex_near && format == NJ_PIXFMT_ARGB8888 && !st_outer &&
+                   sw->wrap_s == 240 && sw->wrap_t == 240 && sw->tex &&
+                   sw->tex_bpp == 4 && sw->texfunc == 227 &&
+                   sw->tex_w > 0 && sw->tex_h > 0 && sw->tex_w <= 32768 && sw->tex_h <= 32768 &&
+                   (sw->filt_image == 209 || sw->filt_image == 129) &&
+                   (sw->tex_w > 1 || sw->tex_h > 1)) {
+            shade = sw_span_gouraud_linear_argb;
+        }
+    }
 #endif
     /* Keep the serial accumulator order in both bands. Jumping directly to
      * the second band's first row changes floating-point rounding at shared
@@ -13422,8 +13277,8 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     int split = (int)((long long)rows * NJ_PARALLEL_SPLIT_PERMILLE / 1000);
     if (split < 1) split = 1;
     if (split > rows) split = rows;
-    int midpoint = miny + split;
-    int endy = band == 0 ? midpoint - 1 : maxy;
+    int midpoint = cut >= 0 ? cut : miny + split;
+    int endy = band == 0 && midpoint <= maxy ? midpoint - 1 : maxy;
     for (py = miny; py <= endy; py++) {
       if (band != 1 || py >= midpoint) {
         float rg = g, rh = h, rk = k;
@@ -13499,7 +13354,6 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         if (!empty) {
             float skip = (float)(xl - minx);
             float pg = rg + dxg * skip;
-            double pz = zrow + dxz * (double)skip;
             float ph = rh + dxh * skip, pk = rk + dxk * skip;
 
             rr += dxr * skip;
@@ -13522,9 +13376,11 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             span.rgc = rgc;
             span.rbc = rbc;
             span.ra = ra;
-            span.pz = pz;
+            if (!depth_constant) m3g_z_begin(&span.zi, &plane, py - miny, xl - minx);
 #if NJ_ENABLE_GFX_ACCEL
             if (sw->collect) {
+                double pz = depth_constant ? zrow :
+                    m3g_z_reference(&plane, py - miny, xl - minx);
                 m3g_raster_collect *c = sw->collect;
                 nj_size row = (nj_size)(py - c->packet.y) *
                               (nj_size)c->packet.key_stride;
@@ -13545,7 +13401,7 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
                 }
             } else
 #endif
-            drawn |= sw_span(&span);
+            drawn |= shade(&span);
         }
       }
         w0 += sw0;
@@ -13554,7 +13410,6 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         g += dyg;
         h += dyh;
         k += dyk;
-        zrow += dyz;
         cr += dyr;
         cg += dygc;
         cb += dyb;
@@ -13576,7 +13431,7 @@ static void sw_triangle_work(void *context, nj_u4 part)
 {
     m3g_triangle_job *job = (m3g_triangle_job *)context;
     job->drawn[part] = sw_tri_band(job->sw, job->xy, job->inv, job->depth,
-        job->st, job->has_tex, job->rgb, job->rgb2, job->twosided, (int)part);
+        job->st, job->has_tex, job->rgb, job->rgb2, job->twosided, (int)part, -1);
 }
 
 /* An embedder may expose aliased image storage. Feedback sampling is not
@@ -13637,7 +13492,7 @@ static int sw_tri_accel(nj_vm *vm, m3g_sw *sw, const float xy[6], const float in
     c.packet.depth_test = sw->dtest != 0; c.packet.depth_write = sw->dwrite != 0;
     collector = *sw;
     collector.collect = &c;
-    (void)sw_tri_band(&collector, xy, inv, depth, st, has_tex, rgb, rgb2, twosided, -1);
+    (void)sw_tri_band(&collector, xy, inv, depth, st, has_tex, rgb, rgb2, twosided, -1, -1);
     if (c.unsupported) {
         nj_host_free(vm, c.keys);
         return 0;
@@ -13652,6 +13507,12 @@ static int sw_tri_accel(nj_vm *vm, m3g_sw *sw, const float xy[6], const float in
     return result == NJ_GFX_ACCEL_DONE;
 }
 #endif
+
+/* Area has already been checked for finiteness in sw_tri or jr_emit.
+ * These bounds only guide work distribution. On RV32 the libc fminf/fmaxf
+ * wrappers test for signalling NaNs with out-of-line calls per operand. */
+static inline float sw_coord_min(float a, float b) { return a < b ? a : b; }
+static inline float sw_coord_max(float a, float b) { return a > b ? a : b; }
 
 static nj_u4 sw_tri(nj_vm *vm, m3g_sw *sw, const float xy[6], const float inv[3],
                     const double depth[3], const float st[6], int has_tex,
@@ -13669,10 +13530,10 @@ static nj_u4 sw_tri(nj_vm *vm, m3g_sw *sw, const float xy[6], const float inv[3]
         float area = (xy[2]-xy[0])*(xy[5]-xy[1]) -
                      (xy[4]-xy[0])*(xy[3]-xy[1]);
         if (isfinite(area) && fabsf(area) >= 8192.0f) {
-            float lx = fmaxf((float)sw->vx, fminf(xy[0], fminf(xy[2], xy[4])));
-            float hx = fminf((float)(sw->vx+sw->vw), fmaxf(xy[0], fmaxf(xy[2], xy[4])));
-            float ly = fmaxf((float)sw->vy, fminf(xy[1], fminf(xy[3], xy[5])));
-            float hy = fminf((float)(sw->vy+sw->vh), fmaxf(xy[1], fmaxf(xy[3], xy[5])));
+            float lx = sw_coord_max((float)sw->vx, sw_coord_min(xy[0], sw_coord_min(xy[2], xy[4])));
+            float hx = sw_coord_min((float)(sw->vx+sw->vw), sw_coord_max(xy[0], sw_coord_max(xy[2], xy[4])));
+            float ly = sw_coord_max((float)sw->vy, sw_coord_min(xy[1], sw_coord_min(xy[3], xy[5])));
+            float hy = sw_coord_min((float)(sw->vy+sw->vh), sw_coord_max(xy[1], sw_coord_max(xy[3], xy[5])));
             if (hy-ly >= 16.0f && (hx-lx)*(hy-ly) >= 8192.0f) {
                 m3g_triangle_job job = {sw, xy, inv, st, depth, rgb, rgb2,
                                        has_tex, twosided, {0u, 0u}};
@@ -13681,7 +13542,86 @@ static nj_u4 sw_tri(nj_vm *vm, m3g_sw *sw, const float xy[6], const float inv[3]
             }
         }
     }
-    return sw_tri_band(sw, xy, inv, depth, st, has_tex, rgb, rgb2, twosided, -1);
+    return sw_tri_band(sw, xy, inv, depth, st, has_tex, rgb, rgb2, twosided, -1, -1);
+}
+
+/* A batch shares one immutable appearance and one screen-space cut.
+ * Both CPUs visit commands in submission order, writing disjoint rows.
+ * A per-triangle cut would race on overlapping geometry. */
+enum { M3G_BATCH_SIZE = 32 };
+typedef struct {
+    float xy[6], st[6], inv[3];
+    double depth[3];
+    nj_u4 rgb[3], rgb2[3];
+} m3g_command;
+
+typedef struct {
+    m3g_sw *sw;
+    int textured, twosided, cut;
+    nj_u4 count, drawn[2];
+    m3g_command commands[M3G_BATCH_SIZE];
+} m3g_batch;
+
+static void sw_batch_work(void *context, nj_u4 part)
+{
+    m3g_batch *b = (m3g_batch *)context;
+    nj_u4 mask = 0;
+    for (nj_u4 i = 0; i < b->count; ++i) {
+        const m3g_command *c = &b->commands[i];
+        /* The batch was already culled. Skip the other band's geometry
+         * before entering the large triangle setup and double checks. */
+        float cut = (float)b->cut;
+        if (part ? (c->xy[1] < cut && c->xy[3] < cut && c->xy[5] < cut)
+                 : (c->xy[1] >= cut && c->xy[3] >= cut && c->xy[5] >= cut))
+            continue;
+        if (sw_tri_band(b->sw, c->xy, c->inv, c->depth, c->st, b->textured,
+                        c->rgb, c->rgb2, b->twosided, (int)part, b->cut))
+            mask |= (nj_u4)1 << i;
+    }
+    b->drawn[part] = mask;
+}
+
+static nj_u4 sw_batch_flush(nj_vm *vm, m3g_batch *b)
+{
+    nj_u4 drawn = 0;
+    if (b->count < 4) {
+        /* Tiny tails and individual large triangles keep the existing
+         * area threshold and per-triangle load split. */
+        for (nj_u4 i = 0; i < b->count; ++i) {
+            const m3g_command *c = &b->commands[i];
+            drawn += sw_tri(vm, b->sw, c->xy, c->inv, c->depth, c->st, b->textured,
+                            c->rgb, c->rgb2, b->twosided);
+        }
+    } else {
+        /* Follow the geometry, not the centre of the display. A mesh
+         * can occupy just a few rows near the top of the viewport. */
+        float total = 0.0f, weights = 0.0f;
+        int top = b->sw->vy, bottom = top + b->sw->vh;
+        int left = b->sw->vx, right = left + b->sw->vw;
+        for (nj_u4 i = 0; i < b->count; ++i) {
+            const float *xy = b->commands[i].xy;
+            float y0 = sw_coord_min((float)bottom, sw_coord_max((float)top, xy[1]));
+            float y1 = sw_coord_min((float)bottom, sw_coord_max((float)top, xy[3]));
+            float y2 = sw_coord_min((float)bottom, sw_coord_max((float)top, xy[5]));
+            float x0 = sw_coord_min((float)right, sw_coord_max((float)left, xy[0]));
+            float x1 = sw_coord_min((float)right, sw_coord_max((float)left, xy[2]));
+            float x2 = sw_coord_min((float)right, sw_coord_max((float)left, xy[4]));
+            /* Setup costs apply even to a one-pixel primitive. The rest
+             * scales with the estimated visible area, especially for roads
+             * where near triangles cover many more pixels than distant ones. */
+            float weight = 128.0f + fabsf((x1-x0)*(y2-y0) - (x2-x0)*(y1-y0));
+            total += (y0 + y1 + y2) * weight;
+            weights += weight;
+        }
+        float mean = total / (3.0f * weights);
+        b->cut = mean >= (float)bottom ? bottom : (int)mean;
+        vm->port->parallel_for(vm->port->ud, sw_batch_work, b, 2u);
+        /* A triangle spanning both halves still counts only once. */
+        nj_u4 mask = b->drawn[0] | b->drawn[1];
+        while (mask) { ++drawn; mask &= mask - 1u; }
+    }
+    b->count = 0;
+    return drawn;
 }
 
 /*
@@ -13751,6 +13691,7 @@ typedef struct {
     nj_s4 nstrip;
     nj_s4 ifirst;
     m3g_sw sw;
+    m3g_batch *batch;
     nj_surface scratch;        /* the target view sw.surf points into */                    /* the target surface, when reachable */
     const nj_s2 *tpos;            /* texture coordinates, unit 0 */
     nj_s4 tcomp, tfirst, tcount, ttype;
@@ -14211,6 +14152,7 @@ typedef struct {
     float inv;                     /* 1 / w: texture and fog only */
     float ndc_z;                   /* clip Z / clip W, reprojected after clipping */
     float st[2];
+    float clip[2];                 /* signed distances to near and far */
     float pe[3];                   /* camera space: z is negative in front */
     float ne[3];
     nj_u4 rgb;                     /* front-face lit colour */
@@ -14219,6 +14161,17 @@ typedef struct {
     nj_u4 source_index;
 #endif
 } jr_vtx;
+
+/* The camera-space point is shared by all its incident triangles. Keep
+ * both plane equations with it, including for newly clipped vertices. */
+static inline void jr_clip_distances(const float m[16], jr_vtx *v)
+{
+    const float *p = v->pe;
+    float z = m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11];
+    float w = m[12] * p[0] + m[13] * p[1] + m[14] * p[2] + m[15];
+    v->clip[0] = w + z;
+    v->clip[1] = w - z;
+}
 
 static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
 {
@@ -14238,6 +14191,7 @@ static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
     if (!jr_vertex(r, v, o->xy, &o->inv, o->st, o->pe, o->ne, &o->ndc_z)) {
         return 0;
     }
+    jr_clip_distances(r->proj, o);
     vc = jr_vertex_colour(r, v);
     alpha = (r->material && !r->vcolor ? r->dif : vc) & 0xFF000000u;
     if (r->lit) {
@@ -14262,9 +14216,9 @@ static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
     } else {
         /* Retain the historical RGB material selection independently of alpha. */
         argb = r->dif != 0xFFFFFFFFu ? r->dif : vc;
-        col[0] = (float)((argb >> 16) & 0xFFu);
-        col[1] = (float)((argb >> 8) & 0xFFu);
-        col[2] = (float)(argb & 0xFFu);
+        o->rgb = alpha | (argb & 0x00FFFFFFu);
+        o->rgb2 = alpha;
+        return 1;
     }
     o->rgb = alpha | ((nj_u4)(col[0] + 0.5f) << 16) |
              ((nj_u4)(col[1] + 0.5f) << 8) |
@@ -14320,6 +14274,7 @@ static void jr_blend(m3g_jr *r, const jr_vtx *a, const jr_vtx *b, float t,
     } else {
         o->rgb2 = 0u;
     }
+    jr_clip_distances(r->proj, o);
     jr_project(r->proj, o->pe, r->hw, r->hh, o->xy, &o->inv, &o->ndc_z);
 }
 
@@ -14437,7 +14392,7 @@ static void jr_hd_triangle(m3g_jr *r, const float xy[6], const float inv[3],
         return;
     }
 #endif
-    sw_tri_band(&r->sw, xy, inv, depth, st, textured, rgb, rgb2, r->twosided, -1);
+    sw_tri_band(&r->sw, xy, inv, depth, st, textured, rgb, rgb2, r->twosided, -1, -1);
 }
 
 /* Linear surface subdivision. Split each edge at its projected midpoint.
@@ -14527,18 +14482,40 @@ static int jr_hd_magnified(const m3g_sw *sw, const float xy[6], const float st[6
 static void jr_emit(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
                     const jr_vtx *v2)
 {
-    float xy[6], st[6], inv[3];
-    double depth[3];
-    nj_u4 rgb[3], rgb2[3];
+    m3g_command local;
+    m3g_batch *batch = r->batch;
+    m3g_command *cmd = batch ? &batch->commands[batch->count] : &local;
+    float *xy = cmd->xy, *st = cmd->st, *inv = cmd->inv;
+    double *depth = cmd->depth;
+    nj_u4 *rgb = cmd->rgb, *rgb2 = cmd->rgb2;
 
     xy[0] = v0->xy[0]; xy[1] = v0->xy[1];
     xy[2] = v1->xy[0]; xy[3] = v1->xy[1];
     xy[4] = v2->xy[0]; xy[5] = v2->xy[1];
+    if (batch) {
+        /* Cull before the software-double viewport transform. The
+         * accelerator collector and the HD pass have their own rules. */
+        float area = (xy[2]-xy[0])*(xy[5]-xy[1]) - (xy[4]-xy[0])*(xy[3]-xy[1]);
+        int back = (!r->sw.winding || r->sw.winding == M3G_SW_CCW) ? area > 0 : area < 0;
+        if (!isfinite(area) || area == 0.0f ||
+            ((!r->sw.cull || r->sw.cull == M3G_SW_BACK) && back) ||
+            (r->sw.cull == M3G_SW_FRONT && !back)) return;
+        float left = (float)r->sw.vx - 1.0f, top = (float)r->sw.vy - 1.0f;
+        float right = (float)(r->sw.vx + r->sw.vw), bottom = (float)(r->sw.vy + r->sw.vh);
+        if ((xy[0] <= left && xy[2] <= left && xy[4] <= left) ||
+            (xy[0] >= right && xy[2] >= right && xy[4] >= right) ||
+            (xy[1] <= top && xy[3] <= top && xy[5] <= top) ||
+            (xy[1] >= bottom && xy[3] >= bottom && xy[5] >= bottom)) return;
+    }
     st[0] = v0->st[0]; st[1] = v0->st[1];
     st[2] = v1->st[0]; st[3] = v1->st[1];
     st[4] = v2->st[0]; st[5] = v2->st[1];
     inv[0] = v0->inv; inv[1] = v1->inv; inv[2] = v2->inv;
-    {
+    if (r->sw.depth_near == 0.0f && r->sw.depth_far == 1.0f) {
+        depth[0] = 0.5 * ((double)v0->ndc_z + 1.0);
+        depth[1] = 0.5 * ((double)v1->ndc_z + 1.0);
+        depth[2] = 0.5 * ((double)v2->ndc_z + 1.0);
+    } else {
         double near = r->sw.depth_near;
         double span = (double)r->sw.depth_far - near;
         depth[0] = near + 0.5 * ((double)v0->ndc_z + 1.0) * span;
@@ -14547,6 +14524,11 @@ static void jr_emit(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
     }
     rgb[0] = v0->rgb; rgb[1] = v1->rgb; rgb[2] = v2->rgb;
     rgb2[0] = v0->rgb2; rgb2[1] = v1->rgb2; rgb2[2] = v2->rgb2;
+    if (batch) {
+        if (++batch->count == M3G_BATCH_SIZE)
+            r->drawn += sw_batch_flush(r->vm, batch);
+        return;
+    }
     if (r->sw.surf) {
         /* How many texels does one pixel cover?  The triangle's screen area
            and its area in texture space answer that, and the answer picks the
@@ -14628,15 +14610,6 @@ static void jr_emit(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
 
 /* The projection's depth half-spaces, in camera coordinates. Using the
  * actual z and w rows also handles parallel and caller-supplied projections. */
-static float jr_clip_distance(const float m[16], const jr_vtx *v, int plane)
-{
-    const float *p = v->pe;
-    float z = m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11];
-    float w = m[12] * p[0] + m[13] * p[1] + m[14] * p[2] + m[15];
-
-    return plane == 0 ? w + z : w - z;
-}
-
 /* Clip before rasterisation: jr_project divides clip coordinates by w. Clipping a
  * convex polygon against one plane adds at most one vertex, so a triangle
  * needs at most four vertices after near and five after far. Both workspaces
@@ -14650,7 +14623,9 @@ static void jr_triangle_v(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
 
     /* FLAT uses the original third vertex, even if clipping replaces it.
      * Keep the existing RGB shading unchanged; this fixes alpha only. */
-    if (r->flat_alpha) {
+    if (r->flat_alpha && (((v0->rgb ^ v2->rgb) | (v1->rgb ^ v2->rgb) |
+                          (v0->rgb2 ^ v2->rgb) | (v1->rgb2 ^ v2->rgb) |
+                          (v2->rgb2 ^ v2->rgb)) >> 24)) {
         nj_u4 a = v2->rgb & 0xFF000000u;
 
         flat[0] = *v0; flat[1] = *v1; flat[2] = *v2;
@@ -14666,12 +14641,12 @@ static void jr_triangle_v(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
      * clipping passes would only copy these vertices, in this same order.
      * Keep the original comparisons (including points exactly on a plane)
      * and leave every crossing triangle to the general clipper below. */
-    if (jr_clip_distance(r->proj, v0, 0) >= 0.0f &&
-        jr_clip_distance(r->proj, v1, 0) >= 0.0f &&
-        jr_clip_distance(r->proj, v2, 0) >= 0.0f &&
-        jr_clip_distance(r->proj, v0, 1) >= 0.0f &&
-        jr_clip_distance(r->proj, v1, 1) >= 0.0f &&
-        jr_clip_distance(r->proj, v2, 1) >= 0.0f) {
+    if (v0->clip[0] >= 0.0f &&
+        v1->clip[0] >= 0.0f &&
+        v2->clip[0] >= 0.0f &&
+        v0->clip[1] >= 0.0f &&
+        v1->clip[1] >= 0.0f &&
+        v2->clip[1] >= 0.0f) {
         jr_emit(r, v0, v1, v2);
         return;
     }
@@ -14684,8 +14659,8 @@ static void jr_triangle_v(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
 
         for (k = 0; k < n; k++) {
             int j = (k + 1) % n;
-            float d0 = jr_clip_distance(r->proj, &src[k], plane);
-            float d1 = jr_clip_distance(r->proj, &src[j], plane);
+            float d0 = src[k].clip[plane];
+            float d1 = src[j].clip[plane];
             int in0 = d0 >= 0.0f, in1 = d1 >= 0.0f;
 
             if (in0) {
@@ -14709,110 +14684,59 @@ static void jr_triangle_v(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
     }
 }
 
-static void jr_triangle(m3g_jr *r, nj_u4 a, nj_u4 b, nj_u4 c)
-{
-    jr_vtx v[3];
+/* Post-transform reuse across strips and indexed triangle lists. The
+ * cache is private to a single draw, so camera, poses, lights and attributes
+ * are constant. Pin the first two results until the triangle is submitted,
+ * even when all three indices map to the same slot. */
+enum { JR_CACHE_COUNT = 16 };
+typedef struct {
+    nj_u4 valid;
+    nj_u4 indices[JR_CACHE_COUNT];
+    jr_vtx vertices[JR_CACHE_COUNT];
+} jr_cache;
 
-    if (a == b || b == c || a == c) {
-        return;                    /* a degenerate triangle draws nothing */
+static inline const jr_vtx *jr_cached_vertex(m3g_jr *r, jr_cache *cache,
+                                            nj_u4 index, nj_u4 *pinned)
+{
+    nj_u4 slot = index & (JR_CACHE_COUNT - 1u);
+    while ((*pinned >> slot) & 1u) slot = (slot + 1u) & (JR_CACHE_COUNT - 1u);
+    nj_u4 bit = (nj_u4)1u << slot;
+    if (!(cache->valid & bit) || cache->indices[slot] != index) {
+        cache->valid &= ~bit;
+        if (!jr_fetch(r, index, &cache->vertices[slot])) return NULL;
+        cache->indices[slot] = index;
+        cache->valid |= bit;
     }
-    if (!jr_fetch(r, a, &v[0]) || !jr_fetch(r, b, &v[1]) ||
-        !jr_fetch(r, c, &v[2])) {
-        return;
-    }
-    jr_triangle_v(r, &v[0], &v[1], &v[2]);
+    *pinned |= bit;
+    return &cache->vertices[slot];
 }
 
-static void jr_strip(m3g_jr *r, const nj_s4 *idx, nj_s4 count, nj_s4 first)
+static void jr_primitives(m3g_jr *r, jr_cache *cache, const nj_s4 *idx,
+                          nj_s4 count, nj_s4 first, int strip)
 {
-    nj_s4 i;
-    /*
-     * A strip hands two of its three vertices to the next triangle as well,
-     * and fetching a vertex is the most expensive work in this pass that is
-     * not rasterisation: jr_fetch() transforms it, lights it and fogs it.
-     * Keep the vertices of the two indices the next triangle starts with, so
-     * a strip fetches one vertex per triangle instead of three.  This is the
-     * classic post-transform vertex cache of a strip rasteriser, and it is
-     * exact: the kept values are the ones jr_fetch() would return again.
-     */
-    jr_vtx keep0, keep1;
-    nj_u4 keep0_idx = 0u, keep1_idx = 0u;
-    int keep0_ok = 0, keep1_ok = 0;
-
-    for (i = 0; i + 3 <= count; i++) {
-        /*
-         * The strip's base index comes from a Java int and, on the file
-         * loader path, is not checked against the vertex buffer: an implicit
-         * strip (idx == NULL) whose firstIndex is near Integer.MAX_VALUE made
-         * `first + i` overflow here - signed overflow is undefined behaviour,
-         * and it was reachable with a fuzzer-built container (UBSan reported
-         * "signed integer overflow: 2147483647 + 1").  Compute the three
-         * indices in 64 bits and skip a triangle whose index cannot be an
-         * int; jr_vertex() still rejects indices past the vertex buffer.
-         */
-        nj_s8 si0 = (nj_s8)first + (nj_s8)i;
-        nj_s8 si1 = si0 + 1;
-        nj_s8 si2 = si0 + 2;
-        nj_s4 v0, v1, v2;
-
-        if (si0 < 0 || si2 > (nj_s8)0x7FFFFFFF) {
-            continue;
-        }
-        v0 = idx ? idx[(nj_s4)si0] : (nj_s4)si0;
-        v1 = idx ? idx[(nj_s4)si1] : (nj_s4)si1;
-        v2 = idx ? idx[(nj_s4)si2] : (nj_s4)si2;
-        nj_u4 a = (nj_u4)((i & 1) ? v1 : v0);
-        nj_u4 b = (nj_u4)((i & 1) ? v0 : v1);
-        nj_u4 c = (nj_u4)v2;
-        jr_vtx tv[3];
-        int k, ok = 1;
-
-        /* jr_triangle() draws nothing when two vertices coincide; testing the
-           indices first is the same test without the fetches. */
-        if (a == b || b == c || a == c) {
-            continue;
-        }
-        for (k = 0; k < 3 && ok; k++) {
-            nj_u4 vi = (nj_u4)(k == 0 ? v0 : (k == 1 ? v1 : v2));
-
-            if (keep0_ok && keep0_idx == vi) {
-                memcpy(&tv[k], &keep0, sizeof tv[k]);
-            } else if (keep1_ok && keep1_idx == vi) {
-                memcpy(&tv[k], &keep1, sizeof tv[k]);
-            } else if (!jr_fetch(r, vi, &tv[k])) {
-                ok = 0;
-            }
-        }
-        if (!ok) {
-            continue;
-        }
-        /* A strip walks its vertices in order, so consecutive triangles come
-           out with OPPOSITE winding unless the odd ones swap their first two
-           vertices - which is exactly what a strip rasteriser does. */
-        if (i & 1) {
-            jr_triangle_v(r, &tv[1], &tv[0], &tv[2]);
-        } else {
-            jr_triangle_v(r, &tv[0], &tv[1], &tv[2]);
-        }
-        memcpy(&keep0, &tv[1], sizeof keep0);
-        keep0_idx = (nj_u4)v1;
-        keep0_ok = 1;
-        memcpy(&keep1, &tv[2], sizeof keep1);
-        keep1_idx = (nj_u4)v2;
-        keep1_ok = 1;
-    }
-}
-
-static void jr_list(m3g_jr *r, const nj_s4 *idx, nj_s4 count, nj_s4 first)
-{
-    nj_s4 i;
-
-    for (i = 0; i + 3 <= count; i += 3) {
-        nj_s4 v0 = idx ? idx[first + i] : (first + i);
-        nj_s4 v1 = idx ? idx[first + i + 1] : (first + i + 1);
-        nj_s4 v2 = idx ? idx[first + i + 2] : (first + i + 2);
-
-        jr_triangle(r, (nj_u4)v0, (nj_u4)v1, (nj_u4)v2);
+    /* Arithmetic stays unsigned after validation. A malformed implicit
+     * strip near INT_MAX must never wrap back to the start of the mesh. */
+    if (first < 0 || count < 3) return;
+    nj_u4 base = (nj_u4)first, n = (nj_u4)count;
+    if (n > 0x80000000u - base) n = 0x80000000u - base;
+    if (n < 3u) return;
+    for (nj_u4 i = 0u; i <= n - 3u; i += strip ? 1u : 3u) {
+        nj_u4 start = base + i;
+        nj_u4 a = idx ? (nj_u4)idx[start] : start;
+        nj_u4 b = idx ? (nj_u4)idx[start + 1u] : start + 1u;
+        nj_u4 c = idx ? (nj_u4)idx[start + 2u] : start + 2u;
+        if (a == b || b == c || a == c) continue;
+        nj_u4 pinned = 0u;
+        const jr_vtx *v0 = jr_cached_vertex(r, cache, a, &pinned);
+        if (!v0) continue;
+        const jr_vtx *v1 = jr_cached_vertex(r, cache, b, &pinned);
+        if (!v1) continue;
+        const jr_vtx *v2 = jr_cached_vertex(r, cache, c, &pinned);
+        if (!v2) continue;
+        if (strip && (i & 1u)) jr_triangle_v(r, v1, v0, v2);
+        else jr_triangle_v(r, v0, v1, v2);
+        /* Java fallback callbacks may change vertex data between triangles. */
+        if (!r->sw.surf) cache->valid = 0u;
     }
 }
 
@@ -15597,6 +15521,8 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
  */
 static void jr_draw_walk(m3g_jr *r)
 {
+    jr_cache cache;
+    cache.valid = 0u;
     if (r->nstrip > 0 && r->lens) {
         nj_s4 i;
         nj_s8 base = (nj_s8)r->ifirst;
@@ -15619,7 +15545,7 @@ static void jr_draw_walk(m3g_jr *r)
              * (UBSan: "signed integer overflow: 2147483647 + 3").  A base
              * that cannot be an int ends the table instead.
              */
-            if (r->idx && r->ilimit > 0) {
+            if (r->idx) {
                 if (base < 0 || base >= (nj_s8)r->ilimit) {
                     break;
                 }
@@ -15630,18 +15556,18 @@ static void jr_draw_walk(m3g_jr *r)
             if (base < 0 || base > (nj_s8)0x7FFFFFFF) {
                 break;
             }
-            jr_strip(r, r->idx, len, (nj_s4)base);
+            jr_primitives(r, &cache, r->idx, len, (nj_s4)base, 1);
             base += (nj_s8)r->lens[i];
         }
     } else if (r->idx && r->icount > 0) {
         nj_s4 count = r->icount;
 
         /* Same defensive bound for a plain triangle list. */
-        if (r->ilimit > 0 && r->ifirst >= 0 && r->ifirst < r->ilimit &&
-            count > r->ilimit - r->ifirst) {
+        if (r->ifirst < 0 || r->ifirst >= r->ilimit) return;
+        if (count > r->ilimit - r->ifirst) {
             count = r->ilimit - r->ifirst;
         }
-        jr_list(r, r->idx, count, r->ifirst);
+        jr_primitives(r, &cache, r->idx, count, r->ifirst, 0);
     } else {
         /*
          * A submesh is allowed to leave its index buffer out.  What such a
@@ -15651,7 +15577,7 @@ static void jr_draw_walk(m3g_jr *r)
          * Drawing it as a triangle list instead connects every third vertex,
          * which is what smeared the rally car's texture across the screen.
          */
-        jr_strip(r, NULL, r->pcount, r->ifirst);
+        jr_primitives(r, &cache, NULL, r->pcount, r->ifirst, 1);
     }
 }
 
@@ -17005,6 +16931,39 @@ static int jr_hd_mesh(m3g_jr *r)
     return 0;
 }
 
+/* Stack scratch lives only across this synchronous walk. No borrowed
+ * texture, Java reference or band job survives return to the VM. */
+static void jr_draw_batched(m3g_jr *r)
+{
+    m3g_batch batch;
+    batch.sw = &r->sw;
+    batch.textured = r->sw.tex && r->tpos;
+    batch.twosided = r->twosided;
+    batch.count = 0;
+    r->batch = &batch;
+    jr_draw_walk(r);
+    r->drawn += sw_batch_flush(r->vm, &batch);
+    r->batch = NULL;
+}
+
+static void jr_draw_software(m3g_jr *r)
+{
+    /* Per-triangle mip selection mutates the sampler. Keep it, feedback
+     * textures and backend callbacks on their immediate paths. */
+    if (r->vm->port && r->vm->port->parallel_for && r->sw.surf &&
+        !r->sw.sprite && !r->hd_scale &&
+        !(r->sw.mips && (r->sw.filt_level == 209 || r->sw.filt_level == 210)) &&
+        (r->nstrip > 1 || r->icount >= 6 || r->pcount >= 6) &&
+#if NJ_ENABLE_GFX_ACCEL
+        !r->vm->port->gfx_raster && !r->triangles &&
+#endif
+        !sw_texture_aliases_target(&r->sw)) {
+        jr_draw_batched(r);
+    } else {
+        jr_draw_walk(r);
+    }
+}
+
 static nj_u4 jr_draw(m3g_jr *r)
 {
     int hd = 0;
@@ -17025,11 +16984,11 @@ static nj_u4 jr_draw(m3g_jr *r)
          * software path writes the same target for this call. */
         if (r->vm->m3g_journal && !(hd && r->vm->port && r->vm->port->gfx_hd_journal))
             m3g_journal_flush(r->vm, NJ_M3G_FLUSH_SOFTWARE);
-        jr_draw_walk(r);
+        jr_draw_software(r);
     }
 #else
     (void)hd;
-    jr_draw_walk(r);
+    jr_draw_software(r);
 #endif
     /* Commit counters exactly once, including collection failures and DECLINE.
      * No callback means the original software visibility count is unchanged. */
@@ -17262,6 +17221,7 @@ static nj_u4 jr_sprite(nj_vm *vm, nj_ref self, nj_ref sprite, nj_ref world,
         v[k].st[0] = (float)(u0 + (u1-u0) * ((x-x0)/(x1-x0)));
         v[k].st[1] = (float)(t0 + (t1-t0) * ((y-y0)/(y1-y0)));
         memcpy(v[k].pe, origin, sizeof(origin));
+        jr_clip_distances(r.proj, &v[k]);
         v[k].rgb = 0xFFFFFFFFu;
     }
     if (vm->render_quality.scale > 1 || vm->render_quality.ssaa > 1 || vm->render_quality.fsr2) {

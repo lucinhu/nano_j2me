@@ -24,9 +24,101 @@ static void fork_join(void *ud, void (*work)(void *, nj_u4), void *context, nj_u
     CHECK(pthread_join(thread, NULL) == 0);
     ++fork_count;
 }
+/* Repeat overlapping, sloped, translucent strips across a full batch
+ * and a short tail. Each half must observe the original primitive order. */
+static void batch_case(int format)
+{
+    enum { N = 19 };
+    target t;
+    nj_value a[2];
+    init(&t, format);
+    nj_ref indices = nj_root(t.vm, nj_int_array_new(t.vm, N * 4));
+    nj_ref lengths = nj_root(t.vm, nj_int_array_new(t.vm, N));
+    CHECK(indices && lengths);
+    for (int i = 0; i < N; ++i) {
+        ((nj_s4 *)nj_array_data(lengths))[i] = 4;
+        for (int j = 0; j < 4; ++j)
+            ((nj_s4 *)nj_array_data(indices))[4*i+j] = (i & 1) ? 3 - j : j;
+    }
+    t.ib = nj_root(t.vm, nj_object_new(t.vm, C("TriangleStripArray")));
+    a[0].r = indices;
+    a[1].r = lengths;
+    CHECK(nj_call_special(t.vm, t.ib, C("TriangleStripArray"), "<init>",
+                          "([I[I)V", a, NULL) == NJ_OK);
+    ((nj_s2 *)nj_array_data(t.positions))[2] = -7;
+    ((nj_s2 *)nj_array_data(t.positions))[11] = -5;
+    texture(&t, 0x51c43210u, 0x802893cau);
+    integer(&t, t.cm, C("CompositingMode"), "setBlending", "(I)V", 64);
+    integer(&t, t.cm, C("CompositingMode"), "setDepthTestEnable", "(Z)V", 0);
+    viewport(&t, 31, 47, 83, 71);
+    clear(&t);
+    unsigned before = fork_count;
+    nj_u8 tris = t.vm->tris;
+    render(&t);
+    CHECK(t.vm->tris - tris == 2*N);
+    if (test_parallel_for) CHECK(fork_count - before == 2);
+    guards(&t);
+    CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
+    CHECK(fwrite(depth(&t), sizeof(nj_s4), W*H, capture) == W*H);
+    destroy(&t);
+}
+
+/* All four indices have the same low four bits. The second and third
+ * lookups must not overwrite the vertices pinned by earlier lookups. */
+static void cache_collision(void)
+{
+    target t;
+    nj_value a[3];
+    init(&t, NJ_PIXFMT_ARGB8888);
+    /* Remove the original four-element texture array from this comparison. */
+    a[0].i = 0; a[1].r = NULL;
+    call(&t, t.app, C("Appearance"), "setTexture", "(IL" C("Texture2D") ";)V", a);
+    clear(&t);
+    render(&t);
+    size_t size = (size_t)t.surface.stride * H;
+    void *reference = malloc(size), *keys = malloc(sizeof(nj_s4) * W * H);
+    CHECK(reference && keys);
+    memcpy(reference, t.surface.pixels, size);
+    memcpy(keys, depth(&t), sizeof(nj_s4) * W * H);
+
+    nj_ref vertices = nj_root(t.vm, nj_object_new(t.vm, C("VertexArray")));
+    nj_ref data = nj_root(t.vm, nj_array_new(t.vm, "S", 49 * 3));
+    nj_ref indices = nj_root(t.vm, nj_int_array_new(t.vm, 4));
+    CHECK(vertices && data && indices);
+    for (int i = 0; i < 4; ++i) {
+        ((nj_s4 *)nj_array_data(indices))[i] = i * 16;
+        memcpy((nj_s2 *)nj_array_data(data) + 48*i,
+               (nj_s2 *)nj_array_data(t.positions) + 3*i, sizeof(nj_s2)*3);
+    }
+    a[0].i = 49; a[1].i = 3; a[2].i = 2;
+    CHECK(nj_call_special(t.vm, vertices, C("VertexArray"), "<init>", "(III)V", a, NULL) == NJ_OK);
+    a[0].i = 0; a[1].i = 49; a[2].r = data;
+    call(&t, vertices, C("VertexArray"), "set", "(II[S)V", a);
+    t.vb = nj_root(t.vm, nj_object_new(t.vm, C("VertexBuffer")));
+    CHECK(nj_call_special(t.vm, t.vb, C("VertexBuffer"), "<init>", "()V", NULL, NULL) == NJ_OK);
+    a[0].r = vertices; a[1].f = .5f; a[2].r = NULL;
+    call(&t, t.vb, C("VertexBuffer"), "setPositions", "(L" C("VertexArray") ";F[F)V", a);
+    t.ib = nj_root(t.vm, nj_object_new(t.vm, C("TriangleStripArray")));
+    a[0].r = indices; a[1].r = t.lengths;
+    CHECK(nj_call_special(t.vm, t.ib, C("TriangleStripArray"), "<init>", "([I[I)V", a, NULL) == NJ_OK);
+    clear(&t);
+    nj_u8 before = t.vm->tris;
+    render(&t);
+    CHECK(t.vm->tris == before + 2);
+    CHECK(memcmp(reference, t.surface.pixels, size) == 0);
+    CHECK(memcmp(keys, depth(&t), sizeof(nj_s4) * W * H) == 0);
+    free(reference);
+    free(keys);
+    destroy(&t);
+}
+
 static void run_cases(FILE *file)
 {
     capture = file;
+    cache_collision();
+    batch_case(NJ_PIXFMT_RGB565);
+    batch_case(NJ_PIXFMT_RGB888);
+    batch_case(NJ_PIXFMT_ARGB8888);
     cases(NJ_PIXFMT_RGB565);
     cases(NJ_PIXFMT_RGB888);
     cases(NJ_PIXFMT_ARGB8888);

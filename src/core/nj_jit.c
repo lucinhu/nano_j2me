@@ -97,6 +97,11 @@ struct nj_jit {
     nj_u1 compile_buf[NJ_JIT_MAX_CODE_BYTES];
 };
 
+nj_size nj_jit_metadata_size(void)
+{
+    return (nj_size)sizeof(struct nj_jit);
+}
+
 static void jit_probe_full_update(struct nj_jit *jit)
 {
     if (!jit || !jit->vm) return;

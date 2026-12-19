@@ -61,7 +61,9 @@ nj_status nj_builtins_register_all(nj_vm *vm)
         int n = *nj_builtin_sources[s].count;
         int i;
         for (i = 0; i < n; i++) {
-            nj_class *c = nj_class_create_builtin(vm, &cs[i]);
+            /* This table and its strings are static, like the member names.
+             * Keep the literal for fast pointer matches in field lookups. */
+            nj_class *c = nj_class_create_builtin_named(vm, &cs[i], 1);
             if (!c) {
                 nj_logf(vm, 0, "cannot create builtin class %s", cs[i].name);
                 continue;

@@ -1,0 +1,98 @@
+/* Check the fixed-point sampler and packed blend against the original scalar
+ * equations. Exercise unaligned pixels, clamp borders and half-weight ties. */
+#include "../src/midp/nj_m3g_pixels.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+static nj_u4 state = 918273u;
+static nj_u4 rnd(void)
+{
+    state = 1664525u * state + 1013904223u;
+    return state;
+}
+
+static nj_u4 blend(nj_u4 src, nj_u4 dst)
+{
+    nj_u4 a = src >> 24, inv = 255u - a;
+    nj_u4 c = (a + (dst >> 24) * inv / 255u) << 24;
+    for (unsigned i = 0; i < 24; i += 8)
+        c |= ((((src >> i) & 255u)*a + ((dst >> i) & 255u)*inv) / 255u) << i;
+    return c;
+}
+
+static int coord(float s, int n, int *weight)
+{
+    float x = (s < 0 ? 0 : s > 1 ? 1 : s) * (float)n - .5f;
+    int i = (int)x;
+    int f = (int)((x - (float)i)*256.0f + .5f);
+    *weight = f < 0 ? 0 : f > 256 ? 256 : f;
+    return i;
+}
+
+static nj_u4 linear(const nj_u1 *tex, int w, int h, float s, float t)
+{
+    int u, v;
+    int x = coord(s, w, &u), y = coord(t, h, &v);
+    const nj_u1 *p = tex + (y*w+x)*4;
+    int right = x+1 < w ? 4 : 0, below = y+1 < h ? w*4 : 0;
+    unsigned shifts[] = {16, 8, 0, 24};
+    nj_u4 result = 0;
+    for (int i = 0; i < 4; ++i) {
+        int c = p[i]*(256-u)*(256-v) + p[i+right]*u*(256-v)
+              + p[i+below]*(256-u)*v + p[i+right+below]*u*v;
+        result |= (nj_u4)(c >> 16) << shifts[i];
+    }
+    return result;
+}
+
+int main(void)
+{
+    nj_u1 pixels[64*64*4 + 4];
+    for (unsigned i = 0; i < sizeof(pixels); ++i) pixels[i] = (nj_u1)(rnd() >> 24);
+    /* At the largest supported coordinate the float still has enough
+     * precision for the Q8 rounding bias. Include
+     * both neighbours of texel centres and half-weight boundaries. */
+    const int sizes[] = {1, 2, 31, 32, 257, 4096, 32767, 32768};
+    for (unsigned i = 0; i < sizeof(sizes)/sizeof(*sizes); ++i) {
+        int n = sizes[i];
+        for (int k = 0; k < n; ++k) {
+            float s = ((float)k + (k % 2 ? 0.5f : 0.501953125f)) / (float)n;
+            float probes[] = {nextafterf(s, 0.0f), s, nextafterf(s, 1.0f)};
+            for (int j = 0; j < 3; ++j) {
+                int weight;
+                int texel = coord(probes[j], n, &weight);
+                nj_u4 expected = (nj_u4)(texel * 256 + weight);
+                if (expected > (nj_u4)(n - 1) * 256u) expected = (nj_u4)(n - 1) * 256u;
+                if (sw_clamp_q8(probes[j], n) != expected) return 5;
+            }
+        }
+    }
+    for (nj_u4 i = 0; i <= 65152; ++i) {
+        if (sw_div255(i) != i/255u) return 1;
+        if (i <= 65025) {
+            nj_u4 j = 65025u-i;
+            if (sw_pair_div255((j<<16)|i) != ((j/255u)<<16 | (i/255u))) return 2;
+        }
+    }
+    for (unsigned i = 0; i < 500000; ++i) {
+        nj_u4 a = rnd(), b = rnd();
+        if (sw_blend_alpha_argb(a,b) != blend(a,b)) return 3;
+        int w = 1 + (int)(rnd() >> 26), h = 1 + (int)(rnd() >> 26);
+        float s = (float)(rnd() >> 8) / 8388608.0f - .5f;
+        float t = (float)(rnd() >> 8) / 8388608.0f - .5f;
+        if (i & 1u) {
+            s = ((float)(i%8192u) + 128.5f) / 8192.0f;
+            w = 32;
+            if (i & 2u) s = nextafterf(s, i & 4u ? 0.0f : 2.0f);
+        }
+        const nj_u1 *p = pixels + i%4;
+        nj_u4 got = sw_linear_rgba(p,w,h,s,t), expected = linear(p,w,h,s,t);
+        if (got != expected) {
+            fprintf(stderr, "%dx%d %.9g %.9g: %08x vs %08x\n",w,h,s,t,got,expected);
+            return 4;
+        }
+    }
+    puts("PASS 500000 RGBA samples and blends, all channel quotients");
+    return 0;
+}

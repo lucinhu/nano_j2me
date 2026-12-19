@@ -61,6 +61,9 @@ nj_status nj_jit_set_mode(nj_vm *vm, nj_jit_mode mode);
  * An existing external engine is never replaced. No CPU probing is performed:
  * NJ_JIT_RV32_* / NJ_JIT_ARM64_* must match the deployment CPU. */
 nj_status nj_jit_enable(nj_vm *vm);
+/* Per-VM metadata, excluding port-owned executable code and backend scratch.
+ * Ports with a shared memory budget can account for it before VM creation. */
+nj_size nj_jit_metadata_size(void);
 /* Safe when disabled; restores interpreter only if this JIT is still installed.
  * Call between execution entries, not from code_alloc/code_commit callbacks. */
 void nj_jit_disable(nj_vm *vm);

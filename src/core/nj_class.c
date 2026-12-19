@@ -258,7 +258,7 @@ nj_class *nj_class_find(nj_vm *vm, const char *internal_name)
     return NULL;
 }
 
-static nj_class *class_new(nj_vm *vm, const char *internal_name)
+static nj_class *class_new_named(nj_vm *vm, const char *internal_name, int literal)
 {
     nj_class *c;
     nj_size nlen;
@@ -270,13 +270,17 @@ static nj_class *class_new(nj_vm *vm, const char *internal_name)
     if (!c) {
         return NULL;
     }
-    nlen = (nj_size)strlen(internal_name) + 1u;
-    c->name = (const char *)nj_host_alloc(vm, nlen);
-    if (!c->name) {
-        nj_host_free(vm, c);
-        return NULL;
+    if (literal) {
+        c->name = internal_name;
+    } else {
+        nlen = (nj_size)strlen(internal_name) + 1u;
+        c->name = (const char *)nj_host_alloc(vm, nlen);
+        if (!c->name) {
+            nj_host_free(vm, c);
+            return NULL;
+        }
+        memcpy((char *)(uintptr_t)c->name, internal_name, nlen);
     }
-    memcpy((char *)(uintptr_t)c->name, internal_name, nlen);
 
     c->id = vm->next_class_id++;
     c->state = 0u;
@@ -288,6 +292,11 @@ static nj_class *class_new(nj_vm *vm, const char *internal_name)
         vm->classes[vm->nclasses++] = c;
     }
     return c;
+}
+
+static nj_class *class_new(nj_vm *vm, const char *internal_name)
+{
+    return class_new_named(vm, internal_name, 0);
 }
 
 const char *nj_intern_cstr(nj_vm *vm, const char *s)
@@ -344,7 +353,8 @@ const char *nj_cp_class_name(nj_class *c, nj_u2 class_index)
 static nj_status parse_constant_pool(nj_vm *vm, nj_class *c, nj_rd *r)
 {
     nj_u2 count = rd_u2(r);
-    nj_u2 i;
+    nj_u4 i;
+    nj_size string_bytes = 0;
     nj_u4 off;
     const char **utfs;
     nj_u4 *info;
@@ -361,11 +371,10 @@ static nj_status parse_constant_pool(nj_vm *vm, nj_class *c, nj_rd *r)
         return NJ_ERR_NOMEM;
     }
     c->cp_info = info;
-    c->cp_utf8 = utfs;
 
     for (i = 1u; i < count; i++) {
         nj_u1 tag = rd_u1(r);
-        nj_u2 cur = i;   /* the entry's own index: long/double advance i below */
+        nj_u4 cur = i;   /* the entry's own index: long/double advance i below */
         off = r->off;    /* points just past the tag: the entry payload */
         if (r->err) {
             return NJ_ERR_FORMAT;
@@ -374,17 +383,13 @@ static nj_status parse_constant_pool(nj_vm *vm, nj_class *c, nj_rd *r)
         case NJ_CP_UTF8: {
             nj_u2 len = rd_u2(r);
             const nj_u1 *bytes = rd_ptr(r, len);
-            char *s;
             if (!bytes) {
                 return NJ_ERR_FORMAT;
             }
-            s = (char *)nj_host_alloc(vm, (nj_size)len + 1u);
-            if (!s) {
-                return NJ_ERR_NOMEM;
-            }
-            memcpy(s, bytes, len);
-            s[len] = '\0';
-            utfs[i] = s;
+            /* Each length and payload was consumed from the bounded class
+             * buffer. Their total plus one NUL per entry fits in that buffer. */
+            string_bytes += (nj_size)len + 1u;
+            utfs[i] = (const char *)bytes;
             break;
         }
         case NJ_CP_INTEGER:
@@ -414,6 +419,26 @@ static nj_status parse_constant_pool(nj_vm *vm, nj_class *c, nj_rd *r)
         }
         info[cur] = (off << 4) | (nj_u4)tag;
     }
+    /* All constant strings share the lifetime of their class. A single
+     * allocation avoids a host header, alignment padding and allocator
+     * metadata for every short name. Keep the original class bytes intact.
+     * A fragmented heap can still fall back to individual allocations. */
+    if (string_bytes) {
+        char *next = (char *)nj_host_alloc(vm, string_bytes);
+        for (i = 1u; i < count; ++i) {
+            const nj_u1 *src = (const nj_u1 *)utfs[i];
+            if (src) {
+                nj_size len = ((nj_size)src[-2] << 8) | src[-1];
+                char *name = next ? next : (char *)nj_host_alloc(vm, len + 1u);
+                if (!name) return NJ_ERR_NOMEM;
+                memcpy(name, src, len);
+                name[len] = '\0';
+                utfs[i] = name;
+                if (next) next += len + 1u;
+            }
+        }
+    }
+    c->cp_utf8 = utfs;
     return NJ_OK;
 }
 
@@ -1824,7 +1849,7 @@ int nj_cp_const(nj_vm *vm, nj_class *c, nj_u2 index, int allow_string,
  * with.  Field offsets and static slots are assigned later, by
  * nj_class_link(), exactly as for a class parsed out of a JAR.
  */
-nj_class *nj_class_create_builtin(nj_vm *vm, const nj_builtin_class *bc)
+nj_class *nj_class_create_builtin_named(nj_vm *vm, const nj_builtin_class *bc, int literal)
 {
     nj_class *c;
     nj_u2 i;
@@ -1837,7 +1862,7 @@ nj_class *nj_class_create_builtin(nj_vm *vm, const nj_builtin_class *bc)
         return c;
     }
     if (!c) {
-        c = class_new(vm, bc->name);
+        c = class_new_named(vm, bc->name, literal);
         if (!c) {
             return NULL;
         }

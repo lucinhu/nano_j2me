@@ -1677,7 +1677,11 @@ void nj_natives_collect(nj_vm *vm);
  */
 nj_status nj_builtins_register_all(nj_vm *vm);
 /* Create one builtin class from its descriptor (nj_class.c). */
-nj_class *nj_class_create_builtin(nj_vm *vm, const nj_builtin_class *bc);
+nj_class *nj_class_create_builtin_named(nj_vm *vm, const nj_builtin_class *bc, int literal);
+static inline nj_class *nj_class_create_builtin(nj_vm *vm, const nj_builtin_class *bc)
+{
+    return nj_class_create_builtin_named(vm, bc, 0);
+}
 /*
  * Wrapper TYPE statics (java.lang.Integer.TYPE and friends) point at the
  * primitive Class mirrors.  They can only be filled after every builtin class

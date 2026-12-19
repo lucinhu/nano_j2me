@@ -510,6 +510,10 @@ void nj_vm_dump_stats(nj_vm *vm)
  * fold the halves before narrowing. */
 static nj_u4 ptr_hash(const void *p)
 {
+#if UINTPTR_MAX <= UINT32_MAX
+    /* Mix the low address bits without a software 64-bit multiply on RV32. */
+    nj_u4 v = (nj_u4)(uintptr_t)p;
+#else
     nj_u8 w = (nj_u8)(uintptr_t)p;
     nj_u4 v;
 
@@ -517,6 +521,7 @@ static nj_u4 ptr_hash(const void *p)
     w *= 0xff51afd7ed558ccdull;
     w ^= w >> 33;
     v = (nj_u4)w;
+#endif
     v ^= v >> 17;
     v *= 0x9E3779B1u;
     v ^= v >> 13;
@@ -542,7 +547,7 @@ nj_class *nj_class_lookup(nj_vm *vm, const char *name)
      * reuses a stack buffer falls through to a fresh lookup. */
     slot = ptr_slot(name, (nj_u4)NJ_CLASS_CACHE_SLOTS);
     c = vm->cls_memo[slot];
-    if (c != NULL && strcmp(c->name, name) == 0) {
+    if (c != NULL && (c->name == name || strcmp(c->name, name) == 0)) {
         vm->find_hits++;
         return c;
     }
@@ -606,8 +611,10 @@ nj_field *nj_field_lookup(nj_vm *vm, const char *cls, const char *name,
     key ^= (nj_u4)is_static * 40503u;
     slot = key & (nj_u4)(NJ_FIELD_CACHE_SLOTS - 1u);
     f = vm->fld_memo[slot];
-    if (f != NULL && f->owner != NULL && strcmp(f->owner->name, cls) == 0 &&
-        strcmp(f->name, name) == 0 && strcmp(f->desc, desc) == 0 &&
+    if (f != NULL && f->owner != NULL &&
+        (f->owner->name == cls || strcmp(f->owner->name, cls) == 0) &&
+        (f->name == name || strcmp(f->name, name) == 0) &&
+        (f->desc == desc || strcmp(f->desc, desc) == 0) &&
         (((f->flags & NJ_ACC_STATIC) != 0u) == (is_static != 0))) {
         vm->find_hits++;
         return f;

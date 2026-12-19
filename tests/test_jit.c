@@ -204,6 +204,7 @@ static result run_loop(int enabled, int fail)
     fail_mode = fail;
     vm = nj_vm_create(&port, 1024u * 1024u);
     CHECK(vm && nj_jit_get_stats(vm, &stats));
+    CHECK(stats.metadata_bytes == nj_jit_metadata_size());
     CHECK(nj_jit_enable(vm) == NJ_OK); /* idempotent */
     if (!enabled) nj_jit_disable(vm);
     if (enabled == 2) CHECK(nj_jit_set_mode(vm, NJ_JIT_MODE_PROBE_ONLY) == NJ_OK);
