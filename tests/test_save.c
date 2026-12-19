@@ -1305,6 +1305,39 @@ static void test_mem_api(const nj_port *port, const nj_u1 *jar, nj_u4 jar_len)
           "the restored Vector still holds \"first\" and \"second\"");
     CHECK(interned_holds(target, vector_at(target, b, 0u)),
           "the restored String is still the interned literal");
+    /* Restore rebuilds the free lists by collecting. The sweep joins all
+     * unused capacity to the final free block. A second snapshot should
+     * still be proportional to the occupied prefix, with identical offsets. */
+    {
+        nj_u1 *again = NULL;
+        nj_size again_len = 0u;
+        nj_size bump = target->heap.bump;
+        void *free_head = target->heap.big_free;
+        nj_vm *round = nj_vm_create(port, HEAP_BYTES);
+        nj_app *round_app = round ? nj_app_open(round, jar, jar_len) : NULL;
+        CHECK(bump == HEAP_BYTES && free_head != NULL,
+              "collection exposed the unused tail through the free list");
+        CHECK(nj_vm_save_mem(target, &again, &again_len) == NJ_OK &&
+              again && again_len < HEAP_BYTES / 2u,
+              "a second snapshot excludes the trailing free block");
+        CHECK(target->heap.bump == bump && target->heap.big_free == free_head,
+              "saving must not change the live allocator");
+        if (round_app && again && nj_vm_load_mem(round, again, again_len) == NJ_OK) {
+            nj_ref rb = field_child_b(round);
+            CHECK(round->heap.size == HEAP_BYTES && rb &&
+                  (nj_u1 *)rb - round->heap.base == (nj_u1 *)b - target->heap.base &&
+                  vector_size(round, rb) == 2 &&
+                  interned_holds(round, vector_at(round, rb, 0u)),
+                  "a second restore preserves the arena size, offsets and references");
+            CHECK(nj_byte_array_new(round, HEAP_BYTES / 2u) != NULL,
+                  "restored free tail serves a large allocation");
+        } else {
+            CHECK(0, "a second snapshot must load");
+        }
+        if (round_app) nj_app_close(round, round_app);
+        if (round) nj_vm_destroy(round);
+        free(again);
+    }
     (void)nj_midp_frame(target);
     CHECK(!nj_has_exception(target),
           "the memory-restored VM still runs a frame");

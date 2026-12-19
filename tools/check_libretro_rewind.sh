@@ -5,14 +5,12 @@
 #
 # RetroArch implements rewind by snapshotting the core with retro_serialize()
 # into a ring buffer and restoring with retro_unserialize() when the user holds
-# the rewind key.  For nano_j2me every snapshot is the whole Java heap, so the
-# feature is only usable when the heap budget (and therefore the snapshot size)
-# stays below the rewind buffer:
+# the rewind key. The frontend reserves the maximum state size even when
+# the VM skips the free tail of its heap. Sample buffer sizes on Linux x86_64:
 #
-#   snapshot size ~= heap budget + ~6 MB (framebuffers + VM bookkeeping)
-#     nano_j2me_heap=16  -> ~23 MB   (recommended for rewind)
-#     nano_j2me_heap=32  -> ~40 MB
-#     nano_j2me_heap=128 (auto on a big host) -> ~140 MB
+#     nano_j2me_heap=16  -> 24.3 MiB (recommended for rewind)
+#     nano_j2me_heap=64  -> 78.3 MiB
+#     nano_j2me_heap=128 -> 150.3 MiB
 #
 # This check runs a bounded headless RetroArch session with rewind enabled and
 # asserts that (a) RetroArch initializes its rewind buffer and exits cleanly

@@ -2304,6 +2304,10 @@ static void check_serialize_roundtrip(size_t size_at_load)
                  check("unserialize_rejects_other_font", !api.unserialize(buffer, size),
                        "valid-checksum state with different font identity must be refused");
                  buffer[60] ^= 1;
+                 /* Use a clock far from the live session. The next frame
+                  * must advance this value, not reset it to host uptime. */
+                 memset(buffer + 48, 0, 8);
+                 buffer[50] = 1;
                  state_resign(buffer, total);
                  check("unserialize_accepts_resigned_state", api.unserialize(buffer, total),
                        "restoring original font identity and checksum must succeed");
@@ -2316,6 +2320,8 @@ static void check_serialize_roundtrip(size_t size_at_load)
                 "the session must remain active after refused states");
           check("serialize_after_refused_restore", api.serialize(buffer, size),
                 "the live VM must remain saveable after refused states");
+          check("restore_clock_survives_run", buffer[50] == 1 && buffer[51] == 0,
+                "the restored virtual frame counter must survive subsequent runs");
           api.reset();
           run_frames(4);
           check("unserialize_after_reset", api.unserialize(buffer, size),

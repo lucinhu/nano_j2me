@@ -110,25 +110,27 @@ static void *nj_host_alloc_zero(nj_vm *vm, nj_size n, nj_size zero_bytes)
     }
     total = nj_align_up(n, NJ_OBJ_ALIGN) + NJ_HOST_HDR_SIZE;
 
+    /* Only the libc allocator can promise zero-filled storage. Let it
+     * supply untouched pages lazily for large arenas, particularly the
+     * temporary VM created during restore. Custom allocators and partial
+     * reservations retain their explicit zeroing and padding contract. */
+    nj_size clear = zero_bytes == n ? total : NJ_HOST_HDR_SIZE + zero_bytes;
     if (vm->port && vm->port->alloc) {
         h = (nj_hosthdr *)vm->port->alloc(vm->port->ud, total);
     } else {
 #if NJ_USE_LIBC
-        h = (nj_hosthdr *)malloc(total);
+        if (clear == total) {
+            h = (nj_hosthdr *)calloc(1, total);
+            clear = 0u;
+        } else {
+            h = (nj_hosthdr *)malloc(total);
+        }
 #else
         h = NULL;   /* freestanding builds must supply port.alloc */
 #endif
     }
-    if (!h) {
-        return NULL;
-    }
-    /* A heap reservation leaves unopened payload untouched. Ordinary host
-     * allocations still clear their entire allocation, including padding. */
-    if (zero_bytes == n) {
-        memset(h, 0, total);
-    } else {
-        memset(h, 0, NJ_HOST_HDR_SIZE + zero_bytes);
-    }
+    if (!h) return NULL;
+    if (clear) memset(h, 0, clear);
 
     h->size = n;
     h->magic = NJ_HOST_MAGIC;

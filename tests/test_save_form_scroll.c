@@ -240,12 +240,13 @@ static void roundtrip(void)
     a = source.vm; b = target.vm; form = build_form(a);
     scroll = integer(a, form, "fmScroll"); index = integer(a, form, "fmIndex");
     graph(a, form, index, scroll); before = pixels(paint(a));
+    /* Exercise a real payload over one MiB. After GC, heap.bump includes
+     * the free suffix and no longer measures the serialized arena. */
+    CHECK(nj_array_new(a, "B", 1024u * 1024u) != NULL);
     CHECK(nj_root_mark(a) == 0u && nj_vm_can_save(a));
     f = tmpfile(); CHECK(f != NULL); CHECK(nj_vm_save(a, f) == NJ_OK);
-    /* The format stores heap.bump plus class/reference metadata; it has no
-     * one-MiB file limit, even for this two-MiB VM. */
     saved_bytes = ftell(f);
-    CHECK(saved_bytes > 0L && (nj_u8)saved_bytes >= (nj_u8)a->heap.bump);
+    CHECK(saved_bytes > 1024L * 1024L && (nj_u8)saved_bytes < (nj_u8)a->heap.size);
     printf("Form snapshot serialized bytes: %ld\n", saved_bytes);
     CHECK(fseek(f, 0L, SEEK_SET) == 0); CHECK(nj_vm_load(b, f) == NJ_OK);
     CHECK(fclose(f) == 0); form = nj_midp_current(b);

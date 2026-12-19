@@ -44,7 +44,7 @@
  *                 u16 instance_size, u16 field_count, u16 method_count,
  *                 u16 is_array, u16 state, u16 pad, u32 statics_base
  *   statics       nstatics * 8 bytes, verbatim
- *   arena         heap bump bytes, verbatim
+ *   arena         through the last live block, verbatim (including holes)
  *   interned      ninterned * u32 arena offsets (0xFFFFFFFF = NULL)
  *   objects       per live arena block: u16 class index, plus u16 mirror class
  *                 index when the object is an NJ_OBJ_CLASS
@@ -60,6 +60,7 @@
  * 32-bit, which bounds the arena at 4 GiB (NJ_MAX_HEAP is 16 MiB).
  */
 #include "nj_internal.h"
+#include "nj2me/nj_inflate.h"
 
 #include <stdio.h>
 #include <stdlib.h>   /* getenv, for NJ_SAVE_DEBUG */
@@ -156,29 +157,6 @@ static int restore_native_object(nj_vm *vm, nj_ref object, nj_u4 offset, void *u
 #define NJ_ST_PENDING_EXC  4u
 #define NJ_ST_WAIT_MONITOR 5u
 #define NJ_ST_COUNT        6u
-
-/* ------------------------------------------------------------------ */
-/* CRC32 (IEEE, nibble table - const, so nothing lands in .data)       */
-/* ------------------------------------------------------------------ */
-static const nj_u4 nj_crc_nibble[16] = {
-    0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
-    0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-    0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
-    0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu
-};
-
-static nj_u4 nj_crc_update(nj_u4 crc, const nj_u1 *p, nj_size n)
-{
-    nj_size i;
-
-    crc = ~crc;
-    for (i = 0u; i < n; i++) {
-        crc ^= (nj_u4)p[i];
-        crc = (crc >> 4) ^ nj_crc_nibble[crc & 0x0Fu];
-        crc = (crc >> 4) ^ nj_crc_nibble[crc & 0x0Fu];
-    }
-    return ~crc;
-}
 
 /* ------------------------------------------------------------------ */
 /* Little-endian encoding helpers                                      */
@@ -286,7 +264,7 @@ static int sw_body(nj_swriter *w, const void *p, nj_size n)
     if (!sw_raw(w, p, n)) {
         return 0;
     }
-    w->crc = nj_crc_update(w->crc, (const nj_u1 *)p, n);
+    w->crc = nj_crc32(p, n, w->crc);
     return 1;
 }
 
@@ -567,14 +545,15 @@ typedef int (*nj_obj_fn)(nj_vm *vm, nj_object *o, nj_u4 off, void *ud);
  * every LIVE object (block magic intact) to `fn`.  A blob is a copy of this
  * walk, so a corrupt heap must be refused here rather than written out.
  */
-static nj_status arena_walk(nj_vm *vm, nj_obj_fn fn, void *ud, nj_u4 *out_count)
+static nj_status arena_walk(nj_vm *vm, nj_obj_fn fn, void *ud, nj_size *image_len)
 {
     nj_u1 *p = vm->heap.base;
     nj_u1 *end = vm->heap.base + vm->heap.bump;
-    nj_u4 count = 0u;
+    nj_size live_end = 0u;
 
     while (p < end) {
         nj_block *b = (nj_block *)(void *)p;
+        if ((nj_size)(end - p) < NJ_BLOCK_HDR) return NJ_ERR_STATE;
         nj_size sz = b->size;
 
         if (sz < NJ_BLOCK_HDR || (sz & (NJ_OBJ_ALIGN - 1u)) != 0u ||
@@ -584,7 +563,8 @@ static nj_status arena_walk(nj_vm *vm, nj_obj_fn fn, void *ud, nj_u4 *out_count)
         if (b->magic == NJ_BLOCK_MAGIC) {
             nj_object *o = (nj_object *)(void *)(p + NJ_BLOCK_HDR);
 
-            if (o->size < sizeof(nj_object) ||
+            if (sz - NJ_BLOCK_HDR < sizeof(nj_object) ||
+                o->size < sizeof(nj_object) ||
                 (nj_size)o->size > sz - NJ_BLOCK_HDR ||
                 o->kind > NJ_OBJ_THROW) {
                 return NJ_ERR_STATE;  /* a live block that is not an object */
@@ -592,16 +572,19 @@ static nj_status arena_walk(nj_vm *vm, nj_obj_fn fn, void *ud, nj_u4 *out_count)
             if (fn && !fn(vm, o, (nj_u4)(p + NJ_BLOCK_HDR - vm->heap.base), ud)) {
                 return NJ_ERR_STATE;
             }
-            count++;
+            live_end = (nj_size)(p - vm->heap.base) + sz;
         }
         p += sz;
     }
     if (p != end) {
         return NJ_ERR_STATE;
     }
-    if (out_count) {
-        *out_count = count;
-    }
+    /* GC merges the never-used suffix into the last free run, so bump
+     * may equal the full arena size after a restore. Keep every offset
+     * through the last live block. The loader rebuilds the remaining
+     * free space from the capacity in the header, without moving objects.
+     * Preserve the legacy non-empty image for an entirely free arena. */
+    if (image_len) *image_len = live_end ? live_end : vm->heap.bump;
     return NJ_OK;
 }
 
@@ -1261,7 +1244,7 @@ static int save_records_b(nj_vm *vm, nj_swriter *w)
 /* nj_vm_save                                                          */
 /* ------------------------------------------------------------------ */
 static void save_header(nj_u1 *h, nj_vm *vm, nj_u4 abi, nj_u4 arena_crc,
-                        nj_u8 midlet_ms)
+                        nj_u8 midlet_ms, nj_size image_len)
 {
     nj_u4 t;
 
@@ -1274,7 +1257,7 @@ static void save_header(nj_u1 *h, nj_vm *vm, nj_u4 abi, nj_u4 arena_crc,
     put_u32(h + 20, NJ_SAVE_F_WINDOW_DEPTH |
                    (vm->motorola_softkeys ? NJ_SAVE_F_MOTOROLA : 0u));
     put_u64(h + 24, (nj_u8)vm->heap.size);
-    put_u64(h + 32, (nj_u8)vm->heap.bump);
+    put_u64(h + 32, (nj_u8)image_len);
     put_u64(h + 40, (nj_u8)vm->heap.used);
     put_u64(h + 48, (nj_u8)vm->heap.peak);
     put_u64(h + 56, (nj_u8)(nj_size)(uintptr_t)vm->heap.base);  /* info */
@@ -1330,7 +1313,7 @@ static int save_blob(nj_vm *vm, nj_swriter *w)
     nj_save_ctx ctx;
     nj_u4 abi = 2166136261u;
     nj_u4 arena_crc;
-    nj_u4 objects = 0u;
+    nj_size image_len = 0u;
     nj_u2 i;
     nj_u4 slot;
     nj_u8 midlet_ms;
@@ -1345,7 +1328,7 @@ static int save_blob(nj_vm *vm, nj_swriter *w)
         return NJ_ERR_STATE;
     }
     /* Pre-flight: the heap must walk cleanly before a single byte is written. */
-    st = arena_walk(vm, NULL, NULL, &objects);
+    st = arena_walk(vm, NULL, NULL, &image_len);
     if (st != NJ_OK) {
         return st;
     }
@@ -1362,12 +1345,12 @@ static int save_blob(nj_vm *vm, nj_swriter *w)
             abi = class_abi_hash(abi, c);
         }
     }
-    arena_crc = nj_crc_update(0u, vm->heap.base, vm->heap.bump);
+    arena_crc = nj_crc32(vm->heap.base, image_len, 0u);
     /* Reading the clock folds the port's millis into scheduler_ticks; do it
      * before the header is built so the saved clock is the fresh one. */
     midlet_ms = (nj_u8)nj_now_ms(vm);
 
-    save_header(hdr, vm, abi, arena_crc, midlet_ms);
+    save_header(hdr, vm, abi, arena_crc, midlet_ms, image_len);
 
 
     /* Header first, outside the CRC. */
@@ -1428,7 +1411,7 @@ static int save_blob(nj_vm *vm, nj_swriter *w)
         }
     }
     /* The arena image. */
-    if (!sw_body(w, vm->heap.base, vm->heap.bump)) {
+    if (!sw_body(w, vm->heap.base, image_len)) {
         return NJ_ERR;
     }
     /* Interned strings. */
@@ -2034,8 +2017,7 @@ static int nj_load_blob(nj_vm *vm, const nj_u1 *blob, nj_size buffer_len,
     }
     /* CRC over everything after the header except the trailing CRC itself. */
     stored_crc = get_u32(blob + blob_len - 4u);
-    if (nj_crc_update(0u, blob + NJ_SAVE_HDR_SIZE,
-                      blob_len - NJ_SAVE_HDR_SIZE - 4u) != stored_crc) {
+    if (nj_crc32(blob + NJ_SAVE_HDR_SIZE, blob_len - NJ_SAVE_HDR_SIZE - 4u, 0u) != stored_crc) {
         NJ_LOAD_FAIL(NJ_ERR_FORMAT);
     }
     memcpy(hdr, blob, NJ_SAVE_HDR_SIZE);
@@ -2351,7 +2333,7 @@ static int nj_load_blob(nj_vm *vm, const nj_u1 *blob, nj_size buffer_len,
         NJ_LOAD_FAIL(NJ_ERR_FORMAT);
     }
     if (arena_crc != 0u &&
-        nj_crc_update(0u, vm->heap.base, (nj_size)heap_bump) != arena_crc) {
+        nj_crc32(vm->heap.base, (nj_size)heap_bump, 0u) != arena_crc) {
         NJ_LOAD_FAIL(NJ_ERR_FORMAT);
     }
 

@@ -1046,8 +1046,7 @@ static const lr_opt_value lr_heap_values[] = {
  * starts, so "automatic" means a fraction of the host's RAM rather than one of
  * the fixed sizes: one sixteenth, floored at 32 MB (below that a 3D title dies
  * in its own loader) and capped at 64 MB. Larger arenas force a large
- * fixed state buffer even for tiny games. RetroArch 1.22.2 did not restore
- * the 128 MB compressed auto-state in testing. Explicit 128 MB remains
+ * fixed state buffer even for tiny games. Explicit 128 MB remains
  * available for demanding games and older states. Use the same 8 MB grid the
  * fixed values use.  The JSR 184 and video titles in the corpus are the reason
  * the floor is not lower.  Hosts that cannot report RAM get the floor.
@@ -2615,6 +2614,16 @@ static unsigned long long lr_virtual_ms(const nj_lr *s)
     return s->vclock_us / 1000ull;
 }
 
+/* The VM folds its raw millisecond counter across wraps. Keep that
+ * counter monotonic and advance the saved frame number by elapsed ticks
+ * instead of deriving it again from the host session after a restore. */
+static void lr_advance_clock(nj_lr *s, uint64_t delta)
+{
+    uint64_t before = s->vclock_us / 16667ull;
+    s->vclock_us += delta;
+    s->vclock_frames += s->vclock_us / 16667ull - before;
+}
+
 static nj_u4 lr_port_millis(void *ud)
 {
     nj_lr *s = (nj_lr *)ud;
@@ -2632,14 +2641,13 @@ static nj_u4 lr_port_millis(void *ud)
      * clock to get there), or a frame that has stopped advancing presented
      * frames.  A healthy frame reaches the boundary without help and must not
      * have its clock accelerated under it. */
-    if (s->phase == LR_PHASE_RUN && s->req_kind != LR_REQ_NONE &&
+    if (s->phase == LR_PHASE_RUN && !s->req_busy && s->req_kind != LR_REQ_NONE &&
         s->clock_budget > 0u && s->vm &&
         (nj_vm_in_paint(s->vm) ||
          (nj_vm_frames(s->vm) == s->req_start_frames &&
           lr_real_ms() >= s->req_start_ms + 100u))) {
         s->clock_budget--;
-        s->vclock_us += 16667ull;
-        s->vclock_frames = s->vclock_us / 16667ull;
+        lr_advance_clock(s, 16667ull);
         lr_cond_broadcast(&s->cond);
     }
     switch (s->phase) {
@@ -2729,8 +2737,7 @@ static void lr_idle(void *ud)
          * restores the old clock when it is refused or times out. */
         if (s->req_kind != LR_REQ_NONE && s->clock_budget > 0u) {
             s->clock_budget--;
-            s->vclock_us += 16667ull;
-            s->vclock_frames = s->vclock_us / 16667ull;
+            lr_advance_clock(s, 16667ull);
             lr_cond_broadcast(&s->cond);
             target = lr_virtual_ms(s) + 1;
         }
@@ -3044,7 +3051,7 @@ static int lr_apply_state(nj_lr *s, const nj_u1 *blob, nj_size size)
     nj_size total, vm_size, pixels = (nj_size)(s->fb_w * s->fb_h * s->bpp);
     nj_vm *candidate;
     nj_app *app;
-    unsigned long long clock_old, clock_new;
+    unsigned long long clock_new;
     int rc;
     if (size < LR_STATE_HEADER || lr_state_u32(blob) != LR_STATE_MAGIC ||
         lr_state_u32(blob + 4) != LR_STATE_VERSION) return NJ_ERR_FORMAT;
@@ -3078,15 +3085,8 @@ static int lr_apply_state(nj_lr *s, const nj_u1 *blob, nj_size size)
     (void)nj_vm_set_frame_hook(candidate, lr_frame_hook, s);
     clock_new = (unsigned long long)lr_state_u32(blob + 48) |
                 ((unsigned long long)lr_state_u32(blob + 52) << 32);
-    lr_mutex_lock(&s->lock);
-    clock_old = s->vclock_frames;
-    s->vclock_frames = clock_new;
-    lr_mutex_unlock(&s->lock);
     rc = nj_vm_load_mem(candidate, blob + LR_STATE_HEADER + 2u * pixels, vm_size);
     if (rc != NJ_OK) {
-        lr_mutex_lock(&s->lock);
-        s->vclock_frames = clock_old;
-        lr_mutex_unlock(&s->lock);
         nj_app_close(candidate, app);
         nj_vm_destroy(candidate);
         return rc;
@@ -3099,6 +3099,8 @@ static int lr_apply_state(nj_lr *s, const nj_u1 *blob, nj_size size)
     s->app = app;
     s->midlet = NULL;
     lr_mutex_lock(&s->lock);
+    s->vclock_frames = clock_new;
+    s->last_run_us = 0;   /* time spent loading does not count as a game tick */
     memcpy(s->back, blob + LR_STATE_HEADER, pixels);
     memcpy(s->front, blob + LR_STATE_HEADER + pixels, pixels);
     memcpy(s->send, s->front, pixels);
@@ -3312,8 +3314,7 @@ static int lr_frame_hook(nj_vm *vm, void *ud)
     lr_mutex_lock(&s->lock);
     if (s->req_kind != LR_REQ_NONE && s->clock_budget > 0u) {
         s->clock_budget--;
-        s->vclock_us += 16667ull;
-        s->vclock_frames = s->vclock_us / 16667ull;
+        lr_advance_clock(s, 16667ull);
         lr_cond_broadcast(&s->cond);
     }
     lr_mutex_unlock(&s->lock);
@@ -4022,8 +4023,7 @@ RETRO_API void retro_run(void)
              * fast-forwarding the whole gap. */
             delta = 16667ull;
         }
-        s->vclock_us += delta;
-        s->vclock_frames = s->vclock_us / 16667ull;
+        lr_advance_clock(s, delta);
         scaled = delta * (uint64_t)LR_AUDIO_RATE + (uint64_t)s->audio_frac;
         s->run_frames = (unsigned int)(scaled / 1000000ull);
         s->audio_frac = (unsigned int)(scaled % 1000000ull);

@@ -11,12 +11,14 @@
 #
 #   CORE    defaults to build/libretro-dist/linux-x86_64/nano_j2me_libretro.so
 #   JAR     defaults to tests/fixtures/loopdemo.jar
-#   FRAMES  frames for the save run (default 150); the load run uses 60
+#   FRAMES  frames for the save run (default 150)
 #
 # Environment:
 #   NJ_RA_BIN   RetroArch binary; otherwise .local-tools/retroarch/retroarch
 #               (extracted AppImage wrapper), else "retroarch" from PATH
 #   TIMEOUT     per-run bound in seconds (default 180)
+#   NJ_RA_HEAP  auto (default), 16, 32, 64 or 128 MB
+#   LOAD_FRAMES frames to service frontend load tasks (default 4096)
 #   KEEP_LOG    keep the temporary work directory and print its path
 #
 # Exit status: 0 pass, 1 fail, 2 setup problem.
@@ -27,6 +29,9 @@ CORE=${1:-$ROOT/build/libretro-dist/linux-x86_64/nano_j2me_libretro.so}
 JAR=${2:-$ROOT/tests/fixtures/loopdemo.jar}
 FRAMES=${3:-150}
 TIMEOUT=${TIMEOUT:-180}
+LOAD_FRAMES=${LOAD_FRAMES:-4096}
+NJ_RA_HEAP=${NJ_RA_HEAP:-auto}
+case "$NJ_RA_HEAP" in auto|16|32|64|128) ;; *) echo "invalid NJ_RA_HEAP" >&2; exit 2 ;; esac
 [ -f "$CORE" ] || { echo "no core at $CORE" >&2; exit 2; }
 [ -f "$JAR" ]  || { echo "no content at $JAR" >&2; exit 2; }
 
@@ -53,6 +58,7 @@ trap cleanup EXIT HUP INT TERM
 mkdir -p "$WORK/home" "$WORK/xdg" "$WORK/cache" "$WORK/saves" "$WORK/system"
 CFG=$WORK/retroarch.cfg
 SAVES=$WORK/saves
+printf 'nano_j2me_heap = "%s"\n' "$NJ_RA_HEAP" > "$WORK/retroarch-core-options.cfg"
 
 write_cfg() {
    auto_save=$1
@@ -63,6 +69,14 @@ audio_driver = "null"
 input_driver = "null"
 input_joypad_driver = "null"
 menu_driver = "null"
+global_core_options = "true"
+ui_companion_enable = "false"
+config_save_on_exit = "false"
+audio_enable = "false"
+microphone_enable = "false"
+threaded_data_runloop_enable = "false"
+savestate_thumbnail_enable = "false"
+savestate_file_compression = "true"
 log_to_file = "false"
 log_verbosity = "true"
 savestate_directory = "$SAVES"
@@ -114,8 +128,15 @@ fi
 
 # --- run 2: launch again; the frontend must restore it ---------------------
 write_cfg false true
-if ! run_once "$WORK/load.log" 60; then
+# With null drivers, a 60-frame session can exit before the asynchronous
+# RZIP load finishes. Service tasks on the runloop above, allowing enough
+# ticks for the whole 128 MB heap envelope. Require the core's restore
+# marker, not a frontend message reporting that it queued the load.
+if ! run_once "$WORK/load.log" "$LOAD_FRAMES"; then
    fail "load run exited nonzero (see $WORK/load.log)"
+fi
+if [ "$NJ_RA_HEAP" != auto ]; then
+   grep -Fq "(heap $NJ_RA_HEAP MB," "$WORK/load.log" || fail "requested heap was not used"
 fi
 grep -Fq '[nano_j2me] resumed from a save state' "$WORK/load.log" \
    || fail 'second launch did not report "resumed from a save state"'
