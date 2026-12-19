@@ -1200,6 +1200,7 @@ int main(void)
      * other.
      */
     {
+        static const nj_u1 legacy_right[] = { 0xB0, 10, 128 };
         static const nj_u1 left[] = { 0xB0, 10, 0 };        /* CC10 = 0, hard left */
         nj_u1 file[128];
         nj_u4 n, fr = 0u, chans = 0u;
@@ -1218,6 +1219,16 @@ int main(void)
               "hard left is loud on the left and silent on the right");
         printf("     pan left: left %llu, right %llu\n",
                (unsigned long long)l, (unsigned long long)r);
+
+        n = build_voiced(file, legacy_right, (nj_u4)sizeof(legacy_right), 0u, 69u);
+        m = nj_midi_render_ex(file, n, &fr, &chans, &MEM);
+        check(m != NULL && chans == 2u, "legacy pan is still a stereo file");
+        if (m != NULL) {
+            l = pcm_rms_ch(m, fr, chans, 0u, NJ_MIDI_RATE / 10u, NJ_MIDI_RATE / 2u);
+            r = pcm_rms_ch(m, fr, chans, 1u, NJ_MIDI_RATE / 10u, NJ_MIDI_RATE / 2u);
+            check(r > 0u && l * 10u < r, "legacy pan 128 stays on the right");
+            t_free(NULL, m);
+        }
 
         n = build_voiced(file, NULL, 0u, 0u, 69u);
         m = nj_midi_render_ex(file, n, &fr, &chans, &MEM);
@@ -1837,6 +1848,68 @@ int main(void)
             nj_midi_stream_close(b);
         }
     }
+
+    /* Controllers without notes allocate an event array but no Player.
+     * Closing this failed open must release the array exactly once. */
+    {
+        static const nj_u1 controls[] = {0,0xb0,7,90, 0,0xff,47,0};
+        nj_u1 file[128];
+        nj_u4 len = build_track(file, controls, sizeof(controls));
+        struct nj_midi_stream *stream = nj_midi_stream_open(file, len, &MEM);
+        check(stream == NULL, "a controller-only stream has no playable notes");
+        nj_midi_stream_close(stream);
+    }
+    /* The second note uses running status over a text event. A channel mode
+     * message must silence both notes and the explicit final rest must stay. */
+    {
+        static const nj_u1 events[] = {
+            0,0x90,60,100, 0,0xff,1,1,'A', 0,64,100,
+            0x81,0x70,0xb0,120,0, 0x85,0x50,0xff,47,0
+        };
+        nj_u1 file[128];
+        nj_u4 len = build_track(file, events, sizeof(events)), fr = 0;
+        nj_u1 *song = nj_midi_render(file, len, &fr, &MEM);
+        check(song && fr >= NJ_MIDI_RATE, "end-of-track rest is preserved");
+        if (song) {
+            check(pcm_rms(song, fr, 0, NJ_MIDI_RATE / 5) > 0 &&
+                  pcm_rms(song, fr, NJ_MIDI_RATE / 3, NJ_MIDI_RATE) == 0,
+                  "all sound off silences active notes immediately");
+            t_free(NULL, song);
+        }
+    }
+
+#if NJ_PLATFORM_HOSTED
+    /* Long arrangements and siren effects can exceed both compact event
+     * budgets. Only the last note should sound after the one-second rest. */
+    {
+        nj_u1 *file = (nj_u1 *)t_alloc(NULL, 50000);
+        nj_u1 *body = (nj_u1 *)t_alloc(NULL, 50000);
+        nj_u4 i, n = 0, fr = 0;
+        nj_u1 *song;
+        static const nj_u1 pair[] = {0,0x90,48,1, 0,0x80,48,0};
+        static const nj_u1 wheel[] = {0,0xe0,0,64};
+        static const nj_u1 finish[] = {
+            0x87,0x40,0x90,69,100, 0x83,0x60,0x80,69,0, 0,0xff,47,0
+        };
+        if (!file || !body) return 1;
+        for (i = 0; i < 4300; ++i) {
+            memcpy(body + n, pair, sizeof(pair));
+            n += sizeof(pair);
+        }
+        for (i = 0; i < 2100; ++i) {
+            memcpy(body + n, wheel, sizeof(wheel));
+            n += sizeof(wheel);
+        }
+        memcpy(body + n, finish, sizeof(finish));
+        n = build_track(file, body, n + sizeof(finish));
+        song = nj_midi_render(file, n, &fr, &MEM);
+        check(song && pcm_rms(song, fr, NJ_MIDI_RATE, NJ_MIDI_RATE * 5u / 4u) > 0,
+              "a note after 8600 note events and 2100 bends still plays");
+        t_free(NULL, song);
+        t_free(NULL, body);
+        t_free(NULL, file);
+    }
+#endif
 
     t_free(NULL, pcm);
     printf("%d checks, %d failures\n", g_checks, g_failures);

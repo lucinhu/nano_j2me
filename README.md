@@ -131,6 +131,8 @@ yay -S nano-j2me        # releases; nano-j2me-git tracks master
 
 ## Building
 
+On native builds with Python 3.8+, the [original MIT-licensed GM bank](docs/GM_BANK.md) is generated locally. The compact renderer remains available with `-DNJ_MIDI_GM=OFF`. Cross builds opt in with `-DNJ_MIDI_GM=ON`.
+
 ```sh
 cmake -S . -B build -G Ninja
 cmake --build build          # a few seconds, no dependencies

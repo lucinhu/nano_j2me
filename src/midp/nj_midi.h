@@ -11,14 +11,8 @@
 #include "nj2me/nj_types.h"
 
 /*
- * Mono, 16-bit signed, little-endian: the shape nj_port.pcm_write() takes.
- *
- * Hosted ports get 44.1 kHz, the rate JavaSound/Gervill uses for the
- * reference synth in FreeJ2ME: a square wave has strong harmonics, and at
- * 22.05 kHz everything above 11 kHz folded back as the metallic buzz that
- * made the music sound like a toy next to the reference.  Constrained ports
- * keep 22.05 kHz rather than paying twice the PCM buffer and render time
- * (a sixty second song is 2.6 MB at that rate).
+ * Interleaved, signed 16-bit little-endian PCM. Hosted ports render at
+ * 44.1 kHz. Smaller ports halve that rate to reduce CPU and buffer use.
  */
 #if NJ_PLATFORM_HOSTED
 #  define NJ_MIDI_RATE 44100u

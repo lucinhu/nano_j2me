@@ -112,6 +112,8 @@ yay -S nano-j2me        # 按发行版；nano-j2me-git 跟踪 master
 
 ## 构建
 
+原生构建检测到 Python 3.8+ 时默认生成[原创 MIT 音色库](docs/GM_BANK.md)。传入 `-DNJ_MIDI_GM=OFF` 可保留轻量合成器。交叉编译默认使用轻量版，传入 `-DNJ_MIDI_GM=ON` 启用完整音色。
+
 ```sh
 cmake -S . -B build -G Ninja
 cmake --build build          # 几秒即可，无任何依赖

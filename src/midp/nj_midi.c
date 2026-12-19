@@ -15,35 +15,23 @@
  * there was not.
  *
  * ---------------------------------------------------------------------------
- * WHAT IT IS NOT
+ * RENDERING
  * ---------------------------------------------------------------------------
- * There is no wavetable and no reverb.  What there is: a General MIDI program
- * is mapped to a waveform family (square, triangle, saw, noise) and an
- * envelope (held, struck, percussive), the note's channel decides its volume
- * (controller 7 and 11), its pitch bend and its sustain pedal, and channel 10
- * is played as drums.  A note is one
- * oscillator with a short attack and release, mixed with the other notes that
- * are on at the same time.  That is a long way from a SoundFont, and it is a
- * very long way from silence.
- *
- * ---------------------------------------------------------------------------
- * OUTPUT
- * ---------------------------------------------------------------------------
- * Mono, 16-bit signed, little-endian, NJ_MIDI_RATE samples per second - the
- * same shape the port takes (nj_port.pcm_write() takes nj_s2 samples), so the
- * caller can hand the result straight to the existing sampled-Player path
- * instead of growing a second way to reach the audio device.
- *
- * The whole file is rendered up front, once, at createPlayer() time.  That
- * costs a few milliseconds and one buffer the size of the music (a minute of
- * 8 kHz mono is 960 KB), and it buys the simplest possible integration: after
- * this returns, a MIDI Player and a WAV Player are the same object.
+ * Streams keep the event timeline and synth state across pulls. NJ_MIDI_GM
+ * enables the original shared wavetable bank in nj_gm.c. The compact
+ * oscillators handle builds without the bank and low-memory streams.
+ * Both paths support signed little-endian PCM, optional stereo pan, chorus
+ * and reverb sends, live events, tempo changes, seeking and restart.
+ * The whole-file helpers pull the same stream into a bounded PCM buffer.
  *
  * There is no file-scope mutable state here, deliberately: two VMs in one
  * process must not be able to see each other.
  */
 
 #include "nj_midi.h"
+#if NJ_MIDI_GM
+#  include "nj_gm.h"
+#endif
 
 #if NJ_USE_LIBC
 #  include <string.h>
@@ -99,9 +87,18 @@
 #define NJ_MIDI_CHORUS_LEN  (NJ_MIDI_RATE / 62u)
 #define NJ_MIDI_CHORUS_TAIL (NJ_MIDI_RATE / 50u)
 
-#define NJ_MIDI_MAX_EVENTS 8192u
-#define NJ_MIDI_MAX_TEMPOS 64u
-#define NJ_MIDI_MAX_CTLS 2048u
+/* Note on and off each need a slot. Long arrangements and continuous
+ * wheel movements can exceed the compact budget. Hosted arrays grow on
+ * demand and keep their original small initial allocations. */
+#if NJ_PLATFORM_HOSTED
+#  define NJ_MIDI_MAX_EVENTS 32768u
+#  define NJ_MIDI_MAX_TEMPOS 256u
+#  define NJ_MIDI_MAX_CTLS 16384u
+#else
+#  define NJ_MIDI_MAX_EVENTS 8192u
+#  define NJ_MIDI_MAX_TEMPOS 64u
+#  define NJ_MIDI_MAX_CTLS 2048u
+#endif
 
 /* Channel events the renderer follows while the notes play. */
 #define MID_CTL_BEND  0u
@@ -124,6 +121,7 @@
 #define MID_CTL_VOL   7u            /* CC7: the channel's volume from here on */
 #define MID_CTL_EXPR  8u            /* CC11: its expression from here on */
 #define MID_CTL_PROG  9u            /* program change: which timbre from here on */
+#define MID_CTL_MODE  11u           /* channel mode messages */
 #define MID_CTL_BANK  10u           /* CC0: the bank select MSB */
 
 /* Pitch bend: 14 bits, 8192 is no bend. */
@@ -342,6 +340,7 @@ static int mid_skip(mid_rd *r, nj_u4 n)
 
 typedef struct {
     nj_u4 tick;
+    nj_u4 order;                /* tie-break same-tick channel messages */
     nj_u4 note;                 /* 0..127 */
     nj_u4 velocity;
     nj_u4 chan;
@@ -363,6 +362,7 @@ typedef struct {
 typedef struct {
     nj_u4 tick;
     nj_u4 chan;
+    nj_u4 order;
     nj_u4 kind;
     nj_u4 a;                    /* bend: the 14-bit value; else the value */
 } mid_ctl;
@@ -384,6 +384,7 @@ typedef struct {
     mid_tempo  tempos[NJ_MIDI_MAX_TEMPOS];
     nj_u4      ntempos;
 
+    nj_u4      end_tick;
     nj_u4      division;        /* ticks per quarter note */
     int        smpte;           /* division was SMPTE frames instead */
 
@@ -438,6 +439,7 @@ static int mid_add_note(mid_song *s, const nj_midi_mem *mem,
         s->notes = n;
         s->capnotes = cap;
     }
+    s->notes[s->nnotes].order = s->nnotes + s->nctls;
     s->notes[s->nnotes].tick = tick;
     s->notes[s->nnotes].note = note;
     s->notes[s->nnotes].velocity = vel;
@@ -483,6 +485,7 @@ static int mid_add_ctl(mid_song *s, const nj_midi_mem *mem,
         s->ctls = c;
         s->capctls = cap;
     }
+    s->ctls[s->nctls].order = s->nnotes + s->nctls;
     s->ctls[s->nctls].tick = tick;
     s->ctls[s->nctls].chan = chan;
     s->ctls[s->nctls].kind = kind;
@@ -532,20 +535,25 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
         if (!mid_vlq(r, &delta)) {
             return;
         }
+        if (delta > 0xffffffffu - tick) return;
         tick += delta;
         if (!mid_u8(r, &b)) {
             return;
         }
         if (b & 0x80u) {
-            status = b;
-            running = 1;
+            if (b < 0xf0u) {
+                status = b;
+                running = 1;
+            } else if (b != 0xffu) {
+                running = 0;
+            }
         } else if (running) {
             r->i--;             /* running status: the byte was data */
         } else {
             return;
         }
 
-        if (status == 0xFFu) {  /* meta */
+        if (b == 0xFFu) {  /* meta */
             nj_u4 type, mlen;
             if (!mid_u8(r, &type) || !mid_vlq(r, &mlen)) {
                 return;
@@ -557,6 +565,7 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
                 }
                 mid_add_tempo(s, tick, (a << 16) | (c << 8) | d);
             } else if (type == 0x2Fu) {
+                if (tick > s->end_tick) s->end_tick = tick;
                 return;         /* end of track */
             } else if (!mid_skip(r, mlen)) {
                 /* Only the meta events this reader does not look at are
@@ -566,7 +575,7 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
             }
             continue;
         }
-        if (status == 0xF0u || status == 0xF7u) {   /* sysex */
+        if (b == 0xF0u || b == 0xF7u) {   /* sysex */
             nj_u4 mlen;
             if (!mid_vlq(r, &mlen) || !mid_skip(r, mlen)) {
                 return;
@@ -574,6 +583,7 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
             continue;
         }
 
+        if (b >= 0xf0u) return;
         {
             nj_u4 hi = status & 0xF0u;
             nj_u4 chan = status & 0x0Fu;
@@ -604,7 +614,9 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
                 }
             } else if (hi == 0xB0u) {   /* control change */
                 nj_u4 cc = d1 & 0x7Fu;
-                nj_u4 val = d2 & 0x7Fu;
+                /* Some legacy scores encode hard right as 128. Wrapping
+                 * that value to zero sends the part to the opposite ear. */
+                nj_u4 val = cc == 10u && d2 == 128u ? 127u : d2 & 0x7Fu;
                 if (cc == 7u) {
                     s->volume[chan] = val;
                     if (!mid_add_ctl(s, mem, tick, chan, MID_CTL_VOL, val)) {
@@ -645,6 +657,8 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
                     if (!mid_add_ctl(s, mem, tick, chan, MID_CTL_PAN, val)) {
                         return;
                     }
+                } else if (cc == 120u || cc == 123u) {
+                    if (!mid_add_ctl(s, mem, tick, chan, MID_CTL_MODE, cc)) return;
                 } else if (cc == 121u) {        /* reset all controllers */
                     /*
                      * RP-015: a reset puts volume back to 100, expression to
@@ -653,9 +667,12 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
                      * messages are this one, and ignoring it left a channel
                      * quiet or off to one side for the rest of the song.
                      */
+                    if (!mid_add_ctl(s, mem, tick, chan, MID_CTL_VOL, 100u) ||
+                        !mid_add_ctl(s, mem, tick, chan, MID_CTL_EXPR, 127u)) return;
                     s->volume[chan] = 100u;
                     s->expr[chan] = 127u;
                     s->mod[chan] = 0u;
+                    s->rpn[chan] = 0x3fffu;
                     s->reverb[chan] = 0u;
                     s->pedal[chan] = 0u;
                     s->bend[chan] = MID_BEND_CENTRE;
@@ -688,7 +705,7 @@ static void mid_track(mid_song *s, const nj_midi_mem *mem, mid_rd *r, nj_u4 len)
                 } else if (cc == 6u && s->rpn[chan] == 0u) {
                     /* Data entry on RPN 0: how many semitones full deflection
                      * means.  A file that says 12 is asking for an octave. */
-                    nj_u4 range = (val == 0u) ? 1u : ((val > 12u) ? 12u : val);
+                    nj_u4 range = val > 24u ? 24u : val;
                     s->bend_range[chan] = range;
                     if (!mid_add_ctl(s, mem, tick, chan, MID_CTL_RANGE, range)) {
                         return;
@@ -729,7 +746,7 @@ static nj_u4 mid_sample_at(const mid_song *s, nj_u4 tick)
 {
     nj_u4 i;
     nj_u4 done_ticks = 0u;
-    nj_u4 samples = 0u;
+    nj_u8 elapsed = 0u, units = (nj_u8)s->division * 1000000u;
     nj_u4 us = 500000u;
 
     if (s->division == 0u) {
@@ -745,10 +762,9 @@ static nj_u4 mid_sample_at(const mid_song *s, nj_u4 tick)
         }
         if (next > done_ticks) {
             span = next - done_ticks;
-            acc = (nj_u8)samples * 1000000u
-                + (nj_u8)span * (nj_u8)us * (nj_u8)NJ_MIDI_RATE
-                      / (nj_u8)s->division;
-            samples = (nj_u4)(acc / 1000000u);
+            acc = (nj_u8)span * us;
+            if (acc > ~(nj_u8)0 - elapsed) return 0xffffffffu;
+            elapsed += acc;
             done_ticks = next;
         }
         if (i < s->ntempos) {
@@ -758,7 +774,11 @@ static nj_u4 mid_sample_at(const mid_song *s, nj_u4 tick)
             break;
         }
     }
-    return samples;
+    /* Carry sub-sample remainders across tempo boundaries. Splitting the
+     * division first keeps a long rest from overflowing the product. */
+    elapsed = (elapsed / units) * NJ_MIDI_RATE +
+              ((elapsed % units) * NJ_MIDI_RATE + units / 2u) / units;
+    return elapsed > 0xffffffffu ? 0xffffffffu : (nj_u4)elapsed;
 }
 
 /* ------------------------------------------------------------------ */
@@ -943,29 +963,41 @@ static void mid_apply_pitch(mid_voice *v, nj_u4 bend, nj_u4 range)
  */
 static void mid_sort_notes(mid_song *s)
 {
-    nj_u4 i, j;
-    for (i = 1u; i < s->nnotes; i++) {
-        mid_note key = s->notes[i];
-        j = i;
-        while (j > 0u && s->notes[j - 1u].tick > key.tick) {
-            s->notes[j] = s->notes[j - 1u];
-            j--;
+    nj_u4 i;
+    for (i = 1u; i < s->nnotes; ++i) {
+        nj_u4 lo = 0u, hi = i;
+        mid_note key;
+        if (s->notes[i - 1u].tick <= s->notes[i].tick) continue;
+        key = s->notes[i];
+        /* Insert after equal ticks. Shift the run with one memmove rather
+         * than copying one event at a time for every interleaved track. */
+        while (lo < hi) {
+            nj_u4 m = lo + (hi - lo) / 2u;
+            if (s->notes[m].tick <= key.tick) lo = m + 1u;
+            else hi = m;
         }
-        s->notes[j] = key;
+        memmove(&s->notes[lo + 1u], &s->notes[lo], (nj_size)(i - lo) * sizeof(key));
+        s->notes[lo] = key;
     }
 }
 
 static void mid_sort_ctls(mid_song *s)
 {
-    nj_u4 i, j;
-    for (i = 1u; i < s->nctls; i++) {
-        mid_ctl key = s->ctls[i];
-        j = i;
-        while (j > 0u && s->ctls[j - 1u].tick > key.tick) {
-            s->ctls[j] = s->ctls[j - 1u];
-            j--;
+    nj_u4 i;
+    for (i = 1u; i < s->nctls; ++i) {
+        nj_u4 lo = 0u, hi = i;
+        mid_ctl key;
+        if (s->ctls[i - 1u].tick <= s->ctls[i].tick) continue;
+        key = s->ctls[i];
+        /* Insert after equal ticks. Shift the run with one memmove rather
+         * than copying one event at a time for every interleaved track. */
+        while (lo < hi) {
+            nj_u4 m = lo + (hi - lo) / 2u;
+            if (s->ctls[m].tick <= key.tick) lo = m + 1u;
+            else hi = m;
         }
-        s->ctls[j] = key;
+        memmove(&s->ctls[lo + 1u], &s->ctls[lo], (nj_size)(i - lo) * sizeof(key));
+        s->ctls[lo] = key;
     }
 }
 
@@ -1006,7 +1038,21 @@ static void mid_pan_gains(nj_u4 pan, nj_u4 *gl, nj_u4 *gr)
  * instead - the caller pulls what the port wants, and the music costs only the
  * parser's event lists.
  */
+#if NJ_MIDI_GM
+/* Keep this state separate. If a small heap cannot fit it the compact
+ * oscillator path remains available without another allocation. */
+typedef struct {
+    nj_gm_synth synth;
+    nj_gm_sends sends[64];
+    int32_t left[64];
+    nj_u4 next, count;
+} mid_gm;
+#endif
+
 typedef struct nj_midi_stream {
+#if NJ_MIDI_GM
+    mid_gm *gm;
+#endif
     mid_song song;
     mid_voice voices[NJ_MIDI_VOICES];
     nj_u4 chans;
@@ -1130,6 +1176,10 @@ static void mid_stream_clear(nj_midi_stream *s)
     if (s == NULL || s->mem.free == NULL) {
         return;
     }
+#if NJ_MIDI_GM
+    s->mem.free(s->mem.ud, s->gm);
+    s->gm = NULL;
+#endif
     s->mem.free(s->mem.ud, s->song.notes);
     s->mem.free(s->mem.ud, s->song.ctls);
     s->mem.free(s->mem.ud, s->rev);
@@ -1250,7 +1300,8 @@ static int mid_stream_init(nj_midi_stream *s, const void *data, nj_u4 size,
             if (len > r.n - r.i) {
                 break;
             }
-            mid_track(&s->song, mem, &r, len);
+            mid_rd track = {r.p, r.i + len, r.i};
+            mid_track(&s->song, mem, &track, len);
             r.i = save + 8u + len;
         } else {
             if (!mid_skip(&r, len)) {
@@ -1260,8 +1311,7 @@ static int mid_stream_init(nj_midi_stream *s, const void *data, nj_u4 size,
     }
 
     if (s->song.nnotes == 0u || s->song.division == 0u) {
-        mem->free(mem->ud, s->song.notes);
-        mem->free(mem->ud, s->song.ctls);
+        /* mid_stream_drop owns both arrays even on a partial parse. */
         return 0;            /* nothing to play: let the caller stay silent */
     }
 
@@ -1270,7 +1320,7 @@ static int mid_stream_init(nj_midi_stream *s, const void *data, nj_u4 size,
      * what stops that note, and a buffer that ended at the note-off would
      * leave it ringing to the end. */
     {
-        nj_u4 last = 0u;
+        nj_u4 last = s->song.end_tick;
         for (i = 0u; i < s->song.nnotes; i++) {
             if (s->song.notes[i].tick > last) {
                 last = s->song.notes[i].tick;
@@ -1331,6 +1381,13 @@ static int mid_stream_init(nj_midi_stream *s, const void *data, nj_u4 size,
             memset(s->chor, 0, (nj_size)NJ_MIDI_CHORUS_LEN * sizeof(nj_s4));
         }
     }
+#if NJ_MIDI_GM
+    s->gm = (mid_gm *)mem->alloc(mem->ud, sizeof(*s->gm));
+    if (s->gm) {
+        nj_gm_init(&s->gm->synth, NJ_MIDI_RATE);
+        s->gm->next = s->gm->count = 0;
+    }
+#endif
     s->chans = s->song.pan_used ? 2u : 1u;
     mid_sort_notes(&s->song);
     mid_sort_ctls(&s->song);
@@ -1405,6 +1462,9 @@ static int mid_apply_rate(nj_midi_stream *s, nj_u4 num, nj_u4 den)
     s->rate_den = den;
     s->i = mid_sample_rate(s, tick);
     s->frames = mid_sample_rate(s, s->tick_end) + s->tail_frames;
+#if NJ_MIDI_GM
+    if (s->gm) s->gm->count = s->gm->next = 0;
+#endif
     /* The memo pairs are (tick, sample) and the sample half is now wrong. */
     s->ctl_sample = mid_sample_rate(s, s->ctl_tick);
     s->note_sample = mid_sample_rate(s, s->note_tick);
@@ -1564,6 +1624,78 @@ static void mid_settle_notes(nj_midi_stream *s)
     mid_reverse_notes(&s->song.notes[at + k], nnotes - at - k);
 }
 
+#if NJ_MIDI_GM
+static void mid_gm_control(nj_midi_stream *s, const mid_ctl *e)
+{
+    nj_gm_synth *g = &s->gm->synth;
+    nj_u4 ch = e->chan, a = e->a, cc;
+    switch (e->kind) {
+    case MID_CTL_PROG:
+        s->prog_now[ch] = a;
+        nj_gm_event(g, 0xc0u | ch, a, 0);
+        return;
+    case MID_CTL_BANK: s->bank_now[ch] = a; return;
+    case MID_CTL_BEND: nj_gm_event(g, 0xe0u | ch, a & 127u, a >> 7); return;
+    case MID_CTL_RANGE:
+        nj_gm_event(g, 0xb0u | ch, 101, 0);
+        nj_gm_event(g, 0xb0u | ch, 100, 0);
+        cc = 6;
+        break;
+    case MID_CTL_MODE: cc = a; a = 0; break;
+    case MID_CTL_VOL: s->vol_now[ch] = a; cc = 7; break;
+    case MID_CTL_EXPR: s->expr_now[ch] = a; cc = 11; break;
+    case MID_CTL_MOD: cc = 1; break;
+    case MID_CTL_PEDAL: cc = 64; break;
+    case MID_CTL_PAN: cc = 10; break;
+    case MID_CTL_REVERB: cc = 91; break;
+    case MID_CTL_CHORUS: cc = 93; break;
+    default: return;
+    }
+    nj_gm_event(g, 0xb0u | ch, cc, a);
+}
+
+/* Split at events and at fixed control boundaries, independently of the
+ * caller's pull size. A seek and a series of one-frame pulls then produce
+ * the same PCM as a single large pull. */
+static void mid_gm_block(nj_midi_stream *s, nj_u4 frame)
+{
+    mid_gm *g = s->gm;
+    nj_u4 n = 64u - (frame & 63u);
+    if (n > s->frames - frame) n = s->frames - frame;
+    for (;;) {
+        const mid_note *note = s->ev < s->song.nnotes ? &s->song.notes[s->ev] : NULL;
+        const mid_ctl *ctl = s->cev < s->song.nctls ? &s->song.ctls[s->cev] : NULL;
+        int take;
+        nj_u4 tick, at;
+        if (!note && !ctl) break;
+        take = ctl && (!note || ctl->tick < note->tick ||
+                       (ctl->tick == note->tick && ctl->order < note->order));
+        tick = take ? ctl->tick : note->tick;
+        if (tick != s->note_tick) {
+            s->note_tick = tick;
+            s->note_sample = mid_sample_rate(s, tick);
+        }
+        at = s->note_sample;
+        if (at > frame) {
+            if (at - frame < n) n = at - frame;
+            break;
+        }
+        s->tick_now = tick;
+        if (take) {
+            mid_gm_control(s, ctl);
+            s->cev++;
+        } else {
+            nj_gm_event(&g->synth, (note->on ? 0x90u : 0x80u) | note->chan,
+                        note->note, note->velocity);
+            s->ev++;
+        }
+    }
+    nj_gm_mix(&g->synth, g->left, g->sends, n);
+    g->next = 0;
+    g->count = n;
+}
+#endif
+
 /*
  * Render up to `want` frames into `out` (interleaved when the song pans) and
  * return how many were written.  Zero means the song is over.
@@ -1603,6 +1735,17 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
             mid_settle_notes(s);
         }
 
+#if NJ_MIDI_GM
+        if (s->gm) {
+            mid_gm *g = s->gm;
+            if (g->next == g->count) mid_gm_block(s, i);
+            mixL = g->left[g->next];
+            mixR = g->sends[g->next].right;
+            bus = g->sends[g->next].reverb;
+            cbus = g->sends[g->next++].chorus;
+            goto effects;
+        }
+#endif
         /*
          * Channel events first: a bend or a pedal that lands on the same
          * sample as a note-on has to be in force for that note.
@@ -1672,6 +1815,13 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
                 s->prog_now[ch] = s->song.ctls[s->cev].a;
             } else if (kind == MID_CTL_BANK) {
                 s->bank_now[ch] = s->song.ctls[s->cev].a;
+            } else if (kind == MID_CTL_MODE) {
+                for (v = 0u; v < NJ_MIDI_VOICES; ++v) {
+                    if (!s->voices[v].active || s->voices[v].chan != ch) continue;
+                    if (s->song.ctls[s->cev].a == 120u) s->voices[v].active = 0;
+                    else if (s->pedal_now[ch]) s->voices[v].sustained = 1;
+                    else s->voices[v].end = i + s->voices[v].release;
+                }
             } else if (s->song.ctls[s->cev].a >= 64u) {
                 s->pedal_now[ch] = 1;
             } else {
@@ -1986,6 +2136,9 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
             }
         }
 
+#if NJ_MIDI_GM
+effects:
+#endif
         /*
          * The chorus: a short delay whose length drifts, so the delayed copy
          * beats against the note that made it.  A channel with no CC93 never
@@ -2021,8 +2174,8 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
             nj_s4 ya = s->rev[s->rev_pa];
             nj_s4 yb = s->rev[NJ_MIDI_REV_A + s->rev_pb];
 
-            s->rev[s->rev_pa] = bus + (nj_s4)((ya * NJ_MIDI_REV_FB_A) >> 15);
-            s->rev[NJ_MIDI_REV_A + s->rev_pb] = bus + (nj_s4)((yb * NJ_MIDI_REV_FB_B) >> 15);
+            s->rev[s->rev_pa] = bus + (nj_s4)(((nj_s8)ya * NJ_MIDI_REV_FB_A) >> 15);
+            s->rev[NJ_MIDI_REV_A + s->rev_pb] = bus + (nj_s4)(((nj_s8)yb * NJ_MIDI_REV_FB_B) >> 15);
             if (++s->rev_pa >= NJ_MIDI_REV_A) {
                 s->rev_pa = 0u;
             }
@@ -2042,6 +2195,13 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
          * four to one and only then clamped, which keeps a loud passage loud
          * without the crackle of clipping it.
          */
+#if NJ_MIDI_GM
+        if (s->gm) {
+            scaledL = nj_gm_limit(&s->gm->synth, mixL);
+            scaledR = nj_gm_limit(&s->gm->synth, mixR);
+            goto write_pcm;
+        }
+#endif
         scaledL = mixL;
         scaledR = mixR;
         if (scaledL > 20000) {
@@ -2064,6 +2224,9 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
         } else if (scaledR < -32768) {
             scaledR = -32768;
         }
+#if NJ_MIDI_GM
+write_pcm:
+#endif
         if (s->chans == 2u) {
             out[n * 4u] = (nj_u1)(scaledL & 0xFF);
             out[n * 4u + 1u] = (nj_u1)((scaledL >> 8) & 0xFF);
@@ -2367,6 +2530,8 @@ void nj_midi_stream_event(nj_midi_stream *s, int status, int d1, int d2)
         } else if (a == 0u) {           /* bank select MSB */
             s->bank_now[chan] = b;
             mid_inject_ctl(s, chan, MID_CTL_BANK, b);
+        } else if (a == 120u || a == 123u) {
+            mid_inject_ctl(s, chan, MID_CTL_MODE, a);
         } else if (a == 64u) {
             mid_inject_ctl(s, chan, MID_CTL_PEDAL, b);
         } else if (a == 1u) {

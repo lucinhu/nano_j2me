@@ -329,6 +329,21 @@ set(NJ_SOURCES
 
 add_library(nj2me STATIC ${NJ_SOURCES})
 add_library(nj2me::nj2me ALIAS nj2me)
+
+# Native builds can generate the optional original instrument bank without
+# a JDK. A constrained cross build must explicitly opt into the flash cost.
+set(_nj_gm_default OFF)
+if(NJ_ENABLE_MIDI AND NOT CMAKE_CROSSCOMPILING)
+  find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    set(_nj_gm_default ON)
+  endif()
+endif()
+option(NJ_MIDI_GM "Synthesize the original GM bank with Python at build time" ${_nj_gm_default})
+if(NJ_ENABLE_MIDI AND NJ_MIDI_GM)
+  include(cmake/NjGm.cmake)
+  nj_add_gm_bank(nj2me)
+endif()
 include(cmake/NjFsr2.cmake)
 nj_enable_fsr2(nj2me)
 include(cmake/NjVulkan.cmake)
@@ -2025,6 +2040,9 @@ nj_add_test(test_clip tests/test_clip.c)
   # renderer to be part of the library it links against.
   if(NJ_ENABLE_MIDI AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_midi.c)
     nj_add_test(test_midi tests/test_midi.c)
+    if(NJ_MIDI_GM)
+      nj_add_test(test_gm tests/test_gm.c)
+    endif()
     nj_add_test(test_media_backpressure tests/test_media_backpressure.c)
     nj_add_test(test_media_replay tests/test_media_replay.c)
     if(NJ_ENABLE_H263)
