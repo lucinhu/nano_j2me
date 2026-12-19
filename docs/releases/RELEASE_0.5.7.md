@@ -60,4 +60,4 @@ its Android media/network bridges. ARM64-only and x86 devices without 32-bit ARM
 support cannot load the legacy library. Use the standard APK on Android 5.0+
 where possible.
 
-Build and usage details: [Android legacy guide](ANDROID_LEGACY.md).
+Build and usage details: [Android legacy guide](../ANDROID_LEGACY.md).

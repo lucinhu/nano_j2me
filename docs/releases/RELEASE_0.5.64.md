@@ -12,7 +12,7 @@
   `gfx_triangles_list_trusted`，直接进入会话提交；容量/矩形限制仍在后端执行，
   超限照常 DECLINE 并由核心回放。确定性回放 2× 20.6/20.4/20.1 s →
   15.5/15.4/15.3 s，4× 持平（GPU 填充受限）。详见
-  [GLES2 高清批次跳过重复校验](notes/2026-12-03-gles2-trusted-validation.md)。
+  [GLES2 高清批次跳过重复校验](../notes/2026-12-03-gles2-trusted-validation.md)。
 - **像素验证**：两版在 `NJ_M3G_FORCE_ACCEL=1` 下 2×/4× 各 8/8 帧逐字节一致；
   1× 逻辑表面的渲染器由一次性加速标定按耗时选择，跨构建比较时必须固定该变量
   （两版各自重复运行都稳定）。

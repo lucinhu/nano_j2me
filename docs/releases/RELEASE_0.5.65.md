@@ -47,8 +47,8 @@
 - 模拟器：全新安装默认即 Vulkan（日志 `vulkan: renderer ready on …`、
   `vulkan: resident HD mirror enabled`、`3D triangles: Vulkan ready`），
   2× 60 fps、8× 20–30 fps，无 EGL/Vulkan 错误。
-- 细节见 [高清档位帧预算拆分](notes/2026-12-03-hd-budget-split.md) 与
-  [Android Vulkan / FSR2 记录](notes/2026-11-27-android-vulkan-fsr2.md)。
+- 细节见 [高清档位帧预算拆分](../notes/2026-12-03-hd-budget-split.md) 与
+  [Android Vulkan / FSR2 记录](../notes/2026-11-27-android-vulkan-fsr2.md)。
 
 ## 发布包实测
 

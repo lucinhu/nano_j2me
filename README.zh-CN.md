@@ -250,15 +250,19 @@ tools/build_libretro_cores.sh --list    # 交叉编译 libretro 核心
 include/nj2me/      公共头文件；nj_port.h 是移植契约
 src/core/           VM：堆、类加载器、解释器、线程、应用、存档
 src/midp/           类库：LCDUI、game、RMS、媒体、M3G、Micro3D、io、util
+src/midp/m3g/      M3G 内部渲染流程、软件光栅化与硬件提交
 src/gfx/            软件光栅器、字体、PNG/JPEG/GIF 解码器
 src/zip/            DEFLATE 与 ZIP/JAR 读取器
 src/port/           headless、SDL2、Android、libretro、ESP32、web、GLES2
 src/runner/         把移植层和 MIDlet 接起来的运行器
 web/                内置的浏览器外壳（HTML/CSS/ES module）
+cmake/              平台、运行器和音源构建配置，tests/ 按主题注册测试
 tests/              断言式测试程序与测试数据
 tools/              构建、验证与移植工具
 docs/               架构、移植、兼容性、性能文档
 ```
+
+[维护指南](docs/MAINTENANCE.md) · [版本记录](docs/releases/) · [历次优化](docs/benchmarks/)
 
 ## 文档
 

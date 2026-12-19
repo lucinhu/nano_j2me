@@ -189,7 +189,7 @@ SDL2 与 GL 路径不变。
   目标矩形，与软件路径的整数 fit 一致。
 - FSR2 + 直接呈现仍待真机验证（3×、半尺寸、时域放大三者一起）；验证前
   `present_canvas_direct()` 在 `render_quality.fsr2` 时保持返回 0。
-- 查 FSR2 的接线（`src/midp/nj_m3g_temporal.inc`、`src/port/fsr2/`）后确认：
+- 查 FSR2 的接线（`src/midp/m3g/temporal.inc`、`src/port/fsr2/`）后确认：
   时域放大只作用于 M3G 的 3D 帧（`nj_fsr2_dispatch` 写入 `hd->pixels`），纯 2D
   画布路径根本不会走到它。所以这条护栏是保险而非必要——但真机报告的组合无法
   在 AVD 上复现，仍按保守处理；若 0.5.56 之后仍有 3× + FSR2 的异常，问题应
@@ -259,6 +259,6 @@ x86_64 Vulkan 包直接复测：
 - `孤岛余生2_5633.jar`、3×：语言选择与主菜单正常（0.5.55 的精灵/状态面板缺失在
   模拟器上复现不出来，只能靠上述机制修复与真机确认）。
 - FSR2 与画布直接呈现的组合仍被 `present_canvas_direct()` 排除：`FSR2` 的
-  `bind/release` 只挂在 M3G 的 `bindTarget` 上（`src/midp/nj_m3g_temporal.inc`），
+  `bind/release` 只挂在 M3G 的 `bindTarget` 上（`src/midp/m3g/temporal.inc`），
   实测 `3D城市桌球` 与 `3D激爆拳击` 在 AVD 上 `triangles=0`、从未 dispatch，因此
   该护栏只影响请求 FSR2 的 3D 标题，不影响上面两款。

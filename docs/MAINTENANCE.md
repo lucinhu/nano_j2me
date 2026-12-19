@@ -1,0 +1,43 @@
+# nano_j2me 维护指南
+
+从[中文首页](../README.zh-CN.md)了解如何运行程序，从[架构说明](ARCHITECTURE.md)了解 VM 和移植层。下面按要修改的功能列出入口和验证方法。
+
+## 构建与测试
+
+| 任务 | 修改位置 |
+| --- | --- |
+| 新增公共构建选项、核心编译单元 | [CMakeLists.txt](../CMakeLists.txt) 的选项和 `NJ_SOURCES`。移植层若手工枚举源码，还要更新相应清单并运行 `python3 tools/check_port_sources.py` |
+| 修改桌面、网络、嵌入式或 GLES2 移植层 | [NjPorts.cmake](../cmake/NjPorts.cmake) |
+| 修改 CLI、Web 或 libretro 构建目标 | [NjRunners.cmake](../cmake/NjRunners.cmake) |
+| 修改 MIDI 音色生成 | [NjGm.cmake](../cmake/NjGm.cmake) 和[音源说明](GM_BANK.md) |
+| 添加测试数据 | [Fixtures.cmake](../cmake/tests/Fixtures.cmake) 和 [tools](../tools/) |
+| 添加测试 | [cmake/tests](../cmake/tests/) 中对应的 Runtime、Integration、Formats、Media、Midlets 或 Libretro 模块。原生调用约定检查在 NativeChecks 中 |
+
+各模块通过 `include` 共享项目根目录、构建目标和选项。保留原有的命令行选项和测试名，方便旧构建目录继续增量编译。嵌入到其他工程时可使用 `-DNJ_BUILD_TESTS=OFF`，避免向父项目注册测试。
+
+## 查找 M3G 绘制问题
+
+[原生入口](../src/midp/nj_lib_m3g.c)保留 Java 类、字段、方法注册和场景对象管理。私有实现由同一个 C 编译单元按依赖顺序包含，移植层无需单独编译任何 `.inc` 文件。
+
+| 观察到的现象 | 优先检查 |
+| --- | --- |
+| 顶点变形、裁剪错误、光照异常 | [geometry.inc](../src/midp/m3g/geometry.inc) 中的顶点读取、投影、裁剪和图元遍历 |
+| 切换后端才出现错误 | [draw.inc](../src/midp/m3g/draw.inc) 的路径选择，以及 [accelerator.inc](../src/midp/m3g/accelerator.inc) 的命令收集、提交和回放 |
+| 遮挡错误、纹理边缘不连续 | [raster.inc](../src/midp/m3g/raster.inc) 的深度缓冲、采样、混合和雾效，以及 [像素运算](../src/midp/m3g/pixels.h) |
+| 三角形边缘缺像素或重复绘制 | [triangle.inc](../src/midp/m3g/triangle.inc) 中的剔除、边界、逐行插值及着色函数选择 |
+| 只在某个像素格式、过滤或混合模式下出错 | [spans.inc](../src/midp/m3g/spans.inc) 中对应的专用循环，和通用 `sw_span` 对照 |
+| 仅双核渲染出错 | [batch.inc](../src/midp/m3g/batch.inc) 的分区与顺序。各核处理互不重叠的行，同一批内要按提交顺序处理重叠图元 |
+
+修改绘制循环时，先用下面的命令跑专项测试。另建一个目录，传入 `-DNJ_M3G_FAST_PATHS=0` 可以检查通用路径。比较结果要包含颜色、深度、行尾填充及边界保护字节。重复纹理在拼接处对舍入敏感，两个坐标各自除以插值分母。
+
+```sh
+cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DNJ_BUILD_TESTS=ON
+cmake --build build-check --target test_m3g_pixels test_m3g_targets test_m3g_depth_iterator
+ctest --test-dir build-check -R '^test_m3g_(pixels|targets|depth_iterator)$' --output-on-failure
+```
+
+完整回归需要[首页所列的测试输入](../README.zh-CN.md#构建)。独立检查可写全局变量时，`tools/check_no_statics.sh` 默认分批并行编译，每批最多四个任务。内存有限时可用 `NJ_STATICS_JOBS=1 bash tools/check_no_statics.sh`。也可传入已编译的目标文件进行检查。
+
+## 历史资料
+
+[发布说明](releases/)按版本保留。[优化记录](benchmarks/)保存早期性能对照，[技术笔记](notes/)保留具体问题的复现过程。当前行为和限制以[兼容性说明](COMPATIBILITY.md)和[已知限制](LIMITATIONS.md)为准。

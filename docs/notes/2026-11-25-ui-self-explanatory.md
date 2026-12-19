@@ -86,7 +86,7 @@ Android 启动器（`LibraryActivity.java`）：
 
 UI 工作随 0.5.47 / r66 发布：Android 面板五组分区与「放大」档位、SDL2 启动器文案精简、网页浅色主题与
 文案精简；同版包含自定义比例视图下的 GL 呈现修复与 Android FSR1 直出。验证与哈希见
-`docs/RELEASE_0.5.47.md`。
+`docs/releases/RELEASE_0.5.47.md`。
 
 ### Round 13: 去掉面板行的二次解释
 
@@ -104,7 +104,7 @@ x86_64 APK 编译通过；截图与改动一同提交。
 ### 0.5.48 release
 
 面板行副标题二次精简与五组截图随 0.5.48 / r67 发布；核心渲染路径不变。验证与哈希见
-`docs/RELEASE_0.5.48.md`。
+`docs/releases/RELEASE_0.5.48.md`。
 
 ### Round 15: web 截图证据
 

@@ -1,6 +1,6 @@
 /* Fixed-work 2D blit microbenchmark. Output columns:
  * case, seconds, ns/source-pixel, FNV-1a destination checksum, calls.
- * Compile with nj_gfx.c and tests/stub_font.c; see docs/OPTIMIZATION_2026-11-09.md.
+ * Compile with nj_gfx.c and tests/stub_font.c; see docs/benchmarks/OPTIMIZATION_2026-11-09.md.
  * Compare repeated alternating runs with identical flags and checksums.
  */
 #define _POSIX_C_SOURCE 200809L

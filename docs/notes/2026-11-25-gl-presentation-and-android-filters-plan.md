@@ -36,7 +36,7 @@
 
 ## C. 持续完善
 * 每轮保持回归证据：CTest 210/210、libretro 前端矩阵、真实 RetroArch、必要时的全语料
-  探针；发布版本时更新 `docs/LIBRETRO.md`/`docs/RELEASE_*`。
+  探针；发布版本时更新 `docs/LIBRETRO.md`/`docs/releases/RELEASE_*`。
 
 ## 顺序
 1. Android 软件滤镜（B）——收益直接、无 GL 依赖。

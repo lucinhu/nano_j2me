@@ -299,15 +299,19 @@ test ledger and known limits are in
 include/nj2me/      public headers; nj_port.h is the porting contract
 src/core/           VM: heap, class loader, interpreter, threads, app, save states
 src/midp/           class library: LCDUI, game, RMS, media, M3G, Micro3D, io, util
+src/midp/m3g/      M3G geometry, software rasterization and backend submission
 src/gfx/            software rasterizer, fonts, PNG/JPEG/GIF codecs
 src/zip/            DEFLATE and the ZIP/JAR reader
 src/port/           headless, SDL2, Android, libretro, ESP32, web, GLES2
 src/runner/         the runner that ties a port to a MIDlet
 web/                the bundled browser shell (HTML/CSS/ES modules)
+cmake/              ports, runners, optional features and test registration
 tests/              assertion-based test programs and fixtures
 tools/              build, verification and porting tools
 docs/               architecture, porting, compatibility, performance
 ```
+
+[Maintenance guide](docs/MAINTENANCE.md) · [Release notes](docs/releases/) · [Optimization reports](docs/benchmarks/)
 
 ## Documentation
 

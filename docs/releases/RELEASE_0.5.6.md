@@ -54,15 +54,15 @@ file-loader crash that stopped Stranded 2 at the dinosaur scene.
   `(first + numVerts) * components` range does not fit their data array, measured
   in 64 bits so a corrupt index near `Integer.MAX_VALUE` cannot pass.
 
-Detailed evidence: [Math](notes/2026-11-10-math-edges.md),
-[arraycopy](notes/2026-11-10-arraycopy.md),
-[Random bounds](notes/2026-11-10-random-bounds.md) and
-[dispatch](notes/2026-11-10-random-dispatch.md),
-[CP cache](notes/2026-11-10-cp-cache-collisions.md),
-[RMS](notes/2026-11-10-rms-enumeration.md),
-[heap bounds](notes/2026-11-10-heap-bounds.md),
-[integer radix](notes/2026-11-10-integer-radix.md), and the M3G probes in
-[test_m3g.c](../tests/test_m3g.c).
+Detailed evidence: [Math](../notes/2026-11-10-math-edges.md),
+[arraycopy](../notes/2026-11-10-arraycopy.md),
+[Random bounds](../notes/2026-11-10-random-bounds.md) and
+[dispatch](../notes/2026-11-10-random-dispatch.md),
+[CP cache](../notes/2026-11-10-cp-cache-collisions.md),
+[RMS](../notes/2026-11-10-rms-enumeration.md),
+[heap bounds](../notes/2026-11-10-heap-bounds.md),
+[integer radix](../notes/2026-11-10-integer-radix.md), and the M3G probes in
+[test_m3g.c](../../tests/test_m3g.c).
 
 ## Performance
 
@@ -78,8 +78,8 @@ Detailed evidence: [Math](notes/2026-11-10-math-edges.md),
   2.24×. These are lookup microbenchmarks, not game throughput: the profiled
   Minecraft load window performs zero RMS lookups, so no loading or frame-rate
   gain is claimed for it. Reproduction:
-  [bench_rms_lookup.c](../tools/bench_rms_lookup.c) and
-  [RMS lookup evidence](notes/2026-11-10-rms-lookup.md).
+  [bench_rms_lookup.c](../../tools/bench_rms_lookup.c) and
+  [RMS lookup evidence](../notes/2026-11-10-rms-lookup.md).
 
 ## Snapshot compatibility
 
@@ -109,7 +109,7 @@ after resume are unchanged.
   exports the port's 21 JNI entry points, and AAudio remains dynamically loaded
   so API 21 gains no load-time requirement. The APK shell builder already used
   the full source set. See the
-  [Android CMake note](notes/2026-11-10-android-cmake.md).
+  [Android CMake note](../notes/2026-11-10-android-cmake.md).
 
 ## Validation and packages
 

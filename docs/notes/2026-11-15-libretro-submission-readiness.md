@@ -1148,7 +1148,7 @@ Android in-game cheat editor (`docs/notes/2026-11-19-android-cheat-editor.md`).
 bundle check 32/32 on the new canonical tree.  r34 validation: mock 20/20,
 RetroArch LoopDemo PASS, Wine 4/4, full CTest 197/197.  Release `v0.5.15`
 published with the r34 zip and both 0.5.15 APKs; details live in
-`docs/RELEASE_0.5.15.md`.
+`docs/releases/RELEASE_0.5.15.md`.
 
 ## Round 94: rehearsal on the 0.5.15 tree (2026-11-19)
 
@@ -1825,7 +1825,7 @@ r55 core; results will be recorded in `docs/CORPUS.md` when it finishes.
   **20/20**, real RetroArch LoopDemo PASS, Wine **4/4 @300**, submission bundle
   **32/32**, r58 whole-corpus visual probe **1,658 passed / 1 known / 5 failed**
   (identical failure set to r57 -> no regression).
-- Release docs: `docs/RELEASE_0.5.39.md`, `docs/LIBRETRO.md` r58 paragraph,
+- Release docs: `docs/releases/RELEASE_0.5.39.md`, `docs/LIBRETRO.md` r58 paragraph,
   "0.5.39 / r58" section in `docs/LIBRETRO_SUBMISSION.md`, and the
   `docs/CORPUS.md` round-235 probe table.
 
@@ -2106,7 +2106,7 @@ scheduler at quantum boundaries.  This fixed `TheMummy_K700F` (previously the
 only corpus title black through every frontend); it now renders and saves
 through the CLI and the core and the whole-corpus probe lists it as passing
 (1,031 / 1 known / 2 failed of the 1,034 on-disk titles).  Evidence:
-`docs/notes/2026-11-23-timer-tasks-as-java-threads.md`, `docs/RELEASE_0.5.41.md`.
+`docs/notes/2026-11-23-timer-tasks-as-java-threads.md`, `docs/releases/RELEASE_0.5.41.md`.
 
 Submission state after this round: `.info` SHA-256
 `43aaeda8357b8bdaf11f0769d31c48603426894bd0b4d179cc9f3543d49ad0e8` (0.5.41),

@@ -917,7 +917,7 @@ serialize request is refused - it remains one of the long-first-frame titles.
 （Galaxy on Fire 2 2x：FSR 与 nearest 像素差 63.31%，CPU +1.21 s/560 帧；纯 2D
 后处理约 0.74 ms/帧，见 `docs/UPSCALING.md`）。`.info`（SHA-256 `a3855729…`）与
 运行时/存档格式不变；CTest 211/211、mock 20/20、真实 RetroArch、Wine 4/4、
-bundle 32/32 通过。详见 `docs/RELEASE_0.5.44.md`。
+bundle 32/32 通过。详见 `docs/releases/RELEASE_0.5.44.md`。
 
 ## 发布 r62 / 0.5.43
 
@@ -925,7 +925,7 @@ bundle 32/32 通过。详见 `docs/RELEASE_0.5.44.md`。
 SDL2 GL 呈现后处理（`--upscale`，含 FSR1 EASU+RCAS）与统一品牌图标。`.info` 不变
 （SHA-256 `46f0677f…`，`0.5.43`），核心 8 目标 128 文件；全量 CTest 211/211、
 mock 20/20、真实 RetroArch、Wine 4/4、bundle 32/32 与 1034 部全语料探针（1031 通过
-/ 1 已知限制 / 2 已记录失败）均通过。详见 `docs/RELEASE_0.5.43.md`。存档格式不变；
+/ 1 已知限制 / 2 已记录失败）均通过。详见 `docs/releases/RELEASE_0.5.43.md`。存档格式不变；
 倒带默认关闭；GL 呈现与 B1/B1.5 仍为 opt-in 实验路径，软件渲染默认。
 
 ## 发布 r61 / 0.5.42
@@ -934,7 +934,7 @@ mock 20/20、真实 RetroArch、Wine 4/4、bundle 32/32 与 1034 部全语料探
 `filter_mode` 设置项）、Android/SDL2 加速上限 4×→8×、M3G 批次 flush 归因诊断
 （`NJ_M3G_FLUSH_DBG`，默认零开销）。验证：CTest 210/210、前端矩阵 20/20、
 真实 RetroArch LoopDemo 120 帧 PASS、提交自检 32/32；核心哈希见
-`docs/RELEASE_0.5.42.md`。存档格式不变。GLES2 仍为 opt-in 实验路径，软件默认。
+`docs/releases/RELEASE_0.5.42.md`。存档格式不变。GLES2 仍为 opt-in 实验路径，软件默认。
 
 ## Release 0.5.45
 
@@ -943,7 +943,7 @@ linux/android/windows). The core API is unchanged from 0.5.44; the release
 focuses on the Android frontend (multi save slots, rewind, presentation
 filters, unified launcher palette) plus the experimental Android on-screen GL
 presentation path (`debug.nj2me.glpresent`, default off, automatic software
-fallback). See `docs/RELEASE_0.5.45.md` for hashes and the verification table.
+fallback). See `docs/releases/RELEASE_0.5.45.md` for hashes and the verification table.
 
 ## 当前发布：0.5.47 / r66（2026-11-25）
 

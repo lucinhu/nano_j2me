@@ -4,7 +4,7 @@
 
 ## 速度
 
-[二维绘图实现](../src/gfx/nj_gfx.c)的旋转、镜像同格式拷贝，从逐像素逆变换与可变长度 memcpy，改成每行计算源起点、按固定步长读取，并分别拷贝 2/3/4 字节。1×1 区域直接拷贝。适用 RGB565、RGB888 的 SET/PAINT，以及 ARGB8888 的 SET；透明混合仍使用原有合成路径。
+[二维绘图实现](../../src/gfx/nj_gfx.c)的旋转、镜像同格式拷贝，从逐像素逆变换与可变长度 memcpy，改成每行计算源起点、按固定步长读取，并分别拷贝 2/3/4 字节。1×1 区域直接拷贝。适用 RGB565、RGB888 的 SET/PAINT，以及 ARGB8888 的 SET；透明混合仍使用原有合成路径。
 
 固定 Intel Core Ultra 9 275HX 的 CPU 23，GCC 16.2.1，`-std=c99 -O3 -DNDEBUG`。相同输入、调用次数和编译选项，预热后交替运行九对，比较中位 ns/像素：
 
@@ -18,7 +18,7 @@
 
 三种格式的 1×1 用例提升 1.11–1.25 倍；无变换拷贝、透明混合、填充控制组持平。14 项基准所有轮次的输出校验和一致。这是热缓存绘图微基准，不代表整机游戏 FPS 的提升倍数。
 
-[固定工作量基准](../tools/bench_gfx.c)输出用例名、秒数、ns/源像素、完整目标缓冲区 FNV-1a 校验和、调用次数。POSIX 环境可用下列命令复现当前版本：
+[固定工作量基准](../../tools/bench_gfx.c)输出用例名、秒数、ns/源像素、完整目标缓冲区 FNV-1a 校验和、调用次数。POSIX 环境可用下列命令复现当前版本：
 
 ```sh
 mkdir -p .local-tools/debug-runs/gfx-bench
@@ -42,7 +42,7 @@ cc -std=c99 -O3 -DNDEBUG -Iinclude tools/bench_gfx.c \
 
 ## 接口与兼容性
 
-[IO 实现](../src/midp/nj_lib_io.c)修复：
+[IO 实现](../../src/midp/nj_lib_io.c)修复：
 
 - `DataInputStream.readFully` 通过底层 `read(byte[],off,len)` 批量读，正确处理短读、EOF 和异常，支持只覆盖批量读取的流；异常流返回零时尝试单字节读取，避免死循环。
 - 实例和静态 `readUTF` 先读完声明的字段体，再检查 modified UTF-8。非法尾部不能吃掉下一字段；物理截断抛出 EOF，非法编码抛出 UTFDataFormatException。
@@ -51,7 +51,7 @@ cc -std=c99 -O3 -DNDEBUG -Iinclude tools/bench_gfx.c \
 - 输入、输出包装流的 `close()` 转发至底层流；输出先调用自身虚拟 `flush()`，支持子类覆盖。flush 失败仍尝试 close；close 成功时保留 flush 异常，两者都失败时传播 close 异常。
 - 多处数组区间检查用减法比较，避免 `off+len` 的有符号溢出。
 
-[集合实现](../src/midp/nj_lib_util.c)修复：
+[集合实现](../../src/midp/nj_lib_util.c)修复：
 
 - Hashtable 构造、扩容的临时数组和枚举快照在分配期间显式保活，避免 GC 回收尚未挂到 Java 对象上的数据。四个内部数组全部分配成功才发布，分配失败不丢旧表。
 - 扩容按缓存的 hash 直接寻找空槽，避免对已存在的不同键再次调用 Java `equals()`，减少碰撞时的调用开销，防止重排中发生用户异常或 GC。
@@ -62,7 +62,7 @@ cc -std=c99 -O3 -DNDEBUG -Iinclude tools/bench_gfx.c \
 
 ## 验证
 
-基线完整 CTest：140/140 通过；修改后完整 CTest：141/141 通过，包括 FreeJ2ME 对照画面检查、SDL2 客户端及快照测试。最终 close 子类边界修正后，重新构建全部目标，并重跑 IO、类库、ZIP、快照、RMS、集合、图形、原生绑定、生命周期九组测试：9/9 通过。新增 [集合回归](../tests/test_util.c)，扩充 [图形回归](../tests/test_gfx.c)及 [IO 回归](../tests/test_ioapi.c)。
+基线完整 CTest：140/140 通过；修改后完整 CTest：141/141 通过，包括 FreeJ2ME 对照画面检查、SDL2 客户端及快照测试。最终 close 子类边界修正后，重新构建全部目标，并重跑 IO、类库、ZIP、快照、RMS、集合、图形、原生绑定、生命周期九组测试：9/9 通过。新增 [集合回归](../../tests/test_util.c)，扩充 [图形回归](../../tests/test_gfx.c)及 [IO 回归](../../tests/test_ioapi.c)。
 
 最终 IO Release 与 ASan+UBSan 均为 400 通过、零失败；独立 ASan+UBSan 还验证类库 1432 项、快照 2521 项、ZIP 423 项及集合 GC 用例，均通过。独立 sanitizer 构建因现有 socket 的 GCC 16 stringop-overread 警告关闭了该构建的 Werror，未修改 socket 源码；默认 Release 主构建正常通过。
 

@@ -15,15 +15,15 @@ multi-touch release.
   `.info` advertises `cheats = "true"`. The offset comes from a frontend cheat
   search over the same window — no cheat database is shipped and no
   Game Genie/GameShark/Action Replay decoding is claimed. See
-  [LIBRETRO.md](LIBRETRO.md#cheats) and
-  [the design note](notes/2026-11-17-libretro-cheat-codes.md).
+  [LIBRETRO.md](../LIBRETRO.md#cheats) and
+  [the design note](../notes/2026-11-17-libretro-cheat-codes.md).
 - **Mock-frontend key scripts parse pointer taps.** The libretro harness used
   to split its `--keys` file on every comma, so `60:pressed@40,50` lost its tap
   and curated pointer scripts silently ran only their joypad entries. This is
   fixed; with taps reaching the core the whole-corpus libretro probe reports
   385 titles -> 382 ok rows + 3 documented known limitations, 0 unexplained
   failures, 380 animated / 5 static (see
-  [the classification note](notes/2026-11-17-static-title-classification.md)).
+  [the classification note](../notes/2026-11-17-static-title-classification.md)).
 
 ## Libretro cores (r32)
 

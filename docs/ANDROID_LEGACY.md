@@ -8,7 +8,7 @@ The legacy APK is distributed separately from the standard Android package.
 Android 1.x is outside this target.
 
 Download the [0.5.7 legacy APK](https://github.com/lucinhu/nano_j2me/releases/download/v0.5.7/nj2me-0.5.7-android-legacy-armeabi.apk),
-or see the [release notes](RELEASE_0.5.7.md).
+or see the [release notes](releases/RELEASE_0.5.7.md).
 
 ## Install and use
 

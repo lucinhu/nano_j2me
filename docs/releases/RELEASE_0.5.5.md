@@ -15,10 +15,10 @@ rendering corrections described below.
   controls retain identical pixels.
 - String.getChars copies into the destination without a temporary array.
 
-See [generation evidence](notes/2026-11-09-minecraft-generation-depth.md),
-[2D results](OPTIMIZATION_2026-11-09.md),
-[String results](OPTIMIZATION_2026-11-09_ROUND2.md), and
-[transformed alpha results](OPTIMIZATION_2026-11-09_ROUND3.md).
+See [generation evidence](../notes/2026-11-09-minecraft-generation-depth.md),
+[2D results](../benchmarks/OPTIMIZATION_2026-11-09.md),
+[String results](../benchmarks/OPTIMIZATION_2026-11-09_ROUND2.md), and
+[transformed alpha results](../benchmarks/OPTIMIZATION_2026-11-09_ROUND3.md).
 
 ## Compatibility
 
@@ -38,11 +38,11 @@ See [generation evidence](notes/2026-11-09-minecraft-generation-depth.md),
   image decoder exceptions, Nokia pixel formats/shapes and SoundListener arguments
   have regression fixes.
 
-Detailed M3G evidence: [depth lifetime](notes/2026-11-09-minecraft-generation-depth.md),
-[backgrounds](notes/2026-11-09-m3g-background-clear.md),
-[mesh alpha](notes/2026-11-09-m3g-mesh-alpha.md),
-[LEQUAL](notes/2026-11-10-m3g-depth-compare.md), and
-[projected depth](notes/2026-11-10-m3g-projected-depth.md).
+Detailed M3G evidence: [depth lifetime](../notes/2026-11-09-minecraft-generation-depth.md),
+[backgrounds](../notes/2026-11-09-m3g-background-clear.md),
+[mesh alpha](../notes/2026-11-09-m3g-mesh-alpha.md),
+[LEQUAL](../notes/2026-11-10-m3g-depth-compare.md), and
+[projected depth](../notes/2026-11-10-m3g-projected-depth.md).
 
 ## Snapshot compatibility
 
@@ -84,7 +84,7 @@ fix that networking limitation or all transparency/sorting defects in every game
 The projected-depth correction has a measured cost on some raster paths:
 constant-depth controls range from 14.80% less to 6.72% more time; sloped flat
 ARGB costs 17.66% more (0.156 ns/pixel), and sloped textured drawing costs 4.19%
-more. See the [18-case table and reproduction command](notes/2026-11-10-m3g-projected-depth.md).
+more. See the [18-case table and reproduction command](../notes/2026-11-10-m3g-projected-depth.md).
 These costs are disclosed rather than presented as a general 3D speedup.
 
 | Download | Contents |

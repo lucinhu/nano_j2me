@@ -1185,7 +1185,7 @@ files/RMS dirs) at start. Metadata is 0.5.14, `.info` SHA-256
 
 The r33 package was built from a clean worktree at revision `51c892c`
 (eight targets) and installed as the canonical `build/libretro-dist`. Core
-hashes are listed in `docs/RELEASE_0.5.14.md`. Validation: mock matrix 20/20,
+hashes are listed in `docs/releases/RELEASE_0.5.14.md`. Validation: mock matrix 20/20,
 real RetroArch LoopDemo 120 frames PASS, Windows x86_64 Wine 4/4 at 300
 frames, option matrix 66/66, state round trips 12/12, full serial CTest
 197/197. Both APKs were rebuilt at 0.5.14 and published with the release
@@ -1232,7 +1232,7 @@ super patch regenerated against master `1b988c491e31f1cc768572f3d68f45e69d194e5b
 r34 built from a clean worktree at `f18ed5c` (eight targets, installed as the
 canonical `build/libretro-dist`).  Hashes and validation: mock 20/20, real
 RetroArch LoopDemo 120 frames PASS, Wine 4/4 at 300 frames, bundle 32/32, full
-CTest 197/197 — see `docs/RELEASE_0.5.15.md`.
+CTest 197/197 — see `docs/releases/RELEASE_0.5.15.md`.
 
 ## Round-94 end-to-end rehearsal (2026-11-19, 0.5.15)
 
@@ -1460,7 +1460,7 @@ parity/CPU evidence in `docs/PERFORMANCE.md` for the blit-path field cache.
 Core hashes: linux-x86_64 `da3093f0…`, linux-aarch64 `17461bfa…`, linux-armv7
 `d1456f30…`, android-arm64 `5ee3b2b9…`, android-armv7 `0607c536…`,
 android-x86_64 `8607eac5…`, windows-i686 `7ff8fa2c…`, windows-x86_64
-`c722d746…` (full table in `docs/RELEASE_0.5.18.md`).  Upstream PR branches were
+`c722d746…` (full table in `docs/releases/RELEASE_0.5.18.md`).  Upstream PR branches were
 refreshed in round 112 and remain OPEN/MERGEABLE; no merge claimed.
 
 ## Round-114 released-tree corpus probe, 2026-11-19 (0.5.18 / r37)
@@ -2376,7 +2376,7 @@ open/mergeable，未合并。Fork 分支基于 `libretro-super` master `c3c55c2`
 - super 补丁：基于 `libretro-super` master `c3c55c2d5d16ecf7b447fcfc867acc363b0aa1d9`，
   分支 `add-nano_j2me` 提交 `15130ac2b2b53da2ae1a046119c08ec047dce1d0`（50 行，`git apply --check` 通过）。
 - 核心：8 目标构建，归档 12,188,997 B SHA-256 `e7d0df1952fd75cf666f4fef0e51573ef16b7fa694cc75795ae6fed5d3382d76`。
-- APK：versionCode 547，5 个 ABI；见 `docs/RELEASE_0.5.47.md`。
+- APK：versionCode 547，5 个 ABI；见 `docs/releases/RELEASE_0.5.47.md`。
 - 验证：CTest 211/211（376.65 s）、mock 20/20、真实 RetroArch PASS、Wine 4/4、bundle 32/32。
 - PR：libretro-super#2204 head `15130ac`、libretro/docs#1239 head `4f360b1`，均 OPEN/MERGEABLE（未合并）。
 

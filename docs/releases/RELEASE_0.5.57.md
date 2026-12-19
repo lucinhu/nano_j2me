@@ -29,7 +29,7 @@ AVD（Goldfish GFXStream、1080x2400、8×、x86_64）：
 《傲世三国志》900 帧 8× 约 3.1 s 墙钟、2.8 s user，与 0.5.56 相同。
 
 FSR2 的排除是有依据的保守项，不是遗漏：时域放大只挂在 M3G 的
-`bindTarget`/`releaseTarget` 上（`src/midp/nj_m3g_temporal.inc`），实测
+`bindTarget`/`releaseTarget` 上（`src/midp/m3g/temporal.inc`），实测
 《3D城市桌球》《3D激爆拳击》在 AVD 上 `triangles=0`、从未 dispatch，纯 2D 与
 自带软光栅的标题不会走到它。等 Vulkan+FSR2 的直接呈现能在真机验证后再放开。
 

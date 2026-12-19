@@ -13,8 +13,8 @@ cheat codes from a text file. The emulator core is otherwise the 0.5.13 release
   CLI (`--cheat "<code>"`, repeatable, and `--cheat-file <path>`, one code per
   line with `#` comments) and the Android APK. Table per VM: up to 32 codes of
   16 bytes, re-applied at every frame start so a game writing the old value back
-  does not cancel the cheat. See [LIBRETRO.md](LIBRETRO.md#cheats) and
-  [the design note](notes/2026-11-19-core-cheat-engine.md).
+  does not cancel the cheat. See [LIBRETRO.md](../LIBRETRO.md#cheats) and
+  [the design note](../notes/2026-11-19-core-cheat-engine.md).
 - **Android cheat files.** The APK has no cheat UI; it looks for
   `<jar dir>/cheats/<stem>.txt`, then `<files dir>/cheats/<stem>.txt` and
   `<rms dir>/cheats/<stem>.txt` on the run thread before starting the MIDlet.

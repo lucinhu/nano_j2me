@@ -4,9 +4,9 @@
 
 ## 字符复制性能
 
-[字符串实现](../src/core/nj_lib_string.c)中的 `StringBuffer.getChars` 直接复制请求的 UTF-16 区间，去掉 `toString()` 的整段复制、临时 Java String 和额外虚拟调用；StringBuilder 的转发路径同样受益。`String.getChars` 和新的直接复制路径用减法检查目标区间，避免 `Integer.MAX_VALUE` 参数引起有符号溢出。
+[字符串实现](../../src/core/nj_lib_string.c)中的 `StringBuffer.getChars` 直接复制请求的 UTF-16 区间，去掉 `toString()` 的整段复制、临时 Java String 和额外虚拟调用；StringBuilder 的转发路径同样受益。`String.getChars` 和新的直接复制路径用减法检查目标区间，避免 `Integer.MAX_VALUE` 参数引起有符号溢出。
 
-[固定工作量基准](../tools/bench_string.c)每个用例调用 100000 次，预热 256 次后先 GC，再测量耗时与 Java 对象分配数，并校验完整目标数组。Intel Core Ultra 9 275HX，固定 CPU 23，GCC 16.2.1，`-std=c99 -O3 -DNDEBUG`，预热后交替运行九对，中位 ns/调用如下：
+[固定工作量基准](../../tools/bench_string.c)每个用例调用 100000 次，预热 256 次后先 GC，再测量耗时与 Java 对象分配数，并校验完整目标数组。Intel Core Ultra 9 275HX，固定 CPU 23，GCC 16.2.1，`-std=c99 -O3 -DNDEBUG`，预热后交替运行九对，中位 ns/调用如下：
 
 | 用例 | 修改前 | 修改后 | 加速 |
 |---|---:|---:|---:|
@@ -46,7 +46,7 @@ cc -std=c99 -O3 -DNDEBUG -Iinclude -Isrc/core tools/bench_string.c \
 
 ## RMS 稳定性与接口行为
 
-[RecordStore 实现](../src/midp/nj_lib_rms.c)修复：
+[RecordStore 实现](../../src/midp/nj_lib_rms.c)修复：
 
 - open、add、load 中尚未挂到对象上的 Vector、记录副本和 Integer 在后续分配或 Java 调用期间显式保活。
 - 枚举的 ID 数组在 filter/comparator 回调及结果对象分配期间保活；比较的第一个 byte[] 在读取第二个记录时保活。所有成功、失败路径释放临时根。
@@ -60,7 +60,7 @@ cc -std=c99 -O3 -DNDEBUG -Iinclude -Isrc/core tools/bench_string.c \
 
 ## Sprite 与裁剪
 
-[game 实现](../src/midp/nj_lib_game.c)修复：
+[game 实现](../../src/midp/nj_lib_game.c)修复：
 
 - `Sprite.setImage` 按自定义帧序列长度检查当前序列索引。重复序列长于原始帧数时，合法索引不再被错误重置。
 - Sprite/TiledLayer 绘制始终应用 Graphics 裁剪，空裁剪不再恢复为整图。
@@ -72,9 +72,9 @@ cc -std=c99 -O3 -DNDEBUG -Iinclude -Isrc/core tools/bench_string.c \
 
 默认 Release 主构建成功；完整 CTest **141/141** 通过（74.28 秒），包含已有 FreeJ2ME 画面对照、SDL2 和快照回归。最终 RMS 故障注入用例冻结后，重建并重跑字符串、game、RMS、绘图、裁剪、快照、类库、IO、集合九组：**9/9** 通过。API 审计仍是 982 个参考成员全部解析；这不表示所有接口行为均完整。
 
-- [字符串回归](../tests/test_string.c)：最终 ASan+UBSan 为 701 项检查、零失败，覆盖 String/StringBuffer/StringBuilder 的所有小区间、目标哨兵、NUL、中文、代理项及极值参数。Buffer/Builder 复制无新增 Java 对象。旧实现复现不必要分配和带符号溢出。
-- [RMS 回归](../tests/test_rms.c)：最终 ASan+UBSan 为 822 通过、零失败。GC 在 load/add/filter/comparator 中触发；另有 9 个根表扩容失败注入点（open 3、load 2、add 2、枚举 2），检查退出状态、根数恢复和数据完整性。旧实现复现范围溢出、关闭/销毁错误、GC 失效和回调追加越界；仅缺少 checked-root 的中间版本在同一最终测试下有 11 个失败。
-- [game 回归](../tests/test_game.c)：Release 和 ASan+UBSan 均为 2352 条断言、零失败；同一新测试在旧实现为 90 个失败。包含帧序列换图、绘制像素、nextFrame 回绕，以及 48 个空/负尺寸/无交集/单像素/平移/恢复裁剪场景。三轮 VM 各释放 985 个宿主内存块。
+- [字符串回归](../../tests/test_string.c)：最终 ASan+UBSan 为 701 项检查、零失败，覆盖 String/StringBuffer/StringBuilder 的所有小区间、目标哨兵、NUL、中文、代理项及极值参数。Buffer/Builder 复制无新增 Java 对象。旧实现复现不必要分配和带符号溢出。
+- [RMS 回归](../../tests/test_rms.c)：最终 ASan+UBSan 为 822 通过、零失败。GC 在 load/add/filter/comparator 中触发；另有 9 个根表扩容失败注入点（open 3、load 2、add 2、枚举 2），检查退出状态、根数恢复和数据完整性。旧实现复现范围溢出、关闭/销毁错误、GC 失效和回调追加越界；仅缺少 checked-root 的中间版本在同一最终测试下有 11 个失败。
+- [game 回归](../../tests/test_game.c)：Release 和 ASan+UBSan 均为 2352 条断言、零失败；同一新测试在旧实现为 90 个失败。包含帧序列换图、绘制像素、nextFrame 回绕，以及 48 个空/负尺寸/无交集/单像素/平移/恢复裁剪场景。三轮 VM 各释放 985 个宿主内存块。
 - 独立 sanitizer 邻测：类库 1432/0、IO 400/0、快照、ZIP、绘图 4920/0、裁剪 15/0 均通过，无 ASan/UBSan 或泄漏诊断。sanitizer 构建沿用 `NJ_WERROR=OFF`，避开已有 socket 的 GCC 16 警告；主 Release 配置未改。
 
 实际游戏使用原始《合金弹头4（完美汉化版）》JAR，两版分别使用新的隔离 RMS/FS。240×320、16 MiB、30 FPS、1200 帧，每 120 帧采样，按键相同：

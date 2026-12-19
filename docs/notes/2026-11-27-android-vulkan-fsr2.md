@@ -134,7 +134,7 @@ s->reset = s->active || !s->prev.count || target != s->target ||
 - 测试：增强构建 236/236、软件构建 222/222（模拟器同时运行时 libretro 存档用例会因
   4 秒超时偶发失败，关掉模拟器重跑即全部通过）。
 - 本轮修改的代码：`src/port/vulkan/nj_gfx_vulkan.c`（实例创建与诊断）、
-  `src/midp/nj_m3g_temporal.inc`（平台无关的 FSR2 跟踪与同帧绑定判定）、
+  `src/midp/m3g/temporal.inc`（平台无关的 FSR2 跟踪与同帧绑定判定）、
   `tools/build_android_apk.sh`、`tools/build_android.sh`（FSR2 SDK 的 ABI 放开）。
 
 ## 六、游戏内 3D 验证与 FSR2 / 高清倍率的配对
