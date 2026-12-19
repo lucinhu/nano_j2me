@@ -100,6 +100,10 @@ if(UNIX AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_libretro_submission_b
   set_tests_properties(check_libretro_submission_bundle PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     TIMEOUT 120)
+  add_test(NAME check_libretro_bundle_clones
+           COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_libretro_bundle_clones.sh)
+  set_tests_properties(check_libretro_bundle_clones PROPERTIES
+    SKIP_RETURN_CODE 77 TIMEOUT 30)
 endif()
 
 # The upstream library page is the user manual for the core options.  A key

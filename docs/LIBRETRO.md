@@ -7,10 +7,11 @@ J2ME MIDlets. The runtime is linked into the core; no external JVM or helper
 process is required. Load a local `.jar` containing a `MIDlet-1` manifest entry.
 JAD files and firmware/BIOS files are not required or read.
 
-This is a locally built core. Preparation for upstream submission does not imply
-acceptance into the RetroArch Core Downloader. See the
-[submission kit](LIBRETRO_SUBMISSION.md) for the current evidence, license review
-and remaining upstream steps, and the [library page draft](libretro/nano_j2me.md).
+See the [published Libretro manual](https://docs.libretro.com/library/nano_j2me/)
+for controls and options. The [submission record](LIBRETRO_SUBMISSION.md)
+tracks Core Downloader availability, packaging and licenses.
+For manual installation use a [release archive](https://github.com/lucinhu/nano_j2me/releases)
+or build the core locally.
 
 ## Deterministic timing (replay/netplay baseline)
 
@@ -610,8 +611,8 @@ tools/check_libretro_retroarch_state.sh \
 tools/check_no_statics.sh
 # Offline validation of the prepared upstream submission bundle.  Without the
 # clone arguments it checks the .info identity, both patches and the release
-# tree; with them it resets the scratch clones, applies the patches and (with
-# --mkdocs) builds the documentation site.
+# tree; with --apply-clones it checks temporary copies of HEAD, applies any
+# pending patches and (with --mkdocs) builds the documentation site.
 tools/check_libretro_submission_bundle.sh
 tools/check_libretro_submission_bundle.sh \
   --super-clone /path/to/libretro-super --docs-clone /path/to/libretro-docs \

@@ -1,7 +1,7 @@
-# libretro/libretro/docs#1239 — library page
+# libretro/docs#1239 — library page
 
-PR: https://github.com/libretro/libretro/docs/pull/1239
-State: OPEN, MERGEABLE; GitHub reports `UNSTABLE` while the workflow runs on the head are `action_required` pending maintainer approval
+PR: https://github.com/libretro/docs/pull/1239
+State: MERGED in `0707866c`, [published](https://docs.libretro.com/library/nano_j2me/)
 Title: `docs: add nano_j2me (Mobile - J2ME)`
 Branch: `lucinhu/docs:add-nano_j2me` @ `16971949af38fb3847682f42b5736211fb3bfe69`
 Base: `libretro/docs` master `2ccb1c3311e8e49a57b71fec19c73f7e3af0b414` (rebased 2026-12-17)
@@ -34,7 +34,8 @@ Validation:
 - The patch applies cleanly to `libretro/docs` master `2ccb1c33`; the page copy in `docs/libretro/upstream/nano_j2me.md` matches the file in the PR branch.
 - `mkdocs build --strict` passes locally with the page and index updates applied.
 - No relative Markdown links; the offline submission validator checks the five-file set, front matter and patched site build.
-- The Build Docs and Typos workflow runs on the current PR head are `action_required` pending maintainer approval; the fork account has only pull permission on `libretro/docs` and cannot approve them. No upstream merge or acceptance is claimed.
+- Both PR runs expired while awaiting approval. The post-merge build and
+  deployment succeeded. See the [workflow links](../../LIBRETRO_SUBMISSION.md#upstream-status-2026-12-20).
 
 ## Checklist
 
@@ -45,5 +46,4 @@ Validation:
 - [x] `see-also.md` entry added
 - [x] `mkdocs build --strict` passes locally with the patch applied
 - [x] branch rebased and PR body updated
-- [ ] maintainer approval of workflow runs and upstream `mkdocs build` CI
-- [ ] upstream review and merge
+- [x] upstream merge and Pages deployment

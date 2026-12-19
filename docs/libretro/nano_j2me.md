@@ -1,11 +1,8 @@
 # Mobile - J2ME (nano_j2me)
 
-!!! note
-    Local upstream documentation draft. Intended destination:
-    `libretro/docs/docs/library/nano_j2me.md`. Core Downloader availability and
-    upstream acceptance have not been established. Notice packaging and final
-    candidate validation are tracked in the project's submission kit; complete
-    them before publishing this page.
+This early draft is retained for reference. Use the
+[published manual](https://docs.libretro.com/library/nano_j2me/) or its
+[local copy](upstream/nano_j2me.md) for current controls and options.
 
 ## Background
 

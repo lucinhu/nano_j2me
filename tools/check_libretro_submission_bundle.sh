@@ -4,10 +4,9 @@
 # Offline validation of the prepared libretro submission bundle
 # (docs/libretro/upstream/): the .info file destined for libretro-super, the
 # exact-index patches for libretro-super and libretro/docs, and optionally the
-# local release tree. It never talks to the network and never touches a
-# repository outside the clone directories you pass with --super-clone /
-# --docs-clone (with --apply-clones those clones are reset to their recorded
-# baselines before the patches are applied).
+# local release tree. Clone checks accept both a pending patch and a
+# merged copy. --apply-clones works on disposable snapshots of HEAD and
+# never resets, cleans or applies a patch in the supplied clones.
 #
 # Usage:
 #   tools/check_libretro_submission_bundle.sh [options]
@@ -17,8 +16,8 @@
 #                     when it exists)
 #   --source-only     check tracked metadata independently of local release trees
 #   --super-clone DIR local libretro-super clone for a patch dry run
-#   --docs-clone DIR  local libretro/docs clone (reset to 2ccb1c33 and apply)
-#   --apply-clones    reset/clean the given clones and apply the patches
+#   --docs-clone DIR  local libretro/docs clone for a patch or merged-page check
+#   --apply-clones    test patches in temporary copies of the given HEADs
 #   --mkdocs PATH     mkdocs binary for the docs site build (requires
 #                     --docs-clone; with --apply-clones the site is built)
 #   -h, --help        this help
@@ -37,9 +36,6 @@ BUNDLE=$ROOT/docs/libretro/upstream
 SUPER_PATCH=$BUNDLE/libretro-super-nano_j2me-info.patch
 DOCS_PATCH=$BUNDLE/libretro-docs-nano_j2me.patch
 BUNDLE_INFO=$BUNDLE/nano_j2me_libretro.info
-SUPER_BASE=93f0b2ea66d1a1ea335c18d6009245958cc3e4a0
-DOCS_BASE=2ccb1c3311e8e49a57b71fec19c73f7e3af0b414
-
 DIST=
 AUTO_DIST=1
 SUPER_CLONE=
@@ -122,13 +118,29 @@ check_nonempty "library page has a title front-matter field" "$TMP/page.md" '^ti
 check_nonempty "library page has a description front-matter field" "$TMP/page.md" '^description:'
 check_nonempty "library page names the core" "$TMP/page.md" 'nano_j2me'
 
+check "docs patch page matches the published copy" cmp -s "$TMP/page.md" "$BUNDLE/nano_j2me.md"
+
+# Export committed files only, so an interrupted run also leaves the caller's
+# tracked edits, untracked files and branch intact. Avoid lazy network fetches.
+snapshot() {
+    mkdir "$2" &&
+    GIT_NO_LAZY_FETCH=1 git -C "$1" archive --format=tar HEAD > "$TMP/tree.tar" &&
+    tar -xf "$TMP/tree.tar" -C "$2" &&
+    git init -q "$2"
+}
+
 if [ -n "$SUPER_CLONE" ]; then
     echo "== libretro-super clone"
-    check_nonempty "super clone directory exists" "$SUPER_CLONE/.git/HEAD"
     if [ "$APPLY" -eq 1 ]; then
-        git -C "$SUPER_CLONE" reset --hard "$SUPER_BASE" >/dev/null 2>&1 || echo "WARN could not reset clone to $SUPER_BASE"
-        git -C "$SUPER_CLONE" clean -fdq >/dev/null 2>&1
-        check "super patch applies to the clone" git -C "$SUPER_CLONE" apply "$SUPER_PATCH"
+        snapshot "$SUPER_CLONE" "$TMP/super" || exit 1
+        SUPER_CLONE=$TMP/super
+    fi
+    super_info=$SUPER_CLONE/dist/info/nano_j2me_libretro.info
+    if [ -f "$super_info" ]; then
+        check "merged .info matches source" cmp -s "$INFO" "$super_info"
+    elif [ "$APPLY" -eq 1 ]; then
+        check "super patch applies to HEAD" git -C "$SUPER_CLONE" apply "$SUPER_PATCH"
+        check "patched .info matches source" cmp -s "$INFO" "$super_info"
     else
         check "super patch applies to the clone (dry run)" git -C "$SUPER_CLONE" apply --check "$SUPER_PATCH"
     fi
@@ -136,20 +148,28 @@ fi
 
 if [ -n "$DOCS_CLONE" ]; then
     echo "== libretro/docs clone"
-    check_nonempty "docs clone directory exists" "$DOCS_CLONE/.git/HEAD"
     if [ "$APPLY" -eq 1 ]; then
-        git -C "$DOCS_CLONE" reset --hard "$DOCS_BASE" >/dev/null 2>&1 || echo "WARN could not reset clone to $DOCS_BASE"
-        git -C "$DOCS_CLONE" clean -fdq >/dev/null 2>&1
-        check "docs patch applies to the clone" git -C "$DOCS_CLONE" apply "$DOCS_PATCH"
-        check_nonempty "patched nav has the nano_j2me entry" "$DOCS_CLONE/mkdocs.yml" "library/nano_j2me.md"
-        check_nonempty "patched core list has the nano_j2me row" "$DOCS_CLONE/docs/guides/core-list.md" "nano_j2me"
-        check_nonempty "patched licenses page has the license row" "$DOCS_CLONE/docs/development/licenses.md" "nano_j2me"
-        if [ -n "$MKDOCS" ]; then
-            check "mkdocs build succeeds on the patched clone" sh -c "cd '$DOCS_CLONE' && '$MKDOCS' build --quiet >/dev/null 2>&1"
-            check_nonempty "mkdocs rendered the library page" "$DOCS_CLONE/site/library/nano_j2me/index.html"
+        snapshot "$DOCS_CLONE" "$TMP/docs" || exit 1
+        DOCS_CLONE=$TMP/docs
+    fi
+    page=$DOCS_CLONE/docs/library/nano_j2me.md
+    if [ ! -f "$page" ]; then
+        if [ "$APPLY" -eq 1 ]; then
+            check "docs patch applies to HEAD" git -C "$DOCS_CLONE" apply "$DOCS_PATCH"
+        else
+            check "docs patch applies to the clone (dry run)" git -C "$DOCS_CLONE" apply --check "$DOCS_PATCH"
         fi
-    else
-        check "docs patch applies to the clone (dry run)" git -C "$DOCS_CLONE" apply --check "$DOCS_PATCH"
+    fi
+    if [ -f "$page" ] || [ "$APPLY" -eq 1 ]; then
+        check "library page matches the bundle" cmp -s "$TMP/page.md" "$page"
+        check_nonempty "nav lists the page" "$DOCS_CLONE/mkdocs.yml" "library/nano_j2me[.]md"
+        check_nonempty "core list links the page" "$DOCS_CLONE/docs/guides/core-list.md" "library/nano_j2me[.]md"
+        check_nonempty "licenses list the core" "$DOCS_CLONE/docs/development/licenses.md" "nano_j2me"
+        check_nonempty "see-also links the page" "$DOCS_CLONE/docs/meta/see-also.md" "library/nano_j2me[.]md"
+    fi
+    if [ "$APPLY" -eq 1 ] && [ -n "$MKDOCS" ]; then
+        check "mkdocs build succeeds" sh -c 'cd "$1" && "$2" build --strict --quiet' sh "$DOCS_CLONE" "$MKDOCS"
+        check_nonempty "mkdocs rendered the library page" "$DOCS_CLONE/site/library/nano_j2me/index.html"
     fi
 fi
 

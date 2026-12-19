@@ -1,28 +1,15 @@
 # libretro submission kit
 
-This is a **submission kit**, not an announcement of upstream acceptance.  The
-project repository is committed and pushed as part of routine work; on
-2026-11-16 the project author explicitly authorized upstream submission and the
-two prepared pull requests were opened from forks:
-[`libretro/libretro-super#2204`](https://github.com/libretro/libretro-super/pull/2204)
-and [`libretro/docs#1239`](https://github.com/libretro/docs/pull/1239).  No
-merge or acceptance is claimed. Runtime code is MIT licensed, built-in
-AMR numeric data are separately Apache-2.0, and bundled font data are SIL OFL
-1.1. The identified codec source replacements and bounded implementation
-reviews are complete, and final local combined-candidate validation passed as
-recorded below. Package the final notices/metadata and complete the external
-steps below before publication.
+The [library page](https://docs.libretro.com/library/nano_j2me/) and
+[core list entry](https://docs.libretro.com/guides/core-list/) are live.
+The [core info PR](https://github.com/libretro/libretro-super/pull/2204)
+is still open. Use the [release archives](https://github.com/lucinhu/nano_j2me/releases)
+for manual installation until Core Downloader availability is verified.
 
-> **Current upstream status (2026-12-17):** both PRs remain open and neither is
-> merged. `libretro/libretro-super#2204` is at `c79b6434` on master `93f0b2ea`
-> and carries the current 0.5.68 `.info` (`MERGEABLE`). `libretro/docs#1239`
-> is at `16971949` on master `2ccb1c33` (`MERGEABLE`; GitHub reports
-> `UNSTABLE` while its Build Docs/Typos runs are `action_required` pending
-> maintainer approval). The submission bundle and local patch records were
-> refreshed from these heads on 2026-12-17. The v0.5.40 checklist immediately
-> below is kept as history; see
-> [Current upstream status (2026-12-17)](#current-upstream-status-2026-12-17)
-> at the end for the present state.
+See the [upstream status](#upstream-status-2026-12-20) for the current checks.
+The earlier checklists below describe their respective releases.
+Runtime code is MIT licensed. The built-in AMR numeric data use Apache-2.0
+and the bundled font data use SIL OFL 1.1.
 
 ## Final submission checklist (2026-11-23, v0.5.40)
 
@@ -35,7 +22,7 @@ maintainer review, then merge.  Nothing else is required locally.
 | Fork branch, `libretro-super` | `lucinhu/libretro-super:add-nano_j2me` @ `ea88342883b03cb1ec74e7d10632ed28aea0927e` (parent master `55e50a81195eaf8dd1b7720a601282459832ced1`) |
 | PR, `libretro-super` | [#2204](https://github.com/libretro/libretro-super/pull/2204) — OPEN, mergeable |
 | Fork branch, `libretro/docs` | `lucinhu/docs:add-nano_j2me` @ `8ef5c42f6272c6fea84a5643f111e685b8d1f32e` (parent master `96ee874e010a33b3fb1a79cf3cf833fc17189cfc`) |
-| PR, `libretro/docs` | [#1239](https://github.com/libretro/libretro-docs/pull/1239) — OPEN, mergeable |
+| PR, `libretro/docs` | [#1239](https://github.com/libretro/docs/pull/1239) — OPEN, mergeable |
 | Release | [v0.5.40](https://github.com/lucinhu/nano_j2me/releases/tag/v0.5.40), 7 assets, tag `v0.5.40` |
 | `.info` | SHA-256 `3b9f28c32b4fa61b99e0a50298963f477fb339cb9e1a600d449c7ac2564cebab`, version 0.5.40, `memory_descriptors = "true"`, `cheats = "true"`, `hw_render = "false"` |
 | Release cores archive | `nj2me-0.5.40-libretro-cores.zip`, 12,176,826 B, SHA-256 `547ee5a88c4323cc34f99bc0f4c590709b276f6848ac75652be48faf0de1b29f` (8 platforms x 16 files) |
@@ -1912,7 +1899,7 @@ reproducible save-check flake).  Android releases keep the per-ABI split APKs
 989,334 B, `x86_64` 1,005,721 B, `legacy` 729,500 B; cores zip
 `nj2me-0.5.25-libretro-cores.zip` 11,623,703 B.  PRs refreshed for 0.5.25:
 `libretro/libretro-super#2204` (fork branch rebuilt on master `55e50a81`, head
-`78dba588d6c75a6eaea5f6a7ecd49ea6435028bc`) and `libretro/libretro/docs#1239`
+`78dba588d6c75a6eaea5f6a7ecd49ea6435028bc`) and `libretro/docs#1239`
 (page refresh against master `96ee874e010a33b3fb1a79cf3cf833fc17189cfc`, head
 `95a1d0a83df4ce749ba7c8d4ea3784ab0cbf9924`; the patch was regenerated because
 the previous baseline `9399ee32` no longer accepted it); both remain
@@ -2390,13 +2377,40 @@ open/mergeable，未合并。Fork 分支基于 `libretro-super` master `c3c55c2`
 - 验证：CTest 211/211（377.43 s）、mock 20/20、真实 RetroArch PASS、Wine 4/4、bundle 32/32。
 - PR：libretro-super#2204 head `3a8b48f`、libretro/docs#1239 head `4f360b1`，OPEN/MERGEABLE（未合并）。
 
-## Current upstream status (2026-12-17)
+## Upstream history (2026-12-17)
 
 Both upstream PRs remain open; neither has been merged or accepted.
 
 | Item | State |
 | --- | --- |
 | [libretro/libretro-super#2204](https://github.com/libretro/libretro-super/pull/2204) | OPEN, MERGEABLE/CLEAN. Branch `lucinhu/libretro-super:add-nano_j2me` @ `c79b6434902c4382f9bebac40ee465f249d7d48c`, based on master `93f0b2ea66d1a1ea335c18d6009245958cc3e4a0`. Carries the current v0.5.68 `.info` (SHA-256 `6d3affcd691aa1d0fa847a109b7b689c19e830c6b8d173217aa8bdd5325082f2`), including rewind wording aligned with the library page. |
-| [libretro/libretro/docs#1239](https://github.com/libretro/libretro/docs/pull/1239) | OPEN, MERGEABLE, GitHub `UNSTABLE`. Branch `lucinhu/docs:add-nano_j2me` @ `16971949af38fb3847682f42b5736211fb3bfe69`, based on master `2ccb1c3311e8e49a57b71fec19c73f7e3af0b414`. Build Docs run `49992834080` and Typos run `49992834086` on this head are `action_required`; the fork account has only pull permission on `libretro/docs`, so it cannot approve them. These are pending approvals, not build failures. |
+| [libretro/docs#1239](https://github.com/libretro/docs/pull/1239) | OPEN, MERGEABLE, GitHub `UNSTABLE`. Branch `lucinhu/docs:add-nano_j2me` @ `16971949af38fb3847682f42b5736211fb3bfe69`, based on master `2ccb1c3311e8e49a57b71fec19c73f7e3af0b414`. Build Docs run `49992834080` and Typos run `49992834086` on this head are `action_required`; the fork account has only pull permission on `libretro/docs`, so it cannot approve them. These are pending approvals, not build failures. |
 | Local bundle | Patches regenerated on 2026-12-17 from the PR heads. Source, bundle and PR `.info` files are identical (SHA-256 `6d3affcd691aa1d0fa847a109b7b689c19e830c6b8d173217aa8bdd5325082f2`), and the local page copy matches PR #1239. Clean clones pass both patch applies and the patched `mkdocs` build; `tools/check_libretro_submission_bundle.sh` passes 25/25 with clones (16/16 source-only), and the docs branch passes local `mkdocs build --strict`. |
 | Upstream merge | Not performed. Neither `libretro/docs` library page nor `libretro-super` `.info` is present on upstream master. |
+
+## Upstream status (2026-12-20)
+
+* [Docs #1239](https://github.com/libretro/docs/pull/1239) merged in
+  [0707866c](https://github.com/libretro/docs/commit/0707866ce1922587d1df195ce975e5f12beea24b).
+  Both PR workflows ([Build Docs](https://github.com/libretro/docs/actions/runs/49992834080)
+  and [Typos](https://github.com/libretro/docs/actions/runs/49992834086)) expired while
+  awaiting approval. Neither started a job. The [merged site's publish workflow](https://github.com/libretro/docs/actions/runs/50510761240)
+  and [Pages deployment](https://github.com/libretro/docs/actions/runs/50511684472) succeeded.
+  The upstream Markdown matches the [bundled copy](libretro/upstream/nano_j2me.md)
+  and documents all 19 option keys.
+* [libretro-super #2204](https://github.com/libretro/libretro-super/pull/2204)
+  remains open and mergeable at `c79b6434`. The single-file patch applies to
+  master `c1bf9485`. The PR description links the published docs and asks
+  about buildbot registration. The source and proposed info files match.
+  In the [v0.5.68 archive](https://github.com/lucinhu/nano_j2me/releases/tag/v0.5.68)
+  all eight copies differ from the PR only in the wording of `notes` about frontend rewind.
+  Run the strict `--dist` check on newly built packages before release.
+* The [CI configuration](../.gitlab-ci.yml) uses Linux, MinGW and Android
+  templates. The local Linux x86_64 build at `2a72740f` produced
+  `libretro/nano_j2me_libretro.so` and passed 20/20 mock frontend checks.
+  No public project named `nano_j2me` appeared in the Libretro GitLab search.
+  The [Linux x86_64](https://buildbot.libretro.com/nightly/linux/x86_64/latest/),
+  [Windows x86_64](https://buildbot.libretro.com/nightly/windows/x86_64/latest/)
+  and [Android arm64](https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/)
+  nightly indexes had no matching core. Mirror setup, platform selection and
+  distribution remain with upstream maintainers.

@@ -7,26 +7,22 @@ Branch: `lucinhu/libretro-super:add-nano_j2me` @ `c79b6434902c4382f9bebac40ee465
 Base: `libretro-super` master `93f0b2ea66d1a1ea335c18d6009245958cc3e4a0` (rebased 2026-12-17)
 Patch: `docs/libretro/upstream/libretro-super-nano_j2me-info.patch` (adds exactly one file; applies cleanly to the base)
 
-## Body
+## Body updated 2026-12-20
 
-Adds `dist/info/nano_j2me_libretro.info` for the nano_j2me core, a J2ME (MIDP/CLDC) runtime for RetroArch.
+Adds `dist/info/nano_j2me_libretro.info` for [nano_j2me](https://github.com/lucinhu/nano_j2me), a native C99 J2ME runtime for RetroArch. The core loads local MIDlet JARs without an external JVM or BIOS. This PR only adds the info file.
 
-- Upstream source: https://github.com/lucinhu/nano_j2me
-- Current release: v0.5.68
-- Library page PR: libretro/libretro-docs#1239
-- Platform database entry: `libretro-database` `dat/Mobile - J2ME.dat`; the `.info` uses `database = "Mobile - J2ME"`.
-- License: MIT for the core, OFL-1.1 for embedded font data, Apache-2.0 for built-in AMR decoder data. `.info` field: `license = "MIT|OFL-1.1|Apache-2.0"`.
-- Metadata reflects v0.5.68: `display_version = "0.5.68"`, `savestate = "true"` (`basic`), `core_options` v2, `is_experimental = "true"`.
+- [Library page](https://docs.libretro.com/library/nano_j2me/) and [core list](https://docs.libretro.com/guides/core-list/) are live following the merge of libretro/docs#1239.
+- [Release v0.5.68](https://github.com/lucinhu/nano_j2me/releases/tag/v0.5.68) includes binaries for Linux, Windows and Android. All eight packaged info files match the proposed fields except for the `notes` wording, which now clarifies the frontend rewind buffer requirement. Save state support remains `basic`.
+- The existing playlist database is `Mobile - J2ME`. The core is flagged experimental and uses core options v2. Licenses cover MIT code, OFL-1.1 font data and Apache-2.0 AMR data.
 
-The repository's root `.gitlab-ci.yml` extends the standard libretro-infrastructure CI templates (`linux-cmake.yml`, `windows-cmake-mingw.yml` and `android-cmake.yml`) with `CORENAME=nano_j2me` and `EXTRA_PATH=libretro`.
+### Validation
 
-This branch is rebased onto current `libretro-super` master (`93f0b2ea`), and the added `.info` file matches the metadata in the current core source tree.
+- The patch applies cleanly to libretro-super master at `c1bf9485`. The file matches the [core source metadata](https://github.com/lucinhu/nano_j2me/blob/2a72740f44f269fd53cdd35972331d22db81e666/src/port/libretro/nano_j2me_libretro.info) byte for byte.
+- A local Linux x86_64 release build with the [GitLab CI settings](https://github.com/lucinhu/nano_j2me/blob/2a72740f44f269fd53cdd35972331d22db81e666/.gitlab-ci.yml) produced `libretro/nano_j2me_libretro.so` and passed all 20 mock frontend checks.
 
-## Validation
+### Buildbot integration
 
-- The patch adds only `dist/info/nano_j2me_libretro.info` and applies cleanly to `libretro-super` master `93f0b2ea`.
-- The `.info` file in this directory and the PR branch is byte-identical to `src/port/libretro/nano_j2me_libretro.info` (SHA-256 `6d3affcd691aa1d0fa847a109b7b689c19e830c6b8d173217aa8bdd5325082f2`; `display_version = "0.5.68"`).
-- The PR branch is rebased onto the current base and its body reflects the current metadata. Upstream review and merge remain pending.
+The source repository provides Linux, MinGW and Android CMake jobs with `CORENAME=nano_j2me` and `EXTRA_PATH=libretro`. Please review the info file and let me know if a separate mirror or buildbot registration request is needed for Core Downloader distribution.
 
 ## Checklist
 
