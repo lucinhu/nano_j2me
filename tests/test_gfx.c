@@ -977,6 +977,37 @@ static void test_paint565(tctx *t)
     ts_free(&ts);
 }
 
+/* Mix full opaque and transparent groups with partial alpha and every
+ * possible four-pixel tail. The second output row is byte-aligned only. */
+static void test_paint565_groups(tctx *t)
+{
+    nj_u4 src[2 * 39];
+    nj_image img = { .pixels = src, .format = NJ_PIXFMT_ARGB8888,
+                     .width = 39, .height = 2, .has_alpha = 1 };
+    tsurf actual, reference;
+    nj_gfx g;
+    ts_init(&actual, 41, 2, NJ_PIXFMT_RGB565, 5, C_BLACK);
+    ts_init(&reference, 41, 2, NJ_PIXFMT_RGB565, 5, C_BLACK);
+    nj_gfx_init(&g, &actual.s);
+    for (int width = 1; width <= 39; ++width) {
+        for (int y = 0; y < 2; ++y) {
+            for (int x = 0; x < width; ++x) {
+                nj_u4 v = (nj_u4)(x + y * 39 + width) * 2654435761u;
+                if (x < 4) v &= 0x00ffffffu;
+                else if (x < 8) v |= 0xff000000u;
+                src[y * 39 + x] = v;
+                nj_gfx_blend_pixel(&reference.s, x + 1, y, v, 255);
+            }
+        }
+        nj_gfx_draw_region(&g, &img, 0, 0, width, 2, NJ_TRANS_NONE,
+                           0, 0, NULL, 1, 0, NJ_ROP_PAINT);
+        CHECK(t, memcmp(actual.buf, reference.buf, (size_t)actual.s.stride * 2u) == 0);
+    }
+    CHECK(t, ts_pad_ok(&actual));
+    ts_free(&actual);
+    ts_free(&reference);
+}
+
 static void test_images(tctx *t)
 {
     /* 4x4 ARGB image; the middle two pixels of row 0 are transparent. */
@@ -2166,6 +2197,7 @@ int main(void)
     test_blend_xor(&t);
     test_images(&t);
     test_paint565(&t);
+    test_paint565_groups(&t);
     test_opaque_rop(&t);
     test_clip_isolation(&t);
     test_guard_band(&t);

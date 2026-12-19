@@ -679,23 +679,23 @@ static void test_drawrgb_views(nj_vm *vm)
     /* A native port may expose the array itself as its display. The copy must
      * preserve a snapshot when destination rows overwrite later source rows. */
     {
-        nj_ref alias = nj_root(vm, nj_int_array_new(vm, 16));
+        nj_ref alias = nj_root(vm, nj_int_array_new(vm, 20));
         int fail_copy;
         OK(alias != NULL);
         if (alias) {
-            vm->screen = (nj_surface){ .pixels = alias->u.bytes, .width = 4, .height = 4,
+            vm->screen = (nj_surface){ .pixels = alias->u.bytes, .width = 4, .height = 5,
                                        .stride = 16, .format = NJ_PIXFMT_ARGB8888, .bpp = 4 };
             a[0] = iref(-1); a[1] = iref(-1);
             OK(nj_call(vm, graphics, NJ_C_GRAPHICS, "translate", "(II)V", a, NULL) == NJ_OK);
             a[0] = iref(0);
             OK(nj_call(vm, graphics, NJ_C_GRAPHICS, "setXORMode", "(Z)V", a, NULL) == NJ_OK);
-            a[0] = iref(0); a[1] = iref(0); a[2] = iref(4); a[3] = iref(4);
+            a[0] = iref(0); a[1] = iref(0); a[2] = iref(4); a[3] = iref(5);
             OK(nj_call(vm, graphics, NJ_C_GRAPHICS, "setClip", "(IIII)V", a, NULL) == NJ_OK);
             ra[0] = sref(alias); ra[1] = iref(0); ra[2] = iref(4);
             ra[3] = iref(0); ra[4] = iref(1); ra[5] = iref(4); ra[6] = iref(4); ra[7] = iref(1);
             for (fail_copy = 0; fail_copy <= 1; ++fail_copy) {
                 nj_status status;
-                for (i = 0; i < 16; ++i)
+                for (i = 0; i < 20; ++i)
                     nj_array_set_int(alias, i, (nj_s4)(0xff102030u + i));
                 refused_blocks = 0; fragment_heap = fail_copy;
                 status = nj_call(vm, graphics, NJ_C_GRAPHICS, "drawRGB", "([IIIIIIIZ)V", ra, NULL);
@@ -706,11 +706,30 @@ static void test_drawrgb_views(nj_vm *vm)
                 } else {
                     OK(status == NJ_OK);
                 }
-                for (i = 0; i < 16; ++i) {
+                for (i = 0; i < 20; ++i) {
                     unsigned from = fail_copy || i < 4 ? (unsigned)i : (unsigned)i - 4;
                     OK((nj_u4)nj_array_get_int(alias, i) == 0xff102030u + from);
                 }
             }
+            /* One repeated source row covers a huge logical rectangle.
+             * Snapshot just the two visible columns before overwriting
+             * their source on the first row. Check the right/bottom guard. */
+            a[0] = iref(1); a[1] = iref(0); a[2] = iref(2); a[3] = iref(2);
+            OK(nj_call(vm, graphics, NJ_C_GRAPHICS, "setClip", "(IIII)V", a, NULL) == NJ_OK);
+            ra[2] = iref(0); ra[3] = iref(1); ra[4] = iref(-2147483645);
+            ra[6] = iref(2147483647);
+            refused_blocks = 0; fragment_heap = 1;
+            OK(nj_call(vm, graphics, NJ_C_GRAPHICS, "drawRGB", "([IIIIIIIZ)V", ra, NULL) == NJ_OK);
+            fragment_heap = 0;
+            OK(refused_blocks == 0);
+            for (i = 0; i < 20; ++i) {
+                int from = (i == 1 || i == 5) ? 0 : (i == 2 || i == 6) ? 1 : i;
+                OK((nj_u4)nj_array_get_int(alias, i) == 0xff102030u + from);
+            }
+            /* Even a fully clipped request must validate the original array. */
+            ra[3] = iref(99); ra[1] = iref(17);
+            OK(nj_call(vm, graphics, NJ_C_GRAPHICS, "drawRGB", "([IIIIIIIZ)V", ra, NULL) != NJ_OK);
+            OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
         }
     }
     vm->screen = saved;

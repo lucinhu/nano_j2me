@@ -80,6 +80,7 @@
  */
 
 #include "nj2me/nj_gfx.h"
+#include "nj2me/nj_rgb565.h"
 
 #include <limits.h>
 #include <math.h>
@@ -2348,16 +2349,6 @@ static nj_s8 nj_trans_row_step(int transform, int bpp, nj_s8 stride)
  * not fully transparent.  Coordinates outside the mask's actual dimensions
  * are transparent, even when it is smaller than the transformed source.
  */
-/* Two 8-bit channels in separate 16-bit lanes. Each weighted sum is at
- * most 255*255. Adding the rounding bias and the high byte in each lane
- * gives exactly (sum + 127) / 255, without carries between channels. */
-static inline nj_u4 nj_blend_pair(nj_u4 dst, nj_u4 src, nj_u4 a)
-{
-    const nj_u4 lanes = 0x00ff00ffu;
-    nj_u4 sum = src * a + dst * (255u - a) + 0x00800080u;
-    return ((sum + ((sum >> 8) & lanes)) >> 8) & lanes;
-}
-
 /*
  * One translucent ARGB8888 source pixel onto an RGB565 destination, with the
  * exact arithmetic of nj_gfx_blend_pixel() at full source weight: read the
@@ -2373,17 +2364,7 @@ static inline nj_u4 nj_blend_pair(nj_u4 dst, nj_u4 src, nj_u4 a)
  */
 static inline void nj_blend565(nj_u1 *dp, nj_u4 argb)
 {
-    nj_u4 v = nj_get16_ua(dp);
-    nj_u4 a = argb >> 24;
-    /* Expand 5-bit red and blue in separate lanes by replicating their
-     * three high bits. Green needs two replicated bits. */
-    nj_u4 rb = ((v & 0xf800u) << 8) | ((v & 31u) << 3);
-    nj_u4 g = (v >> 3) & 0xfcu;
-    rb |= (rb >> 5) & 0x00070007u;
-    g |= g >> 6;
-    rb = nj_blend_pair(rb, argb & 0x00ff00ffu, a);
-    g = nj_blend_pair(g, (argb >> 8) & 255u, a);
-    nj_put16_ua(dp, (nj_u2)(((rb >> 8) & 0xf800u) | ((g & 0xfcu) << 3) | ((rb >> 3) & 31u)));
+    nj_put16_ua(dp, nj_rgb565_blend(nj_get16_ua(dp), argb));
 }
 
 static inline nj_u4 nj_blend_argb(nj_u4 dst, nj_u4 src)
@@ -2458,11 +2439,6 @@ static inline int nj_argb_row_opaque(const nj_u1 *p, int n)
         n -= m;
     }
     return 1;
-}
-
-static inline nj_u2 nj_argb_to_565(nj_u4 c)
-{
-    return (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
 }
 
 static inline void nj_565_row_from_argb(nj_u1 *dp, const nj_u1 *sp, int n, int bpp)
@@ -2942,88 +2918,16 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
                     + (nj_s8)(sx + first) * src_bpp;
                 nj_u1 *dp = dst + (nj_s8)Y * g->surf->stride
                           + (nj_s8)cx0 * bpp;
-                int left = n;
-
-                /*
-                 * Opaque whole rows are the common case - a frame painted
-                 * from an ARGB8888 render target - and they only need the
-                 * conversion, not the per-group alpha bookkeeping.  Under
-                 * NJ_ROP_SET the source alpha is irrelevant, so every row
-                 * takes it, which is what a title that blits its own ARGB
-                 * render target to an rgb565 screen does once per frame.
-                 */
                 if (rop == NJ_ROP_SET || (n >= 32 && nj_argb_row_opaque(sp, n))) {
                     nj_565_row_from_argb(dp, sp, n, bpp);
-                    continue;
-                }
-
-                /*
-                 * A title that paints a whole frame from an ARGB8888 render
-                 * target hands this loop a screenful of opaque pixels every
-                 * frame, so the alpha test below never fires - and yet the
-                 * conversion still costs a load, a shift-and-test, six shifts
-                 * and a store per pixel.  Read a group of pixels up front, and
-                 * when every one of them is opaque convert the whole group
-                 * with no tests at all.  A group that holds translucency is
-                 * drawn by the original per-pixel code, so no pixel can move.
-                 */
-                while (left > 0) {
-                    nj_u4 grp[NJ_GFX_BLIT_GROUP];
-                    int m = left > NJ_GFX_BLIT_GROUP ? NJ_GFX_BLIT_GROUP : left;
-                    int all = 1;
-                    int t;
-
-                    if (((uintptr_t)sp & 3u) == 0u) {
-                        const nj_u4 *s4 = (const nj_u4 *)sp;
-                        nj_u4 a = 0xFFFFFFFFu;
-                        for (t = 0; t < m; t++) {
-                            nj_u4 c = s4[t];
-                            grp[t] = c;
-                            a &= c;
-                        }
-                        all = ((a & 0xFF000000u) == 0xFF000000u);
-                    } else {
-                        for (t = 0; t < m; t++) {
-                            grp[t] = nj_word_get(sp, t);
-                            if ((grp[t] >> 24) != 255u) all = 0;
-                        }
+                } else if (((uintptr_t)sp & 3u) == 0 && ((uintptr_t)dp & 1u) == 0) {
+                    nj_rgb565_paint_row((nj_u2 *)dp, (const nj_u4 *)sp, n);
+                } else {
+                    for (i = 0; i < n; ++i, dp += 2) {
+                        nj_u4 c = nj_word_get(sp, i);
+                        if ((c >> 24) == 255u) nj_put16_ua(dp, nj_argb_to_565(c));
+                        else if (c >> 24) nj_blend565(dp, c);
                     }
-                    if (all || rop == NJ_ROP_SET) {
-                        int done = 0;
-                        if (((uintptr_t)dp & 1u) == 0u) {
-                            nj_u2 *d2 = (nj_u2 *)dp;
-                            if (((uintptr_t)d2 & 2u) != 0u && done < m) {
-                                *d2++ = nj_argb_to_565(grp[done++]);
-                            }
-                            if (done + 1 < m) {
-                                nj_u4 *d4 = (nj_u4 *)d2;
-                                for (; done + 1 < m; done += 2) {
-                                    *d4++ = (nj_u4)nj_argb_to_565(grp[done])
-                                          | ((nj_u4)nj_argb_to_565(grp[done + 1]) << 16);
-                                }
-                                d2 = (nj_u2 *)d4;
-                            }
-                            for (; done < m; done++) *d2++ = nj_argb_to_565(grp[done]);
-                        } else {
-                            for (done = 0; done < m; done++) {
-                                nj_put16_ua(dp + (nj_size)done * 2u, nj_argb_to_565(grp[done]));
-                            }
-                        }
-                    } else {
-                        for (t = 0; t < m; t++) {
-                            nj_u4 c = grp[t];
-                            nj_u4 sa = c >> 24;
-
-                            if (sa >= 255u) {
-                                nj_put16_ua(dp + (nj_size)t * 2u, nj_argb_to_565(c));
-                            } else if (sa > 0u) {
-                                nj_blend565(dp + (nj_size)t * 2u, c);
-                            }
-                        }
-                    }
-                    sp += (nj_size)m * 4u;
-                    dp += (nj_size)m * 2u;
-                    left -= m;
                 }
             }
             return;

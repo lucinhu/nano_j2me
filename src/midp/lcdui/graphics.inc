@@ -1195,7 +1195,7 @@ NJFN(g_drawRGB)
      *         int width, int height, boolean processAlpha) */
     nj_ref self = NJ_THIS(args);
     nj_ref arr = NJ_ARG_REF(args, 0);
-    nj_s4 offset = NJ_ARG_INT(args, 1);
+    nj_s8 offset = NJ_ARG_INT(args, 1);
     nj_s4 scan = NJ_ARG_INT(args, 2);
     nj_s4 x = NJ_ARG_INT(args, 3);
     nj_s4 y = NJ_ARG_INT(args, 4);
@@ -1207,7 +1207,6 @@ NJFN(g_drawRGB)
     nj_image view;
     nj_gfx g;
     nj_surface sc;
-    nj_status st;
     nj_s4 rows;
     const nj_u4 *direct;
     int disjoint = 0;
@@ -1230,14 +1229,31 @@ NJFN(g_drawRGB)
             return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException",
                             "rgb data too short");
         }
-        if ((nj_size)w > (nj_size)-1 / sizeof(nj_u4) / (nj_size)h) {
-            return nj_throw_oom(vm);
-        }
     }
 
     nj_render_mirror raw_mirror;
     if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
         return NJ_ERR;
+    }
+    /* Validate the whole Java view first, then borrow or snapshot only
+     * visible pixels. A zero or overlapping scan can describe billions of
+     * rows with a tiny array. Keep translated coordinates wide until they
+     * are bounded by the physical clip from nj_gfx_set_clip(). */
+    {
+        nj_s8 dx = (nj_s8)x + g.translate_x, dy = (nj_s8)y + g.translate_y;
+        nj_s8 left = dx > g.clip_x ? dx : g.clip_x;
+        nj_s8 top = dy > g.clip_y ? dy : g.clip_y;
+        nj_s8 right = (nj_s8)g.clip_x + g.clip_w;
+        nj_s8 bottom = (nj_s8)g.clip_y + g.clip_h;
+        if (right > dx + w) right = dx + w;
+        if (bottom > dy + h) bottom = dy + h;
+        if (left >= right || top >= bottom) return NJ_OK;
+        offset += (top - dy) * scan + (left - dx);
+        x = (nj_s4)left;
+        y = (nj_s4)top;
+        w = (nj_s4)(right - left);
+        h = (nj_s4)(bottom - top);
+        g.translate_x = g.translate_y = 0;
     }
     /* Every drawRGB sample comes from this int[], even when it also backs a
      * mutable Image with a separate high-resolution drawing surface. */
@@ -1267,65 +1283,42 @@ NJFN(g_drawRGB)
         accel = g.accel && g.accel->blit;
 #endif
         if (!alpha && !g.use_xor && !g.mirror && !accel &&
-            g.surf->format == NJ_PIXFMT_RGB565 && g.clip_w > 0 && g.clip_h > 0 &&
+            g.surf->format == NJ_PIXFMT_RGB565 &&
             ((uintptr_t)g.surf->pixels & 1u) == 0u &&
-            ((nj_u4)g.surf->stride & 1u) == 0u &&
-            scan >= w && w > 0 && h > 0) {
-            nj_s8 ux0 = (nj_s8)x + g.translate_x;
-            nj_s8 uy0 = (nj_s8)y + g.translate_y;
-            nj_s8 cx0 = g.clip_x > 0 ? g.clip_x : 0;
-            nj_s8 cy0 = g.clip_y > 0 ? g.clip_y : 0;
-            nj_s8 cx1 = (nj_s8)g.clip_x + g.clip_w - 1;
-            nj_s8 cy1 = (nj_s8)g.clip_y + g.clip_h - 1;
-            if (cx1 >= g.surf->width) cx1 = g.surf->width - 1;
-            if (cy1 >= g.surf->height) cy1 = g.surf->height - 1;
-            if (ux0 > cx0) cx0 = ux0;
-            if (uy0 > cy0) cy0 = uy0;
-            if (ux0 + w - 1 < cx1) cx1 = ux0 + w - 1;
-            if (uy0 + h - 1 < cy1) cy1 = uy0 + h - 1;
-            if (cx0 <= cx1 && cy0 <= cy1) {
-                int sx0 = (int)(cx0 - ux0);
-                int sy0 = (int)(cy0 - uy0);
-                int cw = (int)(cx1 - cx0 + 1);
-                int ch = (int)(cy1 - cy0 + 1);
-                const nj_u4 *row_src = direct + (nj_s8)offset + (nj_s8)sy0 * scan + sx0;
-                nj_u1 *row_dst = (nj_u1 *)g.surf->pixels + (nj_size)cy0 * (nj_size)g.surf->stride + (nj_size)cx0 * 2u;
-                lcdui_rgb565_job job = {row_src, row_dst, ch, cw, scan, g.surf->stride, 1u};
-                if (vm->port && vm->port->parallel_for && (nj_s8)cw * ch >= 16384) {
-                    job.parts = 2u;
-                    vm->port->parallel_for(vm->port->ud, lcdui_rgb565_rows, &job, 2u);
-                } else lcdui_rgb565_rows(&job, 0u);
-            }
+            ((nj_u4)g.surf->stride & 1u) == 0u) {
+            nj_u1 *dst = (nj_u1 *)g.surf->pixels + (nj_size)y * g.surf->stride + (nj_size)x * 2u;
+            lcdui_rgb565_job job = {direct + offset, dst, h, w, scan, g.surf->stride, 1u};
+            if (vm->port && vm->port->parallel_for && (nj_s8)w * h >= 16384) {
+                job.parts = 2u;
+                vm->port->parallel_for(vm->port->ud, lcdui_rgb565_rows, &job, 2u);
+            } else lcdui_rgb565_rows(&job, 0u);
             return NJ_OK;
         }
         int rop = alpha ? NJ_ROP_PAINT : NJ_ROP_OPAQUE;
         nj_s4 base;
-        nj_gfx draw_g = g;
         /* Borrow the Java pixels for this synchronous blit. OPAQUE forces
          * alpha during drawing, including on ARGB targets, without staging.
          * No allocation or GC may occur in the blit. */
         rows = scan >= w ? h : 1;
-        if (rows == 1) draw_g.translate_y = 0;
         view.width = scan >= w ? (int)scan : (int)w;
         view.height = (int)rows;
         view.format = NJ_PIXFMT_ARGB8888;
         view.has_alpha = alpha != 0;
         for (base = 0; base < h; base += rows) {
-            nj_s8 at = (nj_s8)offset + (nj_s8)base * scan;
-            nj_s8 dest_y = (nj_s8)y + base + (rows == 1 ? g.translate_y : 0);
+            nj_s8 at = offset + (nj_s8)base * scan;
             view.pixels = (nj_u4 *)(direct + at);
             /* width describes the pitch: only the validated w pixels of each
              * row are read, including the unpadded last row of the array. */
-            if (dest_y >= (-2147483647L - 1) && dest_y <= 0x7fffffffL)
-                nj_gfx_draw_region(&draw_g, &view, 0, 0, (int)w, (int)rows,
-                                   NJ_TRANS_NONE, 0, 0, NULL,
-                                   (int)x, (int)dest_y, rop);
+            nj_gfx_draw_region(&g, &view, 0, 0, (int)w, (int)rows,
+                               NJ_TRANS_NONE, 0, 0, NULL,
+                               x, y + base, rop);
         }
         return NJ_OK;
     }
 
     /* Retain ARGB: dropping alpha here turns transparent sprite backgrounds
      * (for example Asphalt 6's 0x00FF00FF colour key) into solid magenta. */
+    if ((nj_size)w > (nj_size)-1 / sizeof(nj_u4) / (nj_size)h) return nj_throw_oom(vm);
     n = (nj_size)w * (nj_size)h * sizeof(nj_u4);
     rgb = (nj_u4 *)nj_host_alloc(vm, n);
     rows = h;
@@ -1339,7 +1332,6 @@ NJFN(g_drawRGB)
     if (!rgb) {
         return nj_throw_oom(vm);
     }
-    st = NJ_OK;
     view.width = (int)w;
     view.height = (int)rows;
     view.format = NJ_PIXFMT_ARGB8888;
@@ -1347,26 +1339,22 @@ NJFN(g_drawRGB)
     view.has_alpha = alpha != 0;
     {
         nj_s4 base, row, col;
-        nj_gfx draw_g = g;
-        if (rows == 1) draw_g.translate_y = 0;
         for (base = 0; base < h; base += rows) {
             for (row = 0; row < rows; row++) {
                 for (col = 0; col < w; col++) {
-                    nj_u4 at = (nj_u4)((nj_s8)offset + ((nj_s8)base + row) * scan + col);
+                    nj_u4 at = (nj_u4)(offset + ((nj_s8)base + row) * scan + col);
                     nj_u4 p = direct ? direct[at] : (nj_u4)nj_array_get_int(arr, at);
                     rgb[(nj_size)row * (nj_size)w + (nj_size)col] =
                         alpha ? p : (p | 0xFF000000u);
                 }
             }
-            nj_s8 dest_y = (nj_s8)y + base + (rows == 1 ? g.translate_y : 0);
-            if (dest_y >= (-2147483647L - 1) && dest_y <= 0x7fffffffL)
-                nj_gfx_draw_region(&draw_g, &view, 0, 0, (int)w, (int)rows,
-                                   NJ_TRANS_NONE, 0, 0, NULL,
-                                   (int)x, (int)dest_y, NJ_ROP_PAINT);
+            nj_gfx_draw_region(&g, &view, 0, 0, (int)w, (int)rows,
+                               NJ_TRANS_NONE, 0, 0, NULL,
+                               x, y + base, NJ_ROP_PAINT);
         }
     }
     nj_host_free(vm, rgb);
-    return st;
+    return NJ_OK;
 }
 
 /* The source has been validated and the destination clip is surface-bounded.

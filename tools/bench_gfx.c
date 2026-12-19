@@ -60,15 +60,15 @@ static void run(const char *name, int fmt, int w, int h, int tr, int rop, int fi
 
 /* ARGB source; mode: paint, SET, masked paint, XOR paint, fill.
  * pattern < 0 alternates all alpha boundaries, otherwise it is constant.
- * Both allocations start unaligned and destination rows have five guard bytes.
+ * The unaligned cases use byte-offset buffers and five guard bytes per row.
  */
-static void run_alpha(const char *name, int fmt, int w, int h, int tr,
-                      int pattern, int mode)
+static void run_alpha_layout(const char *name, int fmt, int w, int h, int tr,
+                             int pattern, int mode, int unaligned)
 {
     static const unsigned int alphas[] = {0, 1, 64, 127, 128, 200, 254, 255};
     int bpp = fmt == NJ_PIXFMT_RGB565 ? 2 : 4;
     int dw = (w > h ? w : h) + 8;
-    int stride = dw * bpp + 5, rop = mode == 1 ? NJ_ROP_SET : NJ_ROP_PAINT;
+    int stride = dw * bpp + (unaligned ? 5 : 0), rop = mode == 1 ? NJ_ROP_SET : NJ_ROP_PAINT;
     size_t sn = (size_t)w * h * 4, dn = (size_t)stride * dw;
     unsigned char *sb = malloc(sn + 1), *db = malloc(dn + 1);
     nj_u4 *mb = malloc((size_t)dw * dw * 4);
@@ -84,18 +84,18 @@ static void run_alpha(const char *name, int fmt, int w, int h, int tr,
     for (k = 0; k < (size_t)w * h; k++) {
         unsigned int a = pattern < 0 ? alphas[k % 8] : (unsigned int)pattern;
         nj_u4 c = (a << 24) | ((unsigned int)(k * 78541 + 0x123456) & 0xffffffu);
-        memcpy(sb + 1 + k * 4, &c, 4);
+        memcpy(sb + unaligned + k * 4, &c, 4);
     }
     for (k = 0; k < (size_t)dw * dw; k++) mb[k] = k % 3 ? 0xff000000u : 0u;
     memset(db, 0xA5, dn + 1);
     memset(&img, 0, sizeof img); memset(&mask, 0, sizeof mask);
     memset(&surf, 0, sizeof surf);
     img.width = w; img.height = h; img.format = NJ_PIXFMT_ARGB8888;
-    img.pixels = (nj_u4 *)(void *)(sb + 1); img.has_alpha = 1;
+    img.pixels = (nj_u4 *)(void *)(sb + unaligned); img.has_alpha = 1;
     mask.width = dw; mask.height = dw; mask.pixels = mb;
     mask.format = NJ_PIXFMT_ARGB8888;
     surf.width = dw; surf.height = dw; surf.stride = stride;
-    surf.format = fmt; surf.pixels = db + 1;
+    surf.format = fmt; surf.pixels = db + unaligned;
     nj_gfx_init(&gfx, &surf); nj_gfx_translate(&gfx, 1, 2);
     nj_gfx_set_clip(&gfx, 0, 0, dw - 3, dw - 4);
     nj_gfx_set_color(&gfx, 0xff234567u);
@@ -113,10 +113,29 @@ static void run_alpha(const char *name, int fmt, int w, int h, int tr,
                                 0, 0, rop);
     }
     elapsed = now() - begin;
-    for (k = 0; k < dn; k++) checksum = (checksum ^ db[k + 1]) * 16777619u;
+    for (k = 0; k < dn; k++) checksum = (checksum ^ db[k + unaligned]) * 16777619u;
     printf("%s %.9f %.4f %08x %d\n", name, elapsed,
            elapsed * 1e9 / ((double)n * w * h), checksum, n);
     free(sb); free(db); free(mb);
+}
+
+static void run_alpha(const char *name, int fmt, int w, int h, int tr,
+                      int pattern, int mode)
+{
+    run_alpha_layout(name, fmt, w, h, tr, pattern, mode, 1);
+}
+
+static void run_rgb565_cases(void)
+{
+    static const char *names[] = { "opaque", "clear", "half", "mixed" };
+    static const int alpha[] = { 255, 0, 127, -1 };
+    for (int i = 0; i < 4; ++i) {
+        char name[64];
+        snprintf(name, sizeof name, "565-%s-240x320", names[i]);
+        run_alpha_layout(name, NJ_PIXFMT_RGB565, 240, 320, NJ_TRANS_NONE, alpha[i], 0, 0);
+        snprintf(name, sizeof name, "565-%s-37x29-unaligned", names[i]);
+        run_alpha(name, NJ_PIXFMT_RGB565, 37, 29, NJ_TRANS_NONE, alpha[i], 0);
+    }
 }
 
 static void run_alpha_cases(void)
@@ -235,12 +254,16 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--rgb565") == 0) {
+        run_rgb565_cases();
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--alpha") == 0) {
         run_alpha_cases();
         return 0;
     }
     if (argc != 1) {
-        fprintf(stderr, "usage: %s [--alpha|--hd|--assets|--smooth|--fsr1|--filters]\n", argv[0]);
+        fprintf(stderr, "usage: %s [--rgb565|--alpha|--hd|--assets|--smooth|--fsr1|--filters]\n", argv[0]);
         return 2;
     }
     run("565-mirror-1x1", NJ_PIXFMT_RGB565,1,1,NJ_TRANS_MIRROR,NJ_ROP_PAINT,0);
