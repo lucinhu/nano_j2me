@@ -221,13 +221,12 @@ set(NJ_ENABLE_HOT_FIELDS 1 CACHE STRING "Memoise hot Midp field lookups (+192 B 
 set(NJ_MASCOT_RASTER_SPANS 1 CACHE STRING "Specialised Mascot rasteriser span loops (+10 KB code)")
 set(NJ_MASCOT_FAST_FIELDS 1 CACHE STRING "Use Micro3D receiver classes directly for field access (no cache)")
 set(NJ_MASCOT_MAX_QUEUED_TRIANGLES 16384 CACHE STRING "Maximum deferred Micro3D primitives per Graphics3D")
-# The class/field lookup memo.  Entries are one pointer each, so the two
-# tables cost (NJ_FIELD_CACHE_SLOTS + NJ_CLASS_CACHE_SLOTS) * sizeof(void *)
-# per VM - 9,232 B at the defaults on a 64-bit build, which is real RAM on an
-# ESP32.  Both must be powers of two.  See docs/notes/2026-10-31-lookup-memo.md
-# for the hit rates behind the defaults.
+# Class and field entries hold one pointer each. A C-to-Java method entry
+# holds two. At the defaults these tables use 5 KiB per VM on 32-bit hosts
+# and 10 KiB on 64-bit hosts. See docs/MAINTENANCE.md for the lookup rules.
 set(NJ_FIELD_CACHE_SLOTS 1024 CACHE STRING "Entries in the nj_field_lookup() memo (power of two)")
 set(NJ_CLASS_CACHE_SLOTS 128 CACHE STRING "Entries in the nj_class_lookup() memo (power of two)")
+set(NJ_BRIDGE_CACHE_SLOTS 64 CACHE STRING "Entries in the C-to-Java method cache (power of two)")
 
 # ---------------------------------------------------------------------
 # The runtime
@@ -412,6 +411,7 @@ target_compile_definitions(nj2me PUBLIC
   NJ_ENABLE_HOT_FIELDS=${NJ_ENABLE_HOT_FIELDS}
   NJ_FIELD_CACHE_SLOTS=${NJ_FIELD_CACHE_SLOTS}
   NJ_CLASS_CACHE_SLOTS=${NJ_CLASS_CACHE_SLOTS}
+  NJ_BRIDGE_CACHE_SLOTS=${NJ_BRIDGE_CACHE_SLOTS}
   NJ_MASCOT_RASTER_SPANS=${NJ_MASCOT_RASTER_SPANS}
     NJ_MASCOT_FAST_FIELDS=${NJ_MASCOT_FAST_FIELDS}
   NJ_MASCOT_MAX_QUEUED_TRIANGLES=${NJ_MASCOT_MAX_QUEUED_TRIANGLES}

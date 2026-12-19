@@ -1291,13 +1291,25 @@ nj_status nj_resolve_error(nj_vm *vm)
 static nj_method *bridge_lookup(nj_vm *vm, nj_class *c, const char *name,
                                 const char *desc, int want_static)
 {
+    nj_class *start = c;
     nj_method *m;
+    nj_u4 slot;
     nj_u2 i;
 
     if (!c) {
         return NULL;
     }
-    (void)vm;
+    /* Native callers can reuse buffers. Hash their addresses, but keep only
+     * VM-owned metadata and check both strings on every candidate hit. */
+    slot = (ptr_hash(c) ^ (ptr_hash(name) * 31u) ^ (ptr_hash(desc) * 17u) ^
+            (nj_u4)want_static) & (NJ_BRIDGE_CACHE_SLOTS - 1u);
+    m = vm->bridge_memo[slot].method;
+    if (m && vm->bridge_memo[slot].start == start &&
+        ((m->flags & NJ_ACC_STATIC) != 0u) == want_static &&
+        (m->name == name || strcmp(m->name, name) == 0) &&
+        (m->desc == desc || strcmp(m->desc, desc) == 0)) {
+        return m;
+    }
     for (;;) {
         for (i = 0u; i < c->method_count; i++) {
             nj_method *k = &c->methods[i];
@@ -1306,6 +1318,8 @@ static nj_method *bridge_lookup(nj_vm *vm, nj_class *c, const char *name,
                 continue;
             }
             if (strcmp(k->name, name) == 0 && strcmp(k->desc, desc) == 0) {
+                vm->bridge_memo[slot].start = start;
+                vm->bridge_memo[slot].method = k;
                 return k;
             }
         }
@@ -1314,8 +1328,7 @@ static nj_method *bridge_lookup(nj_vm *vm, nj_class *c, const char *name,
         }
         c = c->super;
     }
-    m = NULL;
-    return m;
+    return NULL;
 }
 
 int nj_vm_set_halt_after_ms(nj_vm *vm, nj_u4 ms)
@@ -1403,14 +1416,14 @@ nj_status vm_invoke(nj_vm *vm, nj_ref obj, const char *cls,
     if (!c) {
         return nj_throw(vm, "java/lang/NoClassDefFoundError", cls);
     }
-    /* Virtual calls from C go to the receiver's own class first. */
-    if (!special && obj && obj->cls) {
-        nj_method *om = bridge_lookup(vm, obj->cls, name, desc, 0);
-        if (om) {
-            c = obj->cls;
-        }
+    /* Try an override once, then fall back to the declared class. */
+    m = NULL;
+    if (!special && obj && obj->cls && obj->cls != c) {
+        m = bridge_lookup(vm, obj->cls, name, desc, 0);
     }
-    m = bridge_lookup(vm, c, name, desc, want_static);
+    if (!m) {
+        m = bridge_lookup(vm, c, name, desc, want_static);
+    }
     if (!m) {
         (void)nj_class_init(vm, c);
         if (vm->exception) {

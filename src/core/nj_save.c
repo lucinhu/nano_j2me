@@ -1781,6 +1781,10 @@ static void clear_host_caches(nj_vm *vm)
 #else
     (void)i;
 #endif
+    for (i = 0u; i < (nj_u4)NJ_BRIDGE_CACHE_SLOTS; i++) {
+        vm->bridge_memo[i].start = NULL;
+        vm->bridge_memo[i].method = NULL;
+    }
     vm->cls_string = NULL;
     vm->cls_class = NULL;
     vm->cls_object = NULL;

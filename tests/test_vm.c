@@ -156,6 +156,46 @@ done:
     return rc;
 }
 
+/* Use the same addresses for successive names and overloaded signatures. */
+static int check_bridge_lookup(void)
+{
+    static const struct {
+        const char *name, *desc;
+        int expected;
+    } calls[] = {
+        { "length", "()I", 3 }, { "length", "()I", 3 },
+        { "hashCode", "()I", ('a' * 31 + 'b') * 31 + 'a' },
+        { "indexOf", "(I)I", 0 }, { "indexOf", "(II)I", 2 },
+        { "indexOf", "(I)I", 0 }
+    };
+    char name[16], desc[8];
+    nj_value args[2] = {{0}, {0}}, result = {0};
+    nj_vm *vm = nj_vm_create(NULL, 1024u * 1024u);
+    nj_ref str = vm ? nj_string_new(vm, "aba") : NULL;
+    unsigned i;
+    int failed = 0;
+
+    if (!str) {
+        if (vm) nj_vm_destroy(vm);
+        return 1;
+    }
+    nj_root(vm, str);
+    args[0].i = 'a';
+    args[1].i = 1;
+    for (i = 0; i < sizeof(calls) / sizeof(calls[0]); ++i) {
+        strcpy(name, calls[i].name);
+        strcpy(desc, calls[i].desc);
+        if (nj_call(vm, str, "java/lang/Object", name, desc, args, &result) != NJ_OK ||
+            result.i != calls[i].expected) {
+            fprintf(stderr, "FAIL: virtual String.%s%s after buffer reuse\n", name, desc);
+            failed = 1;
+            break;
+        }
+    }
+    nj_vm_destroy(vm);
+    return failed;
+}
+
 static int check_system_properties(void)
 {
     static const char *const names[] = { "nano_j2me.unknown.test.key",
@@ -421,5 +461,5 @@ int main(int argc, char **argv)
            rounds);
     printf("      run under -fsanitize=address,leak for the process-level proof\n");
     free(jar);
-    return check_dispatch_guards() || check_system_properties();
+    return check_dispatch_guards() || check_bridge_lookup() || check_system_properties();
 }

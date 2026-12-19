@@ -417,6 +417,12 @@ typedef struct nj_codec_reg {
 #ifndef NJ_CLASS_CACHE_SLOTS
 #  define NJ_CLASS_CACHE_SLOTS 128
 #endif
+#ifndef NJ_BRIDGE_CACHE_SLOTS
+#  define NJ_BRIDGE_CACHE_SLOTS 64
+#endif
+#if NJ_BRIDGE_CACHE_SLOTS < 1 || (NJ_BRIDGE_CACHE_SLOTS & (NJ_BRIDGE_CACHE_SLOTS - 1))
+#  error NJ_BRIDGE_CACHE_SLOTS must be a positive power of two
+#endif
 
 /* Reasons a constant-pool entry failed to resolve. */
 #define NJ_RESOLVE_OK     0u
@@ -542,6 +548,12 @@ struct nj_vm {
 
     /* nj_class_lookup()'s memo table: same idea, one name and one class. */
     nj_class   *cls_memo[NJ_CLASS_CACHE_SLOTS];
+
+    /* An inherited method's owner can differ from the lookup class. */
+    struct {
+        nj_class *start;
+        nj_method *method;
+    } bridge_memo[NJ_BRIDGE_CACHE_SLOTS];
 
     /*
      * A class the engine itself creates on demand - the MIDlet timer's pump
