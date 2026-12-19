@@ -124,6 +124,19 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_paint_pump.sh)
                        SKIP_RETURN_CODE 77)
 endif()
 
+# The synthetic GameCanvas test always runs. A local JAR can also exercise
+# the complete loader, dialogue and scrolling sequence without bundling it.
+set(NJ_ROBINSON_JAR "" CACHE FILEPATH "Optional local Robinson 702 JAR for the map regression")
+if(NJ_ROBINSON_JAR AND TARGET nj2me-cli)
+  if(NOT NJ_PYTHON OR NOT EXISTS "${NJ_ROBINSON_JAR}")
+    message(FATAL_ERROR "check_robinson_map needs Python 3 and a readable NJ_ROBINSON_JAR")
+  endif()
+  add_test(NAME check_robinson_map
+           COMMAND "${NJ_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_robinson_map.py"
+                   $<TARGET_FILE:nj2me-cli> "${NJ_ROBINSON_JAR}")
+  set_tests_properties(check_robinson_map PROPERTIES TIMEOUT 180)
+endif()
+
 # A title whose constructor outlasts the frame budget - both Need for Speed
 # titles sleep through a splash screen in <init>.  That is the run ending on
 # purpose and it has to say so: it used to report "cannot instantiate",

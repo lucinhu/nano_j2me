@@ -21,6 +21,23 @@
 
 缓存属于单个 VM，恢复快照时由 [nj_save.c](../src/core/nj_save.c) 清空。`NJ_BRIDGE_CACHE_SLOTS` 默认为 64，在 32 位平台上占 512 字节。可用 `-DNJ_BRIDGE_CACHE_SLOTS=1` 构建来强制所有调用共用一个槽，再运行 `test_vm` 和存档测试。修改缓存布局时，所有包含内部头文件的目标必须使用同一配置。
 
+## GameCanvas 地图闪烁
+
+游戏可以在 `setCurrent()` 后立即提交第一帧，并在系统处理首次显示请求前开始画下一帧。[LCDUI](../src/midp/nj_lib_lcdui.c) 用 `NJ_MIDP_REPAINT_SHOW` 区分系统的首次显示与游戏主动调用的 `repaint()`。如果首次显示前已经 `flushGraphics()`，仍要递送可见性回调，并保留已提交的像素。局部提交只能改变指定区域。
+
+[test_gamecanvas_flush](../tests/test_gamecanvas_flush.c) 不依赖游戏文件。它在首次显示前故意只画下一帧的上半屏，并通过输入队列发送数字键、方向键、长按重复和释放事件。修改绘制或输入分发后，运行 `ctest --test-dir build-check -R '^(test_gamecanvas_flush|check_flushdemo)$' --output-on-failure`。
+
+本地有《鲁宾逊漂流记汉化版》702 版时，可另外启用[实包回放](../tools/check_robinson_map.py)。需要 Python 3、Pillow、NumPy 和约 420 MiB 临时空间。脚本在临时目录创建存档和逐帧图像，结束时清理。
+
+```sh
+cmake -S . -B build-check -DNJ_BUILD_TESTS=ON -DNJ_BUILD_CLI=ON \
+  -DNJ_ROBINSON_JAR="/path/to/鲁宾逊漂流记汉化版_702.jar"
+cmake --build build-check --target nj2me-cli test_gamecanvas_flush
+ctest --test-dir build-check -R '^(test_gamecanvas_flush|check_robinson_map)$' --output-on-failure
+```
+
+回放检查第 730 到 1900 帧。它合并相邻重复画面，按地图每步 8 像素的位移对齐地形，在三张连续画面的重叠区域中检查只出现在中间一张的变化。连通区域达到 500 像素会报错。检查还要求有足够的画面变化和四向移动，避免停在剧情页时误报通过。细小闪烁和物理 LCD 扫描时序仍需结合设备观察。
+
 ## 查找 M3G 绘制问题
 
 [原生入口](../src/midp/nj_lib_m3g.c)保留 Java 类、字段、方法注册和场景对象管理。私有实现由同一个 C 编译单元按依赖顺序包含，移植层无需单独编译任何 `.inc` 文件。

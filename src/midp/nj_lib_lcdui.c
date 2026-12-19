@@ -4198,7 +4198,10 @@ NJFN(d_sizeChanged)
     nj_ref self = NJ_THIS(args);
     nj_ref cur = nj_midp_current(vm);
 
-    if (cur == self) {
+    /* setCurrent already schedules the first paint. The default size
+     * notification must not turn that into an application repaint. */
+    if (cur == self && !(vm->fresh_paint && vm->fresh_paint_ref == self &&
+                         isa(vm, self, NJ_C_GAMECANVAS))) {
         nj_midp_repaint(vm);
     }
     return NJ_OK;
@@ -6408,6 +6411,8 @@ nj_status nj_midp_paint(nj_vm *vm)
 
 static nj_status nj_midp_paint_body(nj_vm *vm)
 {
+    int show_only;
+
     if (!vm) {
         return NJ_ERR;
     }
@@ -6422,6 +6427,7 @@ static nj_status nj_midp_paint_body(nj_vm *vm)
     vm->painted_in_frame = 1u;
     /* Consume this request before callbacks: repaint() from paint/showNotify
      * belongs to a later cycle and must survive this paint's return. */
+    show_only = vm->repaint_pending == NJ_MIDP_REPAINT_SHOW;
     vm->repaint_pending = 0u;
     nj_ref d;
     nj_surface *scr;
@@ -6539,6 +6545,14 @@ static nj_status nj_midp_paint_body(nj_vm *vm)
          * drawing through the Graphics paint() was given after it returns.
          */
     } else if (isa(vm, d, NJ_C_GAMECANVAS)) {
+        /* A flush can precede the queued first paint. The producer may
+         * already be drawing the next map, even outside a partial flush.
+         * Deliver visibility callbacks without recopying that buffer. */
+        if (show_only && (vm->app_painted & 2u)) {
+            (void)canvas_visible(vm, d);
+            nj_clear_exception(vm);
+            return NJ_OK;
+        }
         /*
          * The game package owns GameCanvas; this is only the fallback path for
          * a GameCanvas subclass that implements paint() too.
@@ -6650,6 +6664,7 @@ static void displayable_hide(nj_vm *vm, nj_ref d)
 nj_status nj_midp_set_current(nj_vm *vm, nj_ref d)
 {
     nj_ref disp;
+    int gamecanvas;
 
     if (!vm) {
         return NJ_ERR;
@@ -6658,6 +6673,7 @@ nj_status nj_midp_set_current(nj_vm *vm, nj_ref d)
     if (!disp) {
         return NJ_ERR;
     }
+    gamecanvas = d && isa(vm, d, NJ_C_GAMECANVAS);
     {
         nj_ref old = nj_midp_current(vm);
         if (old && old != d) {
@@ -6668,6 +6684,8 @@ nj_status nj_midp_set_current(nj_vm *vm, nj_ref d)
             vm->app_painted = 0u;
             vm->app_paint_idle = 0u;
             vm->app_paint_period = 0u;
+            /* A pending repaint of the outgoing screen belongs to it. */
+            if (gamecanvas) vm->repaint_pending = 0u;
         }
     }
     rput(vm, disp, NJ_C_DISPLAY, F_DISP_CUR, D_DISPLAY, d);
@@ -6715,7 +6733,15 @@ nj_status nj_midp_set_current(nj_vm *vm, nj_ref d)
      * still runs first - it just runs on the frame that shows the Canvas
      * rather than inside setCurrent().
      */
-    nj_midp_repaint(vm);
+    /* Keep a real repaint queued by sizeChanged(), or by the application
+     * before it reselected this same canvas. A later repaint() replaces
+     * SHOW with FRESH through nj_midp_repaint(). */
+    if (vm->current_displayable != d) return NJ_OK;
+    if (gamecanvas) {
+        if (!vm->repaint_pending) vm->repaint_pending = NJ_MIDP_REPAINT_SHOW;
+    } else {
+        nj_midp_repaint(vm);
+    }
     c_paint_now(vm);
     return NJ_OK;
 }

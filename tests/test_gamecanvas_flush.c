@@ -314,6 +314,75 @@ static void observe_idle(void *ud)
     }
 }
 
+/* The producer can publish a map and start drawing its successor before
+ * the display thread has serviced setCurrent(). No settling frame here. */
+static void first_map_case(int early, int rect)
+{
+    static const nj_u1 keys[] = {
+        NJ_KEY_6, NJ_KEY_8, NJ_KEY_4, NJ_KEY_2,
+        NJ_KEY_RIGHT, NJ_KEY_DOWN, NJ_KEY_LEFT, NJ_KEY_UP
+    };
+    static const nj_u1 edges[] = { NJ_EV_KEY_DOWN, NJ_EV_KEY_REPEAT, NJ_EV_KEY_UP };
+    static const int bits[] = { 32, 64, 4, 2 };
+    fixture f;
+    nj_ref c, g;
+    nj_value ret = {0}, a[4];
+    nj_event ev = {0};
+    unsigned i, j;
+    int before;
+
+    if (!begin(&f, "first GameCanvas flush and movement during the next draw")) return;
+    f.port.first_paint_early = early;
+    f.port.async_show = early;
+    f.port.display_idle = observe_idle;
+    c = canvas(1);
+    CHECK(call(c, NJ_C_GAMECANVAS, "getGraphics", "()" D_GRAPHICS, NULL, &ret));
+    g = root(ret.r);
+    fill(g, BLUE);
+    if (rect) {
+        a[0].i = 0; a[1].i = 0; a[2].i = 16; a[3].i = 16;
+        CHECK(call(c, NJ_C_GAMECANVAS, "flushGraphics", "(IIII)V", a, NULL));
+    } else {
+        flush(c);
+    }
+    CHECK(nj_surface_get(nj_midp_screen(f.vm), 8, 8) == screen_color(BLUE));
+    idle_snapshot_bytes = (nj_size)f.vm->screen.stride * f.vm->screen.height;
+    idle_snapshot = malloc(idle_snapshot_bytes);
+    CHECK(idle_snapshot != NULL);
+    if (!idle_snapshot) { end(&f); return; }
+    memcpy(idle_snapshot, f.vm->screen.pixels, idle_snapshot_bytes);
+    fill_top(g);
+    frame();
+    CHECK(f.presented_pixel == screen_color(BLUE));
+    CHECK(memcmp(idle_snapshot, f.vm->screen.pixels, idle_snapshot_bytes) == 0);
+    CHECK(call(c, NJ_C_CANVAS, "isShown", "()Z", NULL, &ret) && ret.i);
+    before = f.presents;
+    for (i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        ev.key = keys[i];
+        for (j = 0; j < sizeof(edges) / sizeof(edges[0]); ++j) {
+            ev.type = edges[j];
+            nj_port_push_event(&f.port, &ev);
+            frame();
+            CHECK(call(c, NJ_C_GAMECANVAS, "getKeyStates", "()I", NULL, &ret));
+            CHECK(ret.i == (ev.type == NJ_EV_KEY_UP ? 0 : bits[i % 4]));
+            CHECK(f.presents == before);
+        }
+    }
+    free(idle_snapshot);
+    idle_snapshot = NULL;
+    fill(g, GREEN); flush(c); frame();
+    CHECK(f.presents == before + 1 && f.presented_pixel == screen_color(GREEN));
+
+    /* An application repaint queued before the first flush must still win. */
+    c = canvas(1);
+    CHECK(call(c, NJ_C_GAMECANVAS, "getGraphics", "()" D_GRAPHICS, NULL, &ret));
+    g = root(ret.r);
+    CHECK(call(c, NJ_C_CANVAS, "repaint", "()V", NULL, NULL));
+    fill(g, BLUE); flush(c); fill(g, GREEN); frame();
+    CHECK(f.presented_pixel == screen_color(GREEN));
+    end(&f);
+}
+
 static void idle_present_case(void)
 {
     fixture f;
@@ -453,6 +522,8 @@ int main(void)
     hidden_flush_case(0);
     hidden_flush_case(1);
     snapshot_boundaries();
+    first_map_case(0, 0);
+    first_map_case(1, 1);
     idle_present_case();
 #if NJ_ENABLE_VIDEO && NJ_ENABLE_M4V
     idle_video_case();

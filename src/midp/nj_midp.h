@@ -386,7 +386,8 @@ void nj_nokia_mpt_pointer(nj_vm *vm, int id, int x, int y, int kind);
 /* Internal repaint states. The byte is preserved verbatim by save/load. */
 enum {
     NJ_MIDP_REPAINT_FRESH = 1,
-    NJ_MIDP_REPAINT_COALESCED = 2
+    NJ_MIDP_REPAINT_COALESCED = 2,
+    NJ_MIDP_REPAINT_SHOW = 3   /* GameCanvas visibility, no application repaint */
 };
 
 /* Paint the current Displayable into the screen surface. */
