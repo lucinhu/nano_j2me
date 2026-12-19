@@ -21,9 +21,21 @@
 
 缓存属于单个 VM，恢复快照时由 [nj_save.c](../src/core/nj_save.c) 清空。`NJ_BRIDGE_CACHE_SLOTS` 默认为 64，在 32 位平台上占 512 字节。可用 `-DNJ_BRIDGE_CACHE_SLOTS=1` 构建来强制所有调用共用一个槽，再运行 `test_vm` 和存档测试。修改缓存布局时，所有包含内部头文件的目标必须使用同一配置。
 
+## LCDUI 模块
+
+[入口文件](../src/midp/nj_lib_lcdui.c)保留共享字段、Java 类注册和静态初始化。下面的私有实现由入口按依赖顺序包含。添加移植时只编译入口文件。源码审计工具也会展开这些文件。
+
+| 要修改的行为 | 对应实现 |
+| --- | --- |
+| 图像存储、屏幕、像素读写 | [绘图目标](../src/midp/lcdui/surfaces.inc)、[Image](../src/midp/lcdui/images.inc) |
+| 基本图元、裁剪、贴图、字体、Nokia 扩展 | [Graphics](../src/midp/lcdui/graphics.inc)、[字体](../src/midp/lcdui/fonts.inc)、[DirectGraphics](../src/midp/lcdui/direct_graphics.inc) |
+| 画布生命周期和首次显示、帧提交 | [Canvas](../src/midp/lcdui/canvas.inc)、[Display](../src/midp/lcdui/display.inc) |
+| 命令、按键、触摸和内置界面绘制 | [命令](../src/midp/lcdui/commands.inc)、[事件分发](../src/midp/lcdui/input.inc)、[控件绘制](../src/midp/lcdui/widget_paint.inc) |
+| Item、输入与选择、Form 和 List | [基础控件](../src/midp/lcdui/items.inc)、[编辑控件](../src/midp/lcdui/editors.inc)、[界面容器](../src/midp/lcdui/screens.inc) |
+
 ## GameCanvas 地图闪烁
 
-游戏可以在 `setCurrent()` 后立即提交第一帧，并在系统处理首次显示请求前开始画下一帧。[LCDUI](../src/midp/nj_lib_lcdui.c) 用 `NJ_MIDP_REPAINT_SHOW` 区分系统的首次显示与游戏主动调用的 `repaint()`。如果首次显示前已经 `flushGraphics()`，仍要递送可见性回调，并保留已提交的像素。局部提交只能改变指定区域。
+游戏可以在 `setCurrent()` 后立即提交第一帧，并在系统处理首次显示请求前开始画下一帧。[显示调度](../src/midp/lcdui/display.inc)用 `NJ_MIDP_REPAINT_SHOW` 区分系统的首次显示与游戏主动调用的 `repaint()`。如果首次显示前已经 `flushGraphics()`，仍要递送可见性回调，并保留已提交的像素。局部提交只能改变指定区域。
 
 [test_gamecanvas_flush](../tests/test_gamecanvas_flush.c) 不依赖游戏文件。它在首次显示前故意只画下一帧的上半屏，并通过输入队列发送数字键、方向键、长按重复和释放事件。修改绘制或输入分发后，运行 `ctest --test-dir build-check -R '^(test_gamecanvas_flush|check_flushdemo)$' --output-on-failure`。
 

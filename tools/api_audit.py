@@ -65,9 +65,9 @@ def parse_rows(src, macros):
     return arrays
 
 
-def expand_game_tables(path, text):
-    """Inline the game's local .inc tables for the source-only audits."""
-    if os.path.basename(path) != "nj_lib_game.c":
+def expand_local_includes(path, text):
+    """Expand private implementation fragments for source-only audits."""
+    if os.path.basename(path) not in ("nj_lib_game.c", "nj_lib_lcdui.c"):
         return text
 
     def expand(directory, source):
@@ -89,7 +89,7 @@ def read_files():
                 if name.endswith((".c", ".h")):
                     path = os.path.join(dirpath, name)
                     with open(path, encoding="utf-8", errors="replace") as f:
-                        out.append((path, expand_game_tables(path, f.read())))
+                        out.append((path, expand_local_includes(path, f.read())))
     return out
 
 

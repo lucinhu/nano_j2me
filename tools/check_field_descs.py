@@ -24,7 +24,7 @@ import re
 import sys
 import pathlib
 
-from api_audit import expand_game_tables
+from api_audit import expand_local_includes
 
 files = []
 for root in ("src", "include"):
@@ -158,7 +158,7 @@ class Unit:
 GLOBAL_MACROS = {}
 units = []
 for path in files:
-    text = expand_game_tables(path, path.read_text(errors="replace"))
+    text = expand_local_includes(path, path.read_text(errors="replace"))
     for m in DEF_STR.finditer(text):
         GLOBAL_MACROS.setdefault(m.group(1),
                                  "".join(re.findall(r'"([^"]*)"', m.group(2))))
