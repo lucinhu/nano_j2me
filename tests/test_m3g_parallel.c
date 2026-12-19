@@ -134,6 +134,23 @@ static void row_depth_case(void)
     guards(&t);
     CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
     CHECK(fwrite(keys, sizeof(*keys), W * H, capture) == W * H);
+    /* Occlude everything except one interior pixel. Both a depth tie
+     * and a clear key must survive, with all other pixels untouched. */
+    int hole = (H / 2) * W + W / 4;
+    nj_s4 saved_key = keys[hole];
+    nj_u4 saved_pixel = pixel(&t, W / 4, H / 2);
+    CHECK(saved_pixel != 0xff000000u);
+    for (int pass = 0; pass < 2; ++pass) {
+        fill(&t, 0xff000000u);
+        for (int i = 0; i < W * H; ++i) keys[i] = 16777216;
+        keys[hole] = pass ? 0 : saved_key;
+        render(&t);
+        for (int i = 0; i < W * H; ++i) {
+            CHECK(keys[i] == (i == hole ? saved_key : 16777216));
+            CHECK(pixel(&t, i % W, i / W) == (i == hole ? saved_pixel : 0xff000000u));
+        }
+        guards(&t);
+    }
     destroy(&t);
 }
 

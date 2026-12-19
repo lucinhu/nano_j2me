@@ -89,6 +89,20 @@ static nj_s4 m3g_z_slow(m3g_z *z, int index)
     return key;
 }
 
+/* Reversed keys: an equal depth passes. A single hole anywhere along
+ * the scanline must keep it alive. Stop at the first possible write. */
+static inline int m3g_z_hidden(const nj_s4 *stored, int count, nj_s4 key)
+{
+    while (count >= 4) {
+        if (stored[0] <= key || stored[1] <= key ||
+            stored[2] <= key || stored[3] <= key) return 0;
+        stored += 4;
+        count -= 4;
+    }
+    while (count-- > 0) if (*stored++ <= key) return 0;
+    return 1;
+}
+
 static inline nj_s4 m3g_z_next(m3g_z *z, int index)
 {
     /* At most 4096 increments. Inside +/-2^25 each double addition

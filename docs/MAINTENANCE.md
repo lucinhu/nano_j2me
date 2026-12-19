@@ -83,13 +83,20 @@ ctest --test-dir build-check -R '^(test_gamecanvas_flush|check_robinson_map)$' -
 
 ```sh
 cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DNJ_BUILD_TESTS=ON
-cmake --build build-check --target test_m3g_pixels test_m3g_targets test_m3g_depth_iterator
-ctest --test-dir build-check -R '^test_m3g_(pixels|targets|depth_iterator)$' --output-on-failure
+cmake --build build-check --target test_m3g_pixels test_m3g_targets test_m3g_depth_iterator test_m3g_parallel
+ctest --test-dir build-check -R '^test_m3g_(pixels|targets|depth_iterator|parallel)$' --output-on-failure
 ```
 
 完整回归需要[首页所列的测试输入](../README.zh-CN.md#构建)。独立检查可写全局变量时，`tools/check_no_statics.sh` 默认分批并行编译，每批最多四个任务。内存有限时可用 `NJ_STATICS_JOBS=1 bash tools/check_no_statics.sh`。也可传入已编译的目标文件进行检查。
 
 当深度平面的水平步长精确为零时，同一行复用首个像素的深度键。不能只根据定点近似是否为零判断，接近深度分界的数值仍需保留双精度回退。`test_m3g_parallel` 对照串行与并行的颜色和深度。[深度基准](../tools/bench_m3g_depth.c) 中的 `row_depth` 两项分别检查纯色和贴图三角形。
+
+当深度测试开启且整行的深度键相同时，[深度检查](../src/midp/m3g/depth.h) 可以提前排除完全被挡住的长扫描线。这里用反向深度键，只有已存深度键全部严格大于当前值才能跳过着色。只看两端会丢失中间可见的像素。收集硬件加速候选片段时仍保留完整覆盖范围。深度基准的 `hidden` 两项检查输出、深度缓冲和绘制标志都没有变化。
+
+### M3G 实现对照
+
+- [KEmulator 的 LWJGL 后端](https://github.com/shinovon/KEmulator/blob/47ade3f83a7bf670b479581011c425372a275896/src/3d/emulator/graphics3D/lwjgl/Common3D.java#L537-L727)管理纹理对象并提交索引三角带。[场景队列](https://github.com/shinovon/KEmulator/blob/47ade3f83a7bf670b479581011c425372a275896/src/3d/emulator/graphics3D/m3g/RenderPipe.java#L119-L143)区分不透明与混合物体。nano_j2me 的双核绘制使用同一个分割位置，按提交顺序写各自的行。随意重排立即模式的绘制调用可能改变透明混合、相同深度或关闭深度写入时的画面。
+- [FreeJ2ME 原版](https://github.com/hex007/freej2me/blob/eb4ac87e9a0b212ba701691eb67ee4892b2b1173/src/javax/microedition/m3g/Graphics3D.java#L80-L86)这个版本的四个 `render` 入口为空。[FreeJ2ME-Plus](https://github.com/TASEmulators/freej2me-plus/blob/88aaef26dfa4ee2a568d4fda9fdaeffa04732a34/src/javax/microedition/m3g/Graphics3D.java#L1932-L1955) 在软件光栅化时提前判断整行遮挡。这里借鉴提前剔除的思路，按本项目的深度方向、精度和双核写入规则独立实现，未引入外部源码或依赖。
 
 ## 历史资料
 

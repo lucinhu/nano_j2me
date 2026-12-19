@@ -1,5 +1,5 @@
 /*
- * Fixed-work M3G depth raster benchmark: 20 cases, 1200 triangles per case,
+ * Fixed-work M3G depth raster benchmark: 22 cases, 1200 triangles per case,
  * 38400 covered pixels per triangle. This is not a full-game FPS benchmark.
  *
  * Compile this translation unit with the configured build's M3G feature flags
@@ -16,7 +16,7 @@
  * "depth_off" disables testing but keeps writes; "disabled" disables both.
  *
  * The checksum includes pixels and five padding bytes per row, with an
- * unaligned target start. Compare all 20 checksums between implementations.
+ * unaligned target start. Compare all 22 checksums between implementations.
  * Constant depths use exact independent keys. Projected sloped depths use
  * pixel-centre barycentrics with one tick of interpolation rounding tolerance.
  * Depth-disabled cases must leave the entire depth buffer untouched.
@@ -71,7 +71,7 @@ int main(void)
         tex[i * 4 + 2] = (nj_u1)(i * 97);
         tex[i * 4 + 3] = 255;
     }
-    for (depth = 0; depth < 5; depth++) {
+    for (depth = 0; depth < 6; depth++) {
         for (mode = 0; mode < 7; mode++) {
             if (depth >= 2 && mode != 0 && mode != 2) {
                 continue;
@@ -100,7 +100,7 @@ int main(void)
             sw.blend = 68;
             sw.awrite = 1;
             sw.dwrite = depth != 3;
-            sw.dtest = depth == 1 || depth == 2 || depth == 4;
+            sw.dtest = depth != 0 && depth != 3;
             sw.wrap_s = sw.wrap_t = mode == 3 ? 241 : 240;
             sw.texfunc = mode == 6 ? 228 : 227;
             sw.filt_image = mode == 5 ? 209 : 210;
@@ -111,6 +111,10 @@ int main(void)
                 sw.tex_h = 16;
                 sw.tex_bpp = mode == 6 ? 3 : 4;
             }
+            /* A nearer solid occluder covers the whole target. No colour,
+             * depth or drawn flag may change, regardless of texture. */
+            if (depth == 5)
+                for (i = 0; i < 240 * 320; ++i) z[i] = 16777216;
             start = now_cpu();
             for (i = 0; i < loops; i++) {
                 inv[0] = inv[1] = inv[2] =
@@ -125,23 +129,21 @@ int main(void)
                 window_z[1] = 1.0 - (double)inv[1];
                 window_z[2] = 1.0 - (double)inv[2];
 #ifdef NJ_BENCH_BAND
-                if (!sw_tri_band(&sw, xy, inv, window_z, uv, mode >= 2,
-                                 mode == 4 ? gradient : flat, NULL, 0, -1, -1)) {
+                int drawn = sw_tri_band(&sw, xy, inv, window_z, uv, mode >= 2,
+                                        mode == 4 ? gradient : flat, NULL, 0, -1, -1);
 #else
-                if (!sw_tri(&sw, xy, inv, window_z, uv, mode >= 2,
-                            mode == 4 ? gradient : flat, NULL, 0)) {
+                int drawn = sw_tri(&sw, xy, inv, window_z, uv, mode >= 2,
+                                   mode == 4 ? gradient : flat, NULL, 0);
 #endif
-                    return 3;
-                }
 #else
-                if (!sw_tri(&sw, xy, inv, uv, mode >= 2,
-                            mode == 4 ? gradient : flat, NULL, 0)) {
-                    return 3;
-                }
+                int drawn = sw_tri(&sw, xy, inv, uv, mode >= 2,
+                                   mode == 4 ? gradient : flat, NULL, 0);
 #endif
+                if ((drawn != 0) != (depth != 5)) return 3;
             }
             end = now_cpu();
             for (i = 0; i < 320 * surf.stride; i++) {
+                if (depth == 5 && mem[1 + i] != 0xa5) return 6;
                 sum ^= mem[1 + i];
                 sum *= 16777619u;
             }
@@ -153,6 +155,7 @@ int main(void)
 #else
                 expected = (nj_s4)(inv[0] * 65536.0f);
 #endif
+                if (depth == 5) expected = 16777216;
                 for (i = 0; i < 240 * 320; i++) {
                     if (z[i]) {
                         if (depth == 2 || depth == 4) {
@@ -175,13 +178,13 @@ int main(void)
                         count++;
                     }
                 }
-                if (count != (depth == 3 ? 0 : 38400)) {
+                if (count != (depth == 3 ? 0 : depth == 5 ? 76800 : 38400)) {
                     fprintf(stderr, "covered=%d\n", count);
                     return 5;
                 }
             }
             printf("%s_%s,%.6f,%08x\n",
-                   depth == 4 ? "row_depth" : depth == 3 ? "disabled" : depth == 2 ? "sloped_on" :
+                   depth == 5 ? "hidden" : depth == 4 ? "row_depth" : depth == 3 ? "disabled" : depth == 2 ? "sloped_on" :
                    depth == 1 ? "non_tie_on" : "depth_off",
                    names[mode], (end - start) / (loops * 38400.0), sum);
         }

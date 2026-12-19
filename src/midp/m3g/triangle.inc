@@ -351,6 +351,11 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
      * Test the original double step: a zero Q32 step alone can still
      * cross a depth tie in the reference iterator. */
     span.depth_constant = dxz == 0.0;
+    int reject_hidden = dtest && span.depth_constant;
+#if NJ_ENABLE_GFX_ACCEL
+    /* The coverage collector must return every candidate to its backend. */
+    if (sw->collect) reject_hidden = 0;
+#endif
     span.zi = (m3g_z){0};
     span.dtest = dtest;
     span.dwrite = dwrite;
@@ -487,6 +492,18 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             }
         }
         if (!empty) {
+            o = (nj_size)py * (nj_size)sw->surf->width + (nj_size)xl;
+            if (!depth_constant) {
+                m3g_z_begin(&span.zi, &plane, py - miny, xl - minx);
+                if (span.depth_constant) span.constant_key = m3g_z_next(&span.zi, 0);
+            }
+            /* Only inspect long, constant-depth spans. A hidden span can
+             * skip all interpolation seeds, texture work and shader setup. */
+            if (reject_hidden && xr - xl >= 7 &&
+                m3g_z_hidden(z + o, xr - xl + 1, span.constant_key))
+                empty = 1;
+        }
+        if (!empty) {
             float skip = (float)(xl - minx);
             float pg = rg + dxg * skip;
             float ph = rh + dxh * skip, pk = rk + dxk * skip;
@@ -495,7 +512,6 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             rgc += dxgc * skip;
             rbc += dxb * skip;
             ra += dxa * skip;
-            o = (nj_size)py * (nj_size)sw->surf->width + (nj_size)xl;
             drow = dst + (nj_size)py * (nj_size)sw->surf->stride + (nj_size)xl * bpp;
             /* Per-row state only: the rest was written once before the
              * band loop. */
@@ -511,10 +527,6 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             span.rgc = rgc;
             span.rbc = rbc;
             span.ra = ra;
-            if (!depth_constant) {
-                m3g_z_begin(&span.zi, &plane, py - miny, xl - minx);
-                if (span.depth_constant) span.constant_key = m3g_z_next(&span.zi, 0);
-            }
 #if NJ_ENABLE_GFX_ACCEL
             if (sw->collect) {
                 double pz = depth_constant ? zrow :

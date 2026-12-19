@@ -34,6 +34,18 @@ static void check_plane(double start, double dx, double dy, int w, int h)
 
 int main(void)
 {
+    nj_s4 row[257];
+    for (int n = 1; n <= 257; ++n) {
+        row[n - 1] = 4001;
+        if (!m3g_z_hidden(row, n, 4000)) return 1;
+        for (int hole = 0; hole < n; ++hole) {
+            row[hole] = 4000;
+            if (m3g_z_hidden(row, n, 4000)) return 1;
+            row[hole] = 0;
+            if (m3g_z_hidden(row, n, 4000)) return 1;
+            row[hole] = 4001;
+        }
+    }
     check_plane(16777214.875, -0.125, 0.0625, 2048, 2048);
     check_plane(1234567.0, 1.0, 0.0, 2048, 5);
     check_plane(16384.99, 0.01, -0.1, 2049, 15);
