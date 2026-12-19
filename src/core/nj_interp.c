@@ -1314,6 +1314,18 @@ static float nj_interp_farith(nj_u1 op, float a, float b)
 #define NJ_GETFIELD_CHAIN_MAYBE() ((void)0)
 #endif
 
+/* A compact switch build has no generic superinstructions. Cache the
+ * offset of resolved instance ints for this interpreter activation only.
+ * CP tables move during growth, so retain neither a CP entry nor an object.
+ * Class + CP index identify the field across calls, zero offset is invalid
+ * because instance payloads follow the object header. */
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+typedef struct {
+    nj_class *owner;
+    nj_u2 index, offset;
+} interp_int_field;
+#endif
+
 /*
  * The body of `getstatic`/`getfield`, shared by the standalone handler and by
  * the `aload_0; getfield` fold so the two cannot drift apart.  IDX is the
@@ -1496,8 +1508,16 @@ static inline int interp_try_jit(
 }
 #endif
 
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+#include "nj_interp_loop.h"
+#endif
+
 nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 {
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+    const nj_method *loop_method = NULL;
+    nj_u4 loop_pc = 0, visits = 0;
+#endif
     nj_frame *fr;
     nj_method *m;
     const nj_u1 *code;
@@ -1510,6 +1530,12 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
     const char *throw_cls = NULL, *throw_msg = NULL;
     nj_value *stack_limit;   /* cached fr->stack_limit; refreshed by RELOAD() */
     nj_u4 insns_ = 0u;       /* bytecodes dispatched by this activation */
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+    interp_int_field int_fields[8] = {{0}};
+    /* Only cache 32-bit numeric constants. Strings and classes require the
+     * resolver and GC ownership. A switch of caller cannot reuse its index. */
+    struct { nj_class *owner; nj_u4 bits; nj_u2 index; } numbers[4] = {{0}};
+#endif
 
     if (!vm || !th) {
         return NJ_ERR;
@@ -1992,7 +2018,8 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         if (vm->jit_probe_full &&                                        \
             ((m)->jit_flags & NJ_METHOD_JIT_ADMITTED) != 0u) {           \
             jit_probe_mask = 0xffffffffu;                               \
-        } else if ((m)->code_len < (nj_u4)NJ_JIT_MIN_METHOD_BYTECODES) { \
+        } else if (!vm->jit ||                                          \
+                   (m)->code_len < (nj_u4)NJ_JIT_MIN_METHOD_BYTECODES) { \
             jit_probe_mask = 0u;                                        \
         } else {                                                        \
             jit_probe_mask = nj_jit_method_probe_mask(vm, m);           \
@@ -2157,6 +2184,14 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             nj_u2 idx = (op == 0x12) ? (nj_u2)U1() : U2();
             nj_value cst[2];
             nj_ref sr = NULL;
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+            unsigned slot = idx & 3u;
+            if (numbers[slot].owner == m->owner && numbers[slot].index == idx && idx) {
+                sp->bits = numbers[slot].bits;
+                sp++;
+                DISPATCH();
+            }
+#endif
             int k = nj_cp_const(vm, m->owner, idx, 1, cst, &sr);
             if (k < 0) {
                 THROW("java/lang/VerifyError", "bad ldc operand");
@@ -2178,6 +2213,11 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                 sp->r = sr;
             } else {
                 sp->bits = cst[0].bits;   /* int or float: one slot */
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+                numbers[slot].owner = m->owner;
+                numbers[slot].index = idx;
+                numbers[slot].bits = cst[0].bits;
+#endif
             }
             sp++;
             DISPATCH();
@@ -2250,7 +2290,21 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #if NJ_ENABLE_SUPERINSTR
                 NJ_ALOAD_FUSE(r_);
 #endif
-                sp->r = r_; sp++; DISPATCH();
+                sp->r = r_; sp++;
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+                /* Direct dispatch without rewriting the class. Keep the
+                 * second exception PC, stack check and scheduler tick. */
+                if (pc < code_len && code[pc] == 0xb4u
+#if NJ_ENABLE_DEBUG
+                    && !vm->trace
+#endif
+                ) {
+                    CHECK_QUANTUM();
+                    NJ_FETCH_OP();
+                    goto L_0xb2;
+                }
+#endif
+                DISPATCH();
             }
 
         /* ================= array loads ================= */
@@ -2612,12 +2666,20 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             sp++; DISPATCH(); }
 
         /* ================= branches ================= */
-        L_0x99: case 0x99: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v == 0) JMP(o); DISPATCH(); }
-        L_0x9a: case 0x9a: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v != 0) JMP(o); DISPATCH(); }
-        L_0x9b: case 0x9b: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v < 0) JMP(o); DISPATCH(); }
-        L_0x9c: case 0x9c: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v >= 0) JMP(o); DISPATCH(); }
-        L_0x9d: case 0x9d: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v > 0) JMP(o); DISPATCH(); }
-        L_0x9e: case 0x9e: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v <= 0) JMP(o); DISPATCH(); }
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+#define NJ_INT_JUMP(o) do {                                            \
+        JMP(o);                                                        \
+        if ((o) < 0 && pc == op_pc + (nj_u4)(nj_s4)(o)) goto L_loop_edge; \
+    } while (0)
+#else
+#define NJ_INT_JUMP(o) JMP(o)
+#endif
+        L_0x99: case 0x99: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v == 0) NJ_INT_JUMP(o); DISPATCH(); }
+        L_0x9a: case 0x9a: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v != 0) NJ_INT_JUMP(o); DISPATCH(); }
+        L_0x9b: case 0x9b: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v < 0) NJ_INT_JUMP(o); DISPATCH(); }
+        L_0x9c: case 0x9c: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v >= 0) NJ_INT_JUMP(o); DISPATCH(); }
+        L_0x9d: case 0x9d: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v > 0) NJ_INT_JUMP(o); DISPATCH(); }
+        L_0x9e: case 0x9e: { nj_s4 v = (--sp)->i; nj_s2 o = S2(); if (v <= 0) NJ_INT_JUMP(o); DISPATCH(); }
         L_0x9f: case 0x9f: case 0xa0: case 0xa1:
         case 0xa2: case 0xa3: case 0xa4: {
             nj_s4 b = (--sp)->i, a = (--sp)->i;
@@ -2631,8 +2693,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             case 0xa3: take = (a >  b); break;
             default:   take = (a <= b); break;
             }
-            if (take) JMP(o);
+            if (take) NJ_INT_JUMP(o);
             DISPATCH(); }
+#undef NJ_INT_JUMP
         L_0xa5: case 0xa5: {                                       /* if_acmpeq */
             nj_ref b = (--sp)->r;
             nj_ref a = (--sp)->r;
@@ -2645,7 +2708,34 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             nj_s2 o = S2();
             if (a != b) JMP(o);
             DISPATCH(); }
-        L_0xa7: case 0xa7: { nj_s2 o = S2(); JMP(o); DISPATCH(); }  /* goto */
+        L_0xa7: case 0xa7: {                                    /* goto */
+            nj_s2 o = S2();
+            JMP(o);
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+            if (pc != op_pc + (nj_u4)(nj_s4)o) DISPATCH();
+L_loop_edge:
+            if (sp == stack && pc < op_pc && op_pc - pc <= LOOP_BYTES &&
+#if NJ_ENABLE_ENGINE
+                !vm->engine &&
+#endif
+                quantum > LOOP_LIMIT + 1u
+#if NJ_ENABLE_DEBUG
+                && !vm->trace
+#endif
+            ) {
+                if (loop_method != m || loop_pc != pc) {
+                    loop_method = m;
+                    loop_pc = pc;
+                    visits = 0u;
+                }
+                if ((++visits & 63u) == 4u) {
+                    nj_u4 ran = nj_run_loop(vm, fr, op_pc, &pc, quantum - 1u);
+                    quantum -= ran;
+                    insns_ += ran;
+                }
+            }
+#endif
+            DISPATCH(); }
         L_0xa8: case 0xa8: {                                        /* jsr */
             nj_s2 o = S2();
             sp->i = (nj_s4)pc;
@@ -2757,12 +2847,39 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         /* ================= fields ================= */
         L_0xb2: case 0xb2: case 0xb4: {                    /* getstatic / getfield */
             nj_u2 idx = U2();
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+            if (op == 0xb4u) {
+                interp_int_field *site = &int_fields[idx & 7u];
+                if (site->offset && site->index == idx && site->owner == m->owner) {
+                    nj_ref o = sp[-1].r;
+                    if (!o) THROW("java/lang/NullPointerException", NULL);
+                    if (!nj_heap_owns_object_fast(vm, o))
+                        THROW("java/lang/VerifyError", "getfield receiver is not an object reference");
+                    sp[-1].i = *(const nj_s4 *)((const nj_u1 *)o + site->offset);
+                    vm->cp_cache_hits++;
+                    DISPATCH();
+                }
+            }
+#endif
             NJ_GETFIELD_BODY(idx, (op == 0xb2u));
             DISPATCH(); }
         case 0xb3: case 0xb5: {                            /* putstatic / putfield */
             nj_u2 idx = U2();
             nj_cpentry *e = NULL;
             nj_field *f;
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+            interp_int_field *site = &int_fields[idx & 7u];
+            if (op == 0xb5u && site->offset && site->index == idx && site->owner == m->owner) {
+                nj_s4 v = (--sp)->i;
+                nj_ref o = (--sp)->r;
+                if (!o) THROW("java/lang/NullPointerException", NULL);
+                if (!nj_heap_owns_object_fast(vm, o))
+                    THROW("java/lang/VerifyError", "putfield receiver is not an object reference");
+                *(nj_s4 *)((nj_u1 *)o + site->offset) = v;
+                vm->cp_cache_hits++;
+                DISPATCH();
+            }
+#endif
             e = nj_cp_hit(vm, m->owner, idx);
             if ((!e && (nj_cp_resolve(vm, m->owner, idx, &e) != NJ_OK || !e))
                 || !e->target) {
@@ -2858,6 +2975,13 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                         THROW("java/lang/VerifyError",
                               "putfield receiver is not an object reference");
                 }
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+                /* Populate on writes: frequently updated counters benefit
+                 * without evicting hot entries for read-only fields. */
+                if (o && f->ptype == NJ_PT_INT && e->kind == NJ_LINK_FIELD_INST &&
+                    !(f->flags & NJ_ACC_STATIC))
+                    *site = (interp_int_field){ m->owner, idx, f->offset };
+#endif
                 nj_field_write_int_fast(vm, o, f, v);
                 break; }
             }

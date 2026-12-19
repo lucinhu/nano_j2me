@@ -60,7 +60,7 @@ typedef struct test_frame {
 
 static const char *test_name;
 static unsigned assertions, compiled, executed, seen_m, seen_f, seen_d, seen_c;
-static unsigned seen_cli, seen_caddi;
+static unsigned seen_cli, seen_caddi, seen_clw, seen_csw;
 /* NULL means "no VM": field and array opcodes have no operands to resolve and
  * must be declined, exactly like a host-side encoder check. Field/array tests
  * install a minimal fake VM with a resolved CP cache. */
@@ -165,6 +165,8 @@ static void inspect(const nj_u1 *code, size_t length)
             CHECK(NJ_JIT_RV32_C);
             CHECK(half != 0 && half != 0xffffu);
             ++seen_c;
+            if ((half & 0xe003u) == 0x4000u) ++seen_clw;
+            if ((half & 0xe003u) == 0xc000u) ++seen_csw;
             if ((half & 0xe003u) == 0x4001u) ++seen_cli;
             if ((half & 0xe003u) == 0x0001u) ++seen_caddi;
             last_return = half == 0x8082u; /* c.jr ra */
@@ -266,7 +268,7 @@ static void expect_success(nj_u4 word, const nj_jit_block *block,
     CHECK(!result_is_fault(word));
     CHECK(result_exit(word) == 0u);
     CHECK(result_completed(word) == completed);
-    CHECK(block->exits[0].pc_off == block->next_pc);
+    CHECK(block->exits[0].pc_off >= 0 && (nj_u4)block->exits[0].pc_off == block->next_pc);
     CHECK(block->exits[0].sp_delta == block->stack_delta);
 }
 #endif
@@ -3377,7 +3379,7 @@ int main(int argc, char **argv)
     CHECK(!NJ_JIT_RV32_M || seen_m);
     CHECK(!NJ_JIT_RV32_F || seen_f);
     CHECK(!NJ_JIT_RV32_D || !NJ_ENABLE_LONG || seen_d);
-    CHECK(!NJ_JIT_RV32_C || (seen_c && seen_cli && seen_caddi));
+    CHECK(!NJ_JIT_RV32_C || (seen_c && seen_cli && seen_caddi && seen_clw && seen_csw));
 #if EXECUTE_RV32
     CHECK(executed > 0);
     CHECK(munmap(exec_page, exec_size) == 0);

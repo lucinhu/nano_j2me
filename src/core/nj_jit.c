@@ -410,7 +410,7 @@ static nj_u2 *jit_map_for(struct nj_jit *jit, const nj_method *m)
     }
     slot->usage = ++jit->usage_tick;
     slot->pcs = (nj_u2)((m->code_len > 0xffffu) ? 0u : m->code_len);
-    if (slot->pcs == 0u || (nj_u4)slot->pcs > (nj_u4)JIT_ARENA_CELLS) {
+    if (slot->pcs == 0u || m->code_len > (nj_u4)JIT_ARENA_CELLS) {
         /* Too large to map: this method stays interpreted permanently. */
         slot->off = 0xffffffffu;
         slot->pcs = 0u;

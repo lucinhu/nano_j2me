@@ -6,7 +6,7 @@
  *     nj_u4 block(nj_value *incoming_sp, nj_value *locals, nj_u4 budget)
  * and uses only a0/a1/a2/a3 (the argument registers; a1 is untouched, a0
  * carries the result word, a2 the loop admission limit and a3 the completed-
- * bytecode counter), t0/t1/t2/t3/t4/t5 and ft0/ft1.
+ * bytecode counter), a4/a5 as scratch, t2/t3/t4/t5 and ft0/ft1.
  * It never changes the native stack, a callee-saved register, or a Java frame.
  *
  * It returns
@@ -33,7 +33,9 @@
 #if NJ_ENABLE_JIT
 
 enum {
-    RV_ZERO = 0, RV_RA = 1, RV_T0 = 5, RV_T1 = 6, RV_T2 = 7,
+    /* Both scratch words and both frame bases fit the RVC x8..x15 bank.
+     * a4/a5 are caller-saved and unused by this three-argument leaf ABI. */
+    RV_ZERO = 0, RV_RA = 1, RV_T0 = 14, RV_T1 = 15, RV_T2 = 7,
     RV_SP_ARG = 10, RV_LOCALS_ARG = 11, RV_A2 = 12, RV_A3 = 13,
     RV_T3 = 28, RV_T4 = 29, RV_T5 = 30,
     RV_FT0 = 0, RV_FT1 = 1,
@@ -295,6 +297,21 @@ static void rv_r(rv_writer *w, unsigned opcode, unsigned funct7,
 #endif
 }
 
+#if NJ_JIT_RV32_C
+/* C.LW and C.SW share uimm[5:3|2|6]. Leave negative stack offsets,
+ * unaligned fields, FP accesses and larger locals to the full encoder. */
+static int rv_compact_word(rv_writer *w, unsigned store, unsigned reg,
+                           unsigned base, int offset)
+{
+    unsigned u = (unsigned)offset;
+    if (reg - 8u >= 8u || base - 8u >= 8u || u > 124u || (u & 3u)) return 0;
+    rv_u16(w, (nj_u2)((store ? 0xc000u : 0x4000u) | ((u & 56u) << 7) |
+                      ((base - 8u) << 7) | ((u & 4u) << 4) |
+                      ((u & 64u) >> 1) | ((reg - 8u) << 2)));
+    return 1;
+}
+#endif
+
 static void rv_i(rv_writer *w, unsigned opcode, unsigned funct3,
                  unsigned rd, unsigned rs1, int immediate)
 {
@@ -302,6 +319,10 @@ static void rv_i(rv_writer *w, unsigned opcode, unsigned funct3,
         w->failed = 1;
         return;
     }
+#if NJ_JIT_RV32_C
+    if (!(opcode == 0x03u && funct3 == 2u &&
+          rv_compact_word(w, 0u, rd, rs1, immediate)))
+#endif
     rv_u32(w, (((nj_u4)immediate & 0xfffu) << 20) |
            ((nj_u4)rs1 << 15) | ((nj_u4)funct3 << 12) |
            ((nj_u4)rd << 7) | (nj_u4)opcode);
@@ -400,6 +421,10 @@ static void rv_store_op(rv_writer *w, unsigned opcode, unsigned funct3,
         return;
     }
     imm = (nj_u4)offset & 0xfffu;
+#if NJ_JIT_RV32_C
+    if (!(opcode == 0x23u && funct3 == 2u &&
+          rv_compact_word(w, 1u, rs, base, offset)))
+#endif
     rv_u32(w, ((imm >> 5) << 25) | ((nj_u4)rs << 20) |
            ((nj_u4)base << 15) | ((nj_u4)funct3 << 12) |
            ((imm & 31u) << 7) | (nj_u4)opcode);

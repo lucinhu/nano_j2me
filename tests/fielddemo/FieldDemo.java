@@ -48,7 +48,88 @@ class FieldChild extends FieldParent {
     }
 }
 
+/* These two methods use the same CP indices under javac, but different
+ * numeric constants and instance layouts. Alternate calls in one interpreter
+ * activation and check the guard slot outside the methods as well. */
+class FieldCounterA {
+    int value;
+    int step() { return value += 100003; }
+}
+
+class FieldCounterB {
+    int guard, value;
+    int step() { return value += 200003; }
+}
+
+/* Exercise local aliasing, guarded array operations and side exits. */
+class LoopChecks {
+    static int narrow(int n) {
+        short[] samples = new short[32];
+        char[] pixels = new char[32];
+        int sum = 0, i = 0;
+        do {
+            int j = i & 31;
+            samples[j] = (short)(i * 37393);
+            pixels[j] = (char)-samples[j];
+            sum += samples[j] * 3 + pixels[j] % 157;
+            ++i;
+        } while (i < n);
+        return sum;
+    }
+
+    static int switchRow(int[] a, int[] b) {
+        int[] current = a;
+        int sum = 0;
+        try {
+            for (int i = 0; i < 64; ++i) {
+                if (i == 19) current = b;
+                sum += i;
+                current[i] = sum;
+            }
+        } catch (ArrayIndexOutOfBoundsException ex) {
+            return sum + a[18] + b[20];
+        }
+        return -1;
+    }
+
+    static int divide(int numerator, int denominator) {
+        int total = 0, i = 35;
+        try {
+            do {
+                total ^= numerator / denominator;
+                total += numerator % denominator;
+                ++denominator;
+                --i;
+            } while (i != 0);
+        } catch (ArithmeticException ex) {
+            return total ^ i;
+        }
+        return 0;
+    }
+
+    static String check() {
+        return narrow(9000) + "/" + switchRow(new int[64], new int[21])
+               + "/" + divide(0x80000000, -17);
+    }
+}
+
 public class FieldDemo extends MIDlet {
+    /* A failed store must preserve earlier statements. Replaying the
+     * preceding addition, or dropping the partial sum, changes the result. */
+    static int fill(int[] values) {
+        int sum = 0;
+        try {
+            for (int i = 0; i < 128; ++i) {
+                if ((i & 1) == 0) sum += i;
+                else sum -= i;
+                values[i] = sum;
+            }
+        } catch (ArrayIndexOutOfBoundsException ex) {
+            return -sum;
+        }
+        return sum;
+    }
+
     public void startApp()
     {
         String before = FieldChild.peek();
@@ -62,6 +143,22 @@ public class FieldDemo extends MIDlet {
 
         System.out.println("FIELD before=" + before + " after=" + after
                            + " grown=" + grown);
+
+        FieldCounterA a = new FieldCounterA();
+        FieldCounterB b = new FieldCounterB();
+        b.guard = 97;
+        for (int i = 0; i < 5; ++i) {
+            a.step();
+            b.step();
+        }
+        System.out.println("COUNTERS a=" + a.value + " b=" + b.value + " guard=" + b.guard);
+
+        int[] shortArray = new int[17];
+        int[] fullArray = new int[128];
+        System.out.println("LOOP short=" + fill(shortArray) + "/" + shortArray[16]
+                           + " full=" + fill(fullArray) + "/" + fullArray[127]);
+
+        System.out.println("LOOP_CHECKS " + LoopChecks.check());
 
         Form f = new Form("FieldDemo");
         f.append("static field");

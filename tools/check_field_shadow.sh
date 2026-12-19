@@ -47,6 +47,24 @@ case "$out" in
 esac
 
 case "$out" in
+    *"COUNTERS a=500015 b=1000015 guard=97"*)
+        say 0 "constant and instance caches distinguish caller classes" ;;
+    *) say 1 "counter values or adjacent field changed unexpectedly" ;;
+esac
+
+case "$out" in
+    *"LOOP short=9/8 full=-64/-64"*)
+        say 0 "loop exits and array exceptions preserve completed stores" ;;
+    *) say 1 "loop lost or replayed operations at a branch or fault" ;;
+esac
+
+case "$out" in
+    *"LOOP_CHECKS 574396/612/-1071632488"*)
+        say 0 "narrow arrays, conditional loops, changed receivers and arithmetic faults" ;;
+    *) say 1 "loop results disagree with the reference JVM" ;;
+esac
+
+case "$out" in
     *"NullPointerException"*) say 1 "a null receiver was dereferenced" ;;
     *) say 0 "no null receiver was dereferenced" ;;
 esac
