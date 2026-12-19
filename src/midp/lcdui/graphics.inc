@@ -2,16 +2,9 @@
 /* Graphics                                                            */
 /* ================================================================== */
 /*
- * A Java Graphics is the *serialised* form of an nj_gfx.  Every native below
- * follows the same three steps:
- *
- *   1. nj_gfx_load()  : build an nj_gfx on the C stack from the Java fields
- *   2. call exactly one nj_gfx_* primitive
- *   3. nj_gfx_store() : write the mutated fields back
- *
- * Nothing is cached between calls because the Java object is the single source
- * of truth: it survives a GC (which may move nothing today but is allowed to),
- * it can be handed to another thread, and it needs no teardown.
+ * Java owns the Graphics state. Draws read it on demand, and setters
+ * write back only the fields they change. No borrowed pointer survives
+ * a call, a collection or a change of thread.
  */
 #define G_CLS NJ_C_GRAPHICS
 
@@ -64,8 +57,10 @@ static inline nj_ref gfx_hot_r(nj_ref o, nj_u4 isz, const nj_field *f)
  * Load the Java state into `g`.  `surf_scratch` must outlive the call; it
  * receives the target Image's pixels when the Graphics is bound to one.
  */
-static int gfx_load_ex(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch,
-                       int need_font)
+enum gfx_load_mode { GFX_DRAW, GFX_TEXT, GFX_CLIP, GFX_REPLACE_CLIP };
+
+static int gfx_load_state(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch,
+                          enum gfx_load_mode mode)
 {
     nj_ref target;
     nj_surface *s;
@@ -96,21 +91,24 @@ static int gfx_load_ex(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scra
     if (!s) {
         return 0;
     }
-    /*
-     * Every Graphics method - draw and query alike - comes through here, so
-     * this is the one place a call count can be taken without touching the
-     * pixel path.  A frame that was painted but is empty shows up as
-     * paints rising while this does not.
-     */
     vm->gfx_calls++;
-    nj_midp_gfx_init_ex(vm, g, s, need_font);
-    if (vm->port) {
-        g->fill_rect = vm->port->gfx_fill_rect;
-        g->fill_ud = vm->port->ud;
+    /* Clip and origin changes use the same target validation and M3G
+     * ordering as draws, but only need geometry. setClip replaces the
+     * previous rectangle, so it need not reconstruct it first. */
+    if (mode == GFX_CLIP || mode == GFX_REPLACE_CLIP) {
+        g->surf = s;
+    } else {
+        nj_midp_gfx_init_ex(vm, g, s, mode == GFX_TEXT);
+        if (vm->port) {
+            g->fill_rect = vm->port->gfx_fill_rect;
+            g->fill_ud = vm->port->ud;
+        }
     }
 
     g->translate_x = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_TX, G_CLS, F_G_TX, D_INT));
     g->translate_y = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_TY, G_CLS, F_G_TY, D_INT));
+
+    if (mode == GFX_REPLACE_CLIP) return 1;
 
     cx = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_CX, G_CLS, F_G_CX, D_INT));
     cy = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_CY, G_CLS, F_G_CY, D_INT));
@@ -132,11 +130,12 @@ static int gfx_load_ex(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scra
      * between setClip() and every following draw.
      */
     nj_gfx_set_clip(g, cx, cy, cw, ch);
+    if (mode == GFX_CLIP) return 1;
 
     nj_gfx_set_color(g, (nj_u4)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT)));
     g->blend = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_BLEND, G_CLS, F_G_BLEND, D_INT));
     g->stroke = (int)gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_STROKE, G_CLS, F_G_STROKE, D_INT));
-    if (need_font) {
+    if (mode == GFX_TEXT) {
         g->font = nj_midp_font_for(vm, gfx_hot_r(g_obj, isz, GFX_FLD(vm, NJ_HF_G_FONT, G_CLS, F_G_FONT, D_FONT)));
     }
     if (gfx_hot_i(g_obj, isz, GFX_FLD(vm, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT)) != 0) {
@@ -146,43 +145,23 @@ static int gfx_load_ex(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scra
     return 1;
 }
 
-static int gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *surf_scratch)
+static int gfx_load_ex(nj_vm *vm, nj_ref obj, nj_gfx *g, nj_surface *sc, int need_font)
 {
-    return gfx_load_ex(vm, g_obj, g, surf_scratch, 1);
+    return gfx_load_state(vm, obj, g, sc, need_font ? GFX_TEXT : GFX_DRAW);
 }
 
-/* Write the mutated nj_gfx state back into the Java object. */
-static void gfx_store(nj_vm *vm, nj_ref g_obj, const nj_gfx *g)
+static int gfx_load(nj_vm *vm, nj_ref obj, nj_gfx *g, nj_surface *sc)
 {
-    nj_field *f;
+    return gfx_load_state(vm, obj, g, sc, GFX_TEXT);
+}
 
-    if (!vm || !g_obj || !g) {
-        return;
-    }
-    f = nj_hot_field(vm, NJ_HF_G_TX, G_CLS, F_G_TX, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->translate_x); }
-    f = nj_hot_field(vm, NJ_HF_G_TY, G_CLS, F_G_TY, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->translate_y); }
-    /* The clip is kept in *user* space, so getClipX() reports what the caller
-     * set even after a translate(). */
-    f = nj_hot_field(vm, NJ_HF_G_CX, G_CLS, F_G_CX, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->clip_x - g->translate_x); }
-    f = nj_hot_field(vm, NJ_HF_G_CY, G_CLS, F_G_CY, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->clip_y - g->translate_y); }
-    f = nj_hot_field(vm, NJ_HF_G_CW, G_CLS, F_G_CW, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->clip_w); }
-    f = nj_hot_field(vm, NJ_HF_G_CH, G_CLS, F_G_CH, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->clip_h); }
-    f = nj_hot_field(vm, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, (nj_s4)g->color); }
-    f = nj_hot_field(vm, NJ_HF_G_BLEND, G_CLS, F_G_BLEND, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->blend); }
-    f = nj_hot_field(vm, NJ_HF_G_STROKE, G_CLS, F_G_STROKE, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->stroke); }
-    f = nj_hot_field(vm, NJ_HF_G_XOR, G_CLS, F_G_XOR, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, g->use_xor ? 1 : 0); }
-    f = nj_hot_field(vm, NJ_HF_G_XORC, G_CLS, F_G_XORC, D_INT);
-    if (f) { nj_field_write_int(vm, g_obj, f, (nj_s4)g->xor_color); }
+static void gfx_store_clip(nj_vm *vm, nj_ref obj, const nj_gfx *g)
+{
+    /* User coordinates are relative to the current translation. */
+    fput_hot(vm, obj, NJ_HF_G_CX, G_CLS, F_G_CX, D_INT, g->clip_x - g->translate_x);
+    fput_hot(vm, obj, NJ_HF_G_CY, G_CLS, F_G_CY, D_INT, g->clip_y - g->translate_y);
+    fput_hot(vm, obj, NJ_HF_G_CW, G_CLS, F_G_CW, D_INT, g->clip_w);
+    fput_hot(vm, obj, NJ_HF_G_CH, G_CLS, F_G_CH, D_INT, g->clip_h);
 }
 
 /*
@@ -203,7 +182,7 @@ int nj_midp_gfx_triangle(nj_vm *vm, nj_ref g_obj,
     }
     nj_gfx_set_color(&g, argb | 0xFF000000u);
     nj_gfx_triangle(&g, x1, y1, x2, y2, x3, y3, 1);
-    gfx_store(vm, g_obj, &g);
+    fput_hot(vm, g_obj, NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT, (nj_s4)g.color);
     return 1;
 }
 
@@ -409,11 +388,13 @@ NJFN(g_translate)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
+    if (!gfx_load_state(vm, self, &g, &sc, GFX_CLIP)) {
         return NJ_ERR;
     }
     nj_gfx_translate(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1));
-    gfx_store(vm, self, &g);
+    fput_hot(vm, self, NJ_HF_G_TX, G_CLS, F_G_TX, D_INT, g.translate_x);
+    fput_hot(vm, self, NJ_HF_G_TY, G_CLS, F_G_TY, D_INT, g.translate_y);
+    gfx_store_clip(vm, self, &g);
     return NJ_OK;
 }
 
@@ -447,12 +428,12 @@ NJFN(g_setClip)
      * once per frame (~1600 lines between them), and the throw aborted paint().
      * nj_gfx_set_clip() already turns a non-positive size into an empty clip.
      */
-    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
+    if (!gfx_load_state(vm, self, &g, &sc, GFX_REPLACE_CLIP)) {
         return NJ_ERR;
     }
     /* User space in, user space stored: nj_gfx_set_clip() does the offset. */
     nj_gfx_set_clip(&g, (int)x, (int)y, (int)w, (int)h);
-    gfx_store(vm, self, &g);
+    gfx_store_clip(vm, self, &g);
     return NJ_OK;
 }
 
@@ -462,12 +443,12 @@ NJFN(g_clipRect)
     nj_gfx g;
     nj_surface sc;
 
-    if (!gfx_load_ex(vm, self, &g, &sc, 0)) {
+    if (!gfx_load_state(vm, self, &g, &sc, GFX_CLIP)) {
         return NJ_ERR;
     }
     nj_gfx_clip_rect(&g, NJ_ARG_INT(args, 0), NJ_ARG_INT(args, 1),
                      NJ_ARG_INT(args, 2), NJ_ARG_INT(args, 3));
-    gfx_store(vm, self, &g);
+    gfx_store_clip(vm, self, &g);
     return NJ_OK;
 }
 
@@ -525,28 +506,28 @@ NJFN(g_getDisplayColor)
 
 NJFN(g_getRedComponent)
 {
-    ret->i = (nj_s4)(((nj_u4)fget(vm, NJ_THIS(args), G_CLS, F_G_COLOR, D_INT)
+    ret->i = (nj_s4)(((nj_u4)fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT)
                       >> 16) & 0xFFu);
     return NJ_OK;
 }
 
 NJFN(g_getGreenComponent)
 {
-    ret->i = (nj_s4)(((nj_u4)fget(vm, NJ_THIS(args), G_CLS, F_G_COLOR, D_INT)
+    ret->i = (nj_s4)(((nj_u4)fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT)
                       >> 8) & 0xFFu);
     return NJ_OK;
 }
 
 NJFN(g_getBlueComponent)
 {
-    ret->i = (nj_s4)((nj_u4)fget(vm, NJ_THIS(args), G_CLS, F_G_COLOR, D_INT)
+    ret->i = (nj_s4)((nj_u4)fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT)
                      & 0xFFu);
     return NJ_OK;
 }
 
 NJFN(g_getAlphaComponent)
 {
-    ret->i = (nj_s4)(((nj_u4)fget(vm, NJ_THIS(args), G_CLS, F_G_COLOR, D_INT)
+    ret->i = (nj_s4)(((nj_u4)fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT)
                       >> 24) & 0xFFu);
     return NJ_OK;
 }

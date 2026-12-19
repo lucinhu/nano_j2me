@@ -15,17 +15,8 @@
 
 NJFN(dg_setARGBColor)
 {
-    nj_ref self = NJ_THIS(args);
-    nj_gfx g;
-    nj_surface sc;
-
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    /* Nokia explicitly defines zero alpha as transparent, including subsequent
-     * MIDP drawing. Graphics.setColor/setGrayScale restore opaque alpha. */
-    nj_gfx_set_color(&g, (nj_u4)NJ_ARG_INT(args, 0));
-    gfx_store(vm, self, &g);
+    /* Zero alpha is transparent, including subsequent MIDP drawing. */
+    fput_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT, NJ_ARG_INT(args, 0));
     return NJ_OK;
 }
 
@@ -718,13 +709,7 @@ NJFN(dg_getPixelsBytes)
  */
 NJFN(dg_getAlphaComponent)
 {
-    nj_ref self = NJ_THIS(args);
-    nj_gfx g;
-    nj_surface sc;
-
-    if (!gfx_load(vm, self, &g, &sc)) {
-        return NJ_ERR;
-    }
-    ret->i = (nj_s4)((nj_gfx_get_color(&g) >> 24) & 0xFFu);
+    nj_u4 color = (nj_u4)fget_hot(vm, NJ_THIS(args), NJ_HF_G_COLOR, G_CLS, F_G_COLOR, D_INT);
+    ret->i = (nj_s4)(color >> 24);
     return NJ_OK;
 }

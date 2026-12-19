@@ -163,6 +163,13 @@ for path in files:
         GLOBAL_MACROS.setdefault(m.group(1),
                                  "".join(re.findall(r'"([^"]*)"', m.group(2))))
     units.append(Unit(path, text))
+    if path.name == "nj_lib_m3g.c":
+        # The slots are declared in the VM but the NJ_C_* names have the
+        # meanings of the M3G translation unit, not the vendor modules.
+        fields = path.parent.parent / "core" / "nj_render_fields.def"
+        render = Unit(fields, fields.read_text())
+        render.str_macro.update(units[-1].str_macro)
+        units.append(render)
 
 ROWS = {}
 TABLES = {}
@@ -188,7 +195,7 @@ def fields_of(cls, seen=None):
 problems, unknown = [], {}
 count = 0
 pat = re.compile(
-    r'(?P<macro>NJ_FS?|nj_field_lookup)\s*\(\s*[^,\n]{1,160},\s*'
+    r'(?P<macro>NJ_FS?|nj_field_lookup|NJ_RENDER_FIELD)\s*\(\s*[^,\n]{1,160},\s*'
     r'([^,\n]{1,160}),\s*([^,\n]{1,160}),\s*([^,\n]{1,160})')
 for u in units:
     for m in pat.finditer(u.text):
@@ -199,7 +206,7 @@ for u in units:
         cls = u.eval(m.group(2))
         fdesc = u.eval(m.group(4))
         macro = m.group("macro")
-        if macro == "NJ_F":
+        if macro in ("NJ_F", "NJ_RENDER_FIELD"):
             want_static = False
         elif macro == "NJ_FS":
             want_static = True
@@ -208,6 +215,9 @@ for u in units:
             want_static = True if tail.lstrip().startswith(", 1") else False
         line = u.text[:m.start()].count("\n") + 1
         if cls not in ROWS:
+            if macro == "NJ_RENDER_FIELD":
+                problems.append((u.path, line, cls, fname, fdesc, "unknown render class"))
+                continue
             unknown[cls] = unknown.get(cls, 0) + 1
             continue
         fs = fields_of(cls)

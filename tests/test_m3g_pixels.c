@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <string.h>
 
 static nj_u4 state = 918273u;
 static nj_u4 rnd(void)
@@ -64,6 +65,20 @@ static int check_repeat(void)
             int n = sizes[j];
             if (sw_repeat_coord(probes[i], n) != (int)(f*n)) return 0;
         }
+    }
+    /* Compare the RV32F floor conversion with the portable definition.
+     * Check binary32 rounding before scaling, especially for negative
+     * values close to a seam. Leave the other samplers' seed unchanged. */
+    nj_u4 seed = 1234567u;
+    for (unsigned i = 0; i < 200000u; ++i) {
+        float s, fraction;
+        int size = (int)(i % 32768u) + 1;
+        seed = seed * 1664525u + 1013904223u;
+        memcpy(&s, &seed, sizeof(s));
+        fraction = isfinite(s) ? s - floorf(s) : 0.f;
+        if (fraction >= 1.f) fraction = 0x1.fffffep-1f;
+        if (sw_repeat_unit(s) != fraction ||
+            sw_repeat_coord(s, size) != (int)(fraction * (float)size)) return 0;
     }
     return sw_clamp_unit(NAN) == 0.f && sw_clamp_unit(INFINITY) == 1.f &&
            sw_clamp_unit(-INFINITY) == 0.f;

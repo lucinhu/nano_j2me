@@ -439,9 +439,14 @@ typedef struct nj_codec_reg {
  * about 8 million name walks in one 900-frame 3D title.  These slots memoise
  * the resolved nj_field pointer per VM; the lookup itself is unchanged, only
  * its repetition is removed.  Set NJ_ENABLE_HOT_FIELDS=0 to restore the
- * per-call lookup for targets where the 64 bytes per VM matter more.  The
+ * per-call lookup for targets where the extra pointers per VM matter more.  The
  * slot numbers exist in either mode so the natives need no #if. */
 enum {
+#if NJ_ENABLE_M3G
+#define NJ_RENDER_FIELD(id, cls, name, desc) NJ_HF_M3G_##id,
+#include "nj_render_fields.def"
+#undef NJ_RENDER_FIELD
+#endif
     NJ_HF_BAIS_BUF,     /* java/io/ByteArrayInputStream.buf   [B */
     NJ_HF_BAIS_POS,     /* java/io/ByteArrayInputStream.pos   I  */
     NJ_HF_BAIS_COUNT,   /* java/io/ByteArrayInputStream.count I  */
@@ -1225,24 +1230,24 @@ static inline nj_status nj_class_init_lazy(nj_vm *vm, nj_class *c)
  */
 void nj_frame_pop(nj_vm *vm, nj_thread *th);
 
-#if NJ_ENABLE_HOT_FIELDS
 /* Resolve a hot field once per VM.  The returned pointer is identical to what
  * nj_field_lookup() would return; a failed lookup is retried on the next call
  * rather than cached, so a class that was not loadable yet still works. */
 static inline nj_field *nj_hot_field(nj_vm *vm, int slot, const char *cls,
                                      const char *name, const char *desc)
 {
+#if NJ_ENABLE_HOT_FIELDS
     nj_field *f = vm->hot_field[slot];
     if (!f) {
         f = nj_field_lookup(vm, cls, name, desc, 0);
         vm->hot_field[slot] = f;
     }
     return f;
-}
 #else
-#define nj_hot_field(vm, slot, cls, name, desc) \
-    nj_field_lookup((vm), (cls), (name), (desc), 0)
+    (void)slot;
+    return nj_field_lookup(vm, cls, name, desc, 0);
 #endif
+}
 
 static inline void nj_frame_pop_fast(nj_thread *th)
 {

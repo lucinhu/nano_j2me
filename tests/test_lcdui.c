@@ -717,6 +717,43 @@ static void test_drawrgb_views(nj_vm *vm)
     nj_root_release(vm, mark);
 }
 
+/* Coordinate setters must not change the paint or move the device clip.
+ * DirectGraphics and Graphics are views of the same Java object. */
+static void test_graphics_state(nj_vm *vm)
+{
+    int ok = 0;
+    nj_ref img = image_new(vm, 24, 16);
+    nj_ref g = call_ref(vm, img, NJ_C_IMAGE, "getGraphics", "()L" NJ_C_GRAPHICS ";",
+                        NULL, &ok);
+    nj_value a[4];
+    OK(g && ok);
+    if (!g) return;
+
+    a[0] = iref(0x00123456);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setARGBColor", "(I)V", a, NULL) == NJ_OK);
+    a[0] = iref(1);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setStrokeStyle", "(I)V", a, NULL) == NJ_OK);
+    a[0] = iref(-4); a[1] = iref(2);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "translate", "(II)V", a, NULL) == NJ_OK);
+    a[0] = iref(0); a[1] = iref(0); a[2] = iref(14); a[3] = iref(8);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setClip", "(IIII)V", a, NULL) == NJ_OK);
+    a[0] = iref(6); a[1] = iref(-2); a[2] = iref(20); a[3] = iref(6);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "clipRect", "(IIII)V", a, NULL) == NJ_OK);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getClipX", "()I", NULL, &ok) == 6 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getClipY", "()I", NULL, &ok) == 0 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getClipWidth", "()I", NULL, &ok) == 8 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getClipHeight", "()I", NULL, &ok) == 4 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getStrokeStyle", "()I", NULL, &ok) == 1 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getColor", "()I", NULL, &ok) == 0x123456 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getAlphaComponent", "()I", NULL, &ok) == 0 && ok);
+    a[0] = iref(0x7f234567);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setARGBColor", "(I)V", a, NULL) == NJ_OK);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getAlphaComponent", "()I", NULL, &ok) == 127 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getTranslateX", "()I", NULL, &ok) == -4 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getTranslateY", "()I", NULL, &ok) == 2 && ok);
+    OK(call_int(vm, g, NJ_C_GRAPHICS, "getClipWidth", "()I", NULL, &ok) == 8 && ok);
+}
+
 static void test_graphics(nj_vm *vm)
 {
     nj_ref img = image_new(vm, 24, 16);
@@ -4171,6 +4208,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_item_layout(vm);
     test_image(vm, png, png_alpha);
     test_drawrgb_views(vm);
+    test_graphics_state(vm);
     test_graphics(vm);
     test_font(vm);
     test_command(vm);

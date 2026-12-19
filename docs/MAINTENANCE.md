@@ -33,6 +33,8 @@
 | 命令、按键、触摸和内置界面绘制 | [命令](../src/midp/lcdui/commands.inc)、[事件分发](../src/midp/lcdui/input.inc)、[控件绘制](../src/midp/lcdui/widget_paint.inc) |
 | Item、输入与选择、Form 和 List | [基础控件](../src/midp/lcdui/items.inc)、[编辑控件](../src/midp/lcdui/editors.inc)、[界面容器](../src/midp/lcdui/screens.inc) |
 
+裁剪和坐标平移只读取目标、原点和必要的裁剪信息。[Graphics](../src/midp/lcdui/graphics.inc) 中的 `GFX_REPLACE_CLIP` 用于替换原裁剪框，`GFX_CLIP` 用于求交或平移。这两种模式只初始化几何字段，不能把返回值传给绘图函数。颜色、描边和异或状态保留在 Java 对象里。
+
 ## GameCanvas 地图闪烁
 
 游戏可以在 `setCurrent()` 后立即提交第一帧，并在系统处理首次显示请求前开始画下一帧。[显示调度](../src/midp/lcdui/display.inc)用 `NJ_MIDP_REPAINT_SHOW` 区分系统的首次显示与游戏主动调用的 `repaint()`。如果首次显示前已经 `flushGraphics()`，仍要递送可见性回调，并保留已提交的像素。局部提交只能改变指定区域。
@@ -49,6 +51,12 @@ ctest --test-dir build-check -R '^(test_gamecanvas_flush|check_robinson_map)$' -
 ```
 
 回放检查第 730 到 1900 帧。它合并相邻重复画面，按地图每步 8 像素的位移对齐地形，在三张连续画面的重叠区域中检查只出现在中间一张的变化。连通区域达到 500 像素会报错。检查还要求有足够的画面变化和四向移动，避免停在剧情页时误报通过。细小闪烁和物理 LCD 扫描时序仍需结合设备观察。
+
+## M3G 绘制字段
+
+[字段清单](../src/core/nj_render_fields.def)同时生成内部槽号和只读查找表。每台 VM 首次访问时通过 `m3g_fof` 解析字段，失败仍抛出原异常，成功后仅缓存字段描述符。每次绘制都从当前 Java 对象重新读取数值和引用。浮点字段按位读取。恢复快照时由 [nj_save.c](../src/core/nj_save.c) 清空所有热字段。
+
+启用 M3G 且启用热字段时，这 68 个槽在 32 位系统中额外占 272 字节。关闭任一功能就不占用这部分存储。修改清单后运行 `python3 tools/check_field_descs.py`，它会核对声明类型和静态标志。可以在另一构建目录使用 `-DNJ_ENABLE_HOT_FIELDS=0 -DNJ_M3G_FAST_PATHS=0`，分别给两个构建的 `test_m3g_targets` 传入不同的输出文件名，用 `cmp` 比较颜色和深度。
 
 ## 查找 M3G 绘制问题
 

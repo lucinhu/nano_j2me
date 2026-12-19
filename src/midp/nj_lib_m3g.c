@@ -11188,6 +11188,47 @@ M3G_F_GET(m3g_g3d_getDepthRangeFar, NJ_C_G3D, "_nj_drfar")
 /* The software pipeline shares private VM and M3G types with this unit. */
 #include "m3g/raster.inc"
 
+/* Per-draw state is mutable. Cache only the resolved field metadata
+ * in this VM, and read the Java value again for each draw. A failed
+ * lookup still raises the same InternalError and is retried next time. */
+static nj_field *m3g_resolve_field(nj_vm *vm, int slot)
+{
+    static const struct { const char *cls, *name, *desc; } fields[] = {
+#define NJ_RENDER_FIELD(id, cls, name, desc) [NJ_HF_M3G_##id] = { cls, name, desc },
+#include "nj_render_fields.def"
+#undef NJ_RENDER_FIELD
+    };
+    nj_field *f = m3g_fof(vm, fields[slot].cls, fields[slot].name, fields[slot].desc);
+#if NJ_ENABLE_HOT_FIELDS
+    vm->hot_field[slot] = f;
+#endif
+    return f;
+}
+
+static inline nj_field *m3g_field(nj_vm *vm, int slot)
+{
+#if NJ_ENABLE_HOT_FIELDS
+    nj_field *f = vm->hot_field[slot];
+    if (f) return f;
+#endif
+    return m3g_resolve_field(vm, slot);
+}
+
+static inline nj_ref m3g_ref(nj_vm *vm, nj_ref obj, int slot)
+{
+    const nj_field *f = m3g_field(vm, slot);
+    return f ? nj_field_read_ref_fast(vm, obj, f) : NULL;
+}
+
+static inline nj_s4 m3g_int(nj_vm *vm, nj_ref obj, int slot)
+{
+    const nj_field *f = m3g_field(vm, slot);
+    if (!f) return 0;
+    /* Match nj_iget: float values are exchanged as raw Java bits. */
+    if (f->ptype == NJ_PT_FLOAT) return (nj_s4)nj_field_read_bits32_fast(vm, obj, f);
+    return nj_field_read_int_fast(vm, obj, f);
+}
+
 /* Vertex arrays -> clipping and projection -> accelerator or software draw.
  * All stages share one translation unit and borrow data for one draw.
  * Keep native method registration in this file for the API audit. */

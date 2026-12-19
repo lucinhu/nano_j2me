@@ -101,13 +101,16 @@ static nj_u4 sw_span_repeat565(const m3g_span *p)
     nj_s4 *z = p->z + p->o;
     nj_u1 *dst = p->drow;
     float g = p->pg, s = p->ph, t = p->pk;
+    const float dg = p->dxg, ds = p->dxh, dt = p->dxk;
+    const int constant = p->depth_constant;
+    const nj_s4 depth = p->constant_key;
     m3g_z zi = p->zi;
     nj_u4 drawn = 0;
     int count = p->xr - p->xl + 1;
 
     for (int i = 0; i < count; ++i, dst += 2,
-         g += p->dxg, s += p->dxh, t += p->dxk) {
-        nj_s4 key = p->depth_constant ? p->constant_key : m3g_z_next(&zi, i);
+         g += dg, s += ds, t += dt) {
+        nj_s4 key = constant ? depth : m3g_z_next(&zi, i);
         if (key <= 0 || key < z[i]) continue;
         int x = sw_repeat_coord(s / g, w);
         int y = sw_repeat_coord(t / g, h);
@@ -115,11 +118,19 @@ static nj_u4 sw_span_repeat565(const m3g_span *p)
         nj_u4 a = rgba[3];
         if ((int)a < threshold) continue;
         if (write) z[i] = key;
-        nj_u4 c = (a << 24) | ((nj_u4)rgba[0] << 16) |
-                  ((nj_u4)rgba[1] << 8) | rgba[2];
-        if (a < 255u)
+        if (a == 255u) {
+            /* RGBA is byte-addressed and may be unaligned. Pack only the
+             * visible bits, without assembling an intermediate ARGB word. */
+            nj_u2 pixel = (nj_u2)(((rgba[0] & 0xf8u) << 8) |
+                                   ((rgba[1] & 0xfcu) << 3) | (rgba[2] >> 3));
+            memcpy(dst, &pixel, sizeof(pixel));
+        } else if (a) {
+            nj_u4 c = (a << 24) | ((nj_u4)rgba[0] << 16) |
+                      ((nj_u4)rgba[1] << 8) | rgba[2];
             c = sw_blend_alpha_argb(c, m3g_pixel_read(dst, NJ_PIXFMT_RGB565));
-        m3g_pixel_write(dst, NJ_PIXFMT_RGB565, c);
+            m3g_pixel_write(dst, NJ_PIXFMT_RGB565, c);
+        }
+        /* An accepted zero-alpha fragment still participates in depth. */
         drawn = 1;
     }
     return drawn;

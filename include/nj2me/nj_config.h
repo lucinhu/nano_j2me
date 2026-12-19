@@ -858,11 +858,9 @@
 #  define NJ_MASCOT_FAST_FIELDS 1
 #endif
 
-/* Memoise the few field pointers that the hot Midp natives resolve on every
- * element of bulk I/O or every text line (ByteArray{Input,Output}Stream and
- * Font).  Costs 64 bytes per VM, no allocation and no writable globals; the
- * resolved pointers are identical to what nj_field_lookup() returns.  Set 0
- * to restore the per-call name lookup (the pre-cache behaviour). */
+/* Memoise frequently used MIDP and M3G field descriptors in each VM.
+ * Size is NJ_HF_COUNT pointers, including 68 extra slots with M3G enabled.
+ * Set to 0 to resolve by name on each access. */
 #ifndef NJ_ENABLE_HOT_FIELDS
 #  define NJ_ENABLE_HOT_FIELDS 1
 #endif

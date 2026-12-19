@@ -56,10 +56,22 @@ static inline int sw_nearest_coord(float s, int size)
  * Avoid converting either case to an out-of-range signed integer. */
 static inline float sw_repeat_unit(float s)
 {
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    /* The F extension can round down directly. Clamp infinities and NaNs
+     * to integral tile boundaries before converting. fmin.s/fmax.s return
+     * the numeric operand when exactly one operand is NaN. */
+    nj_s4 tile;
+    float bounded, f;
+    __asm__("fmin.s %0, %1, %2" : "=f"(bounded) : "f"(s), "f"(8388608.f));
+    __asm__("fmax.s %0, %1, %2" : "=f"(bounded) : "f"(bounded), "f"(-8388608.f));
+    __asm__("fcvt.w.s %0, %1, rdn" : "=r"(tile) : "f"(bounded));
+    f = bounded - (float)tile;
+#else
     if (s >= 0.f && s < 1.f) return s;
     if (!(s > -8388608.f && s < 8388608.f)) return 0.f;
     float f = s - (float)(nj_s4)s;
     if (f < 0.f) f += 1.f;
+#endif
     /* A tiny negative fraction may round to exactly one. Keep the
      * last texel even on large textures, where 0.999 skips columns. */
     return f < 1.f ? f : 0x1.fffffep-1f;

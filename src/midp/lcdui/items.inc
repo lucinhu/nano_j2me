@@ -585,7 +585,7 @@ NJFN(ci_njDraw)
      */
     if (gfx_load(vm, gfx, &g, &sc)) {
         nj_gfx_set_clip(&g, 0, 0, (int)cw, (int)ch);
-        gfx_store(vm, gfx, &g);
+        gfx_store_clip(vm, gfx, &g);
     }
     a[0].r = gfx;
     a[1].i = cw;
