@@ -51,6 +51,32 @@ static inline int sw_nearest_coord(float s, int size)
     return (int)sw_tex_coord(s * (float)size, (nj_u4)size - 1u);
 }
 
+/* Every finite binary32 coordinate of magnitude >= 2^23 has no
+ * fractional part. A non-finite projection samples the tile origin.
+ * Avoid converting either case to an out-of-range signed integer. */
+static inline float sw_repeat_unit(float s)
+{
+    if (s >= 0.f && s < 1.f) return s;
+    if (!(s > -8388608.f && s < 8388608.f)) return 0.f;
+    float f = s - (float)(nj_s4)s;
+    if (f < 0.f) f += 1.f;
+    /* A tiny negative fraction may round to exactly one. Keep the
+     * last texel even on large textures, where 0.999 skips columns. */
+    return f < 1.f ? f : 0x1.fffffep-1f;
+}
+
+static inline float sw_clamp_unit(float s)
+{
+    return !(s > 0.f) ? 0.f : s < 1.f ? s : 1.f;
+}
+
+static inline int sw_repeat_coord(float s, int size)
+{
+    /* A normalized fraction is strictly below one. With positive int
+     * texture dimensions the product rounds below the upper edge. */
+    return (int)(sw_repeat_unit(s) * (float)size);
+}
+
 /* Rounded Q8 coordinate relative to the first texel centre. A weight of
  * 256 selects the next texel with weight zero. Dimensions are <= 32768
  * so the rounding bias is representable even at the far edge. */

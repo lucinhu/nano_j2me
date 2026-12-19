@@ -1,6 +1,6 @@
 /* Compare the integer iterator to the original sequential double renderer,
  * including skipped rows in the second band and ties in the middle of a row. */
-#include "../src/midp/nj_m3g_depth.h"
+#include "../src/midp/m3g/depth.h"
 #include <stdio.h>
 #include <stdlib.h>
 

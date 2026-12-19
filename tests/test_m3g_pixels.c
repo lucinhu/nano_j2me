@@ -1,6 +1,6 @@
 /* Check the fixed-point sampler and packed blend against the original scalar
  * equations. Exercise unaligned pixels, clamp borders and half-weight ties. */
-#include "../src/midp/nj_m3g_pixels.h"
+#include "../src/midp/m3g/pixels.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -46,8 +46,32 @@ static nj_u4 linear(const nj_u1 *tex, int w, int h, float s, float t)
     return result;
 }
 
+/* Coordinates can come from a perspective divide close to the eye plane.
+ * The double reference only casts to int after normalization. */
+static int check_repeat(void)
+{
+    const float probes[] = {
+        0.f, 1.f, -1.f, 0.375f, -0.125f, 7.125f, -7.125f,
+        -0x1p-32f, 0x1.fffffep-1f, -0x1.fffffep-1f,
+        8388607.5f, -8388607.5f, 8388608.f, -8388608.f,
+        1e24f, -1e24f, INFINITY, -INFINITY, NAN
+    };
+    const int sizes[] = {1, 3, 31, 32, 256, 1024, 4096, 32768};
+    for (unsigned i = 0; i < sizeof(probes)/sizeof(probes[0]); ++i) {
+        double s = probes[i];
+        double f = isfinite(s) ? s - floor(s) : 0.0;
+        for (unsigned j = 0; j < sizeof(sizes)/sizeof(sizes[0]); ++j) {
+            int n = sizes[j];
+            if (sw_repeat_coord(probes[i], n) != (int)(f*n)) return 0;
+        }
+    }
+    return sw_clamp_unit(NAN) == 0.f && sw_clamp_unit(INFINITY) == 1.f &&
+           sw_clamp_unit(-INFINITY) == 0.f;
+}
+
 int main(void)
 {
+    if (!check_repeat()) return 8;
     nj_u1 pixels[64*64*4 + 4];
     for (unsigned i = 0; i < sizeof(pixels); ++i) pixels[i] = (nj_u1)(rnd() >> 24);
     /* At the largest supported coordinate the float still has enough

@@ -455,6 +455,32 @@ static void cases(int format)
         call(&t, t.cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", &a);
         call(&r, r.cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", &a);
     }
+    /* WRAP_REPEAT + REPLACE takes a dedicated RGB565 path. A rejected
+     * fragment must leave depth untouched, including on the second CPU.
+     * Compare with the ARGB renderer on a padded, unaligned target. */
+    for (mode = 0; mode < 4; ++mode) {
+        target *both[2] = {&t, &r};
+        for (int i = 0; i < 2; ++i) {
+            target *c = both[i];
+            nj_value a[2];
+            fill(c, background);
+            geometry(c, -4, 4);
+            texture(c, 0xffc15329u, 0x75348159u);
+            a[0].i = a[1].i = 241;
+            call(c, c->tex, C("Texture2D"), "setWrapping", "(II)V", a);
+            integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", 228);
+            integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", 64);
+            integer(c, c->cm, C("CompositingMode"), "setDepthWriteEnable", "(Z)V", mode & 1);
+            a[0].f = mode & 2 ? 1.f : 0.f;
+            call(c, c->cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", a);
+            clear(c);
+            render(c);
+        }
+        compare(&t, &r);
+        CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
+        CHECK((depth(&t)[160 * W + 60] != 0) == (mode & 1));
+        CHECK((depth(&t)[160 * W + 180] != 0) == (mode == 1));
+    }
     /* Flat nearest spans also handle tint, replace/decal, mixed wrap axes,
      * alpha rejection, destination alpha and all compositing modes. Use one
      * triangle over a quantized destination so RGB565 rounding is independent

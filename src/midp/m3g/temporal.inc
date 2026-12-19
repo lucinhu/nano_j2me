@@ -1,6 +1,6 @@
 /* Included after the M3G software rasterizer. A private jittered pass uses the
  * same coverage, alpha test, shading and depth quantization as the HD pass. */
-#include "../port/fsr2/nj_fsr2.h"
+#include "../../port/fsr2/nj_fsr2.h"
 
 /* Request-level tracing: an environment variable on desktop, the usual debug
  * system property on Android, because apps there do not inherit our shell's
