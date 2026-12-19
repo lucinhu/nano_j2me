@@ -212,6 +212,7 @@ typedef struct android_audio {
     nj_audio_tone tones[ANDROID_AUDIO_TONES];
     int   tone_count, tone_next, tone_on;
     nj_u4 phase, step, left;   /* 16.16 phase accumulator, step, frames left */
+    nj_u4 tone_amp;            /* current tone's amplitude, 0..ANDROID_TONE_AMP */
 
     /* streaming PCM, always stored interleaved stereo */
     nj_s2 *ring;
@@ -3219,6 +3220,13 @@ static void android_audio_render(android_audio *a, nj_s2 *dst, int frames,
                     a->left = ((nj_u4)t->duration_ms * (nj_u4)a->out_rate) / 1000u;
                     a->phase = 0;
                     a->step = 0;
+                    {
+                        nj_u4 vol = t->volume;
+                        if (vol > 100u) {
+                            vol = 100u;
+                        }
+                        a->tone_amp = (nj_u4)ANDROID_TONE_AMP * vol / 100u;
+                    }
                     if (f > 0) {
                         /* Above Nyquist a square wave folds down into a tone
                          * that was never asked for; the top of the band is the
@@ -3233,8 +3241,8 @@ static void android_audio_render(android_audio *a, nj_s2 *dst, int frames,
             if (a->tone_on && a->left > 0) {
                 a->left--;
                 if (a->step) {
-                    acc += (a->phase < 32768u) ? ANDROID_TONE_AMP
-                                               : -ANDROID_TONE_AMP;
+                    acc += (a->phase < 32768u) ? (int)a->tone_amp
+                                               : -(int)a->tone_amp;
                     a->phase += a->step;
                     if (a->phase >= 65536u) {
                         a->phase -= 65536u;

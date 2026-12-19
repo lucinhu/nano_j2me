@@ -825,7 +825,8 @@ CLASSES = {
         ],
     },
     "javax/microedition/media/Manager": {
-        "constants": {"TONE_STOP": "1", "TONE_BLOCKING": "2",
+        "constants": {"TONE_DEVICE_LOCATOR": '"device://tone"',
+                      "TONE_STOP": "1", "TONE_BLOCKING": "2",
                       "TONE_CONSTANT_DURATION": "4"},
         "methods": [
             "public static javax.microedition.media.Player createPlayer(java.io.InputStream, String)",
@@ -857,6 +858,11 @@ CLASSES = {
     },
     "javax/microedition/media/control/ToneControl": {
         "interface": True,
+        "constants": {"VERSION": "byte:-2", "TEMPO": "byte:-3",
+                      "RESOLUTION": "byte:-4", "BLOCK_START": "byte:-5",
+                      "BLOCK_END": "byte:-6", "PLAY_BLOCK": "byte:-7",
+                      "SET_VOLUME": "byte:-8", "REPEAT": "byte:-9",
+                      "SILENCE": "byte:-1", "C4": "byte:60"},
         "methods": ["void setToneSequence(byte[])",
                     "byte[] getToneSequence()",
                     "void setSequence(byte[])"],

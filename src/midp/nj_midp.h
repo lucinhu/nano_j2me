@@ -179,7 +179,7 @@
 #define NJ_F_M_STATE      "mState"     /* I  NJ_MIDLET_* */
 
 /* Player (tone only) */
-#define NJ_F_P_TONES     "pTones"      /* [I  freq,duration pairs */
+#define NJ_F_P_TONES     "pTones"      /* [I  freq,duration,volume triples */
 #define NJ_F_P_NTONES    "pNTones"     /* I */
 #define NJ_F_P_LOOP      "pLoop"       /* I */
 #define NJ_F_P_STATE     "pState"      /* I */
@@ -341,8 +341,9 @@ int nj_midp_key(nj_vm *vm, int key, int down);
  */
 int nj_midp_key_char(nj_vm *vm, int key, int down, nj_u4 ch);
 
-/* Host autorepeat navigates built-in screens. Canvas.hasRepeatEvents() is false,
- * so Canvas/GameCanvas must not receive extra presses or update held keys. */
+/* Host autorepeat navigates built-in screens. Canvas/GameCanvas receive
+ * keyRepeated() when hasRepeatEvents() says so; repeat events never update the
+ * held/latch key state. */
 int nj_midp_key_repeat(nj_vm *vm, int key);
 
 /* Native committed UTF-8 and scalar-safe editing for the focused text widget.

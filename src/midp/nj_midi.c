@@ -83,8 +83,8 @@
  * stop a chord sounding like it was played in a vacuum.  The send defaults to
  * nothing, so a file that never asks for reverb sounds exactly as it did.
  */
-#define NJ_MIDI_REV_A      1300u        /* 59 ms at 22 kHz */
-#define NJ_MIDI_REV_B       700u        /* 32 ms */
+#define NJ_MIDI_REV_A      (NJ_MIDI_RATE * 1300u / 22050u) /* 59 ms */
+#define NJ_MIDI_REV_B      (NJ_MIDI_RATE * 700u / 22050u)  /* 32 ms */
 #define NJ_MIDI_REV_LEN    (NJ_MIDI_REV_A + NJ_MIDI_REV_B)
 #define NJ_MIDI_REV_FB_A  15000         /* Q15: 0.46 */
 #define NJ_MIDI_REV_FB_B  12000         /* Q15: 0.37 */
@@ -811,6 +811,15 @@ typedef struct {
 static void mid_program_timbre(nj_u4 prog, mid_timbre *t)
 {
     switch (prog) {
+    case 80u:                       /* Lead 1 (square): a true square lead */
+        /*
+         * General MIDI's first synth lead is the square-wave lead.  The
+         * generic family row is a saw, which fits Lead 2 and the brighter
+         * leads but made Rayman 3's title theme buzz and thin on the same
+         * notes where Gervill plays a square lead.
+         */
+        t->wave = MID_W_SQUARE;
+        break;
     case 45u:                       /* pizzicato strings: plucked */
         t->wave = MID_W_TRIANGLE; t->decay_ms = 250u; t->sustain = 0u;
         t->attack_ms = 1u; t->release_ms = 60u; t->vib = 0u;
@@ -992,9 +1001,10 @@ static void mid_pan_gains(nj_u4 pan, nj_u4 *gl, nj_u4 *gr)
 
 /*
  * A song rendered in one go has to fit in memory as PCM: three minutes of MIDI
- * is eight megabytes at 22050 Hz, and the corpus holds files four times that
- * long.  A stream renders on demand instead - the caller pulls what the port
- * wants, and the music costs only the parser's event lists.
+ * is eight megabytes at 22050 Hz (twice that at the 44.1 kHz hosted rate), and
+ * the corpus holds files four times that long.  A stream renders on demand
+ * instead - the caller pulls what the port wants, and the music costs only the
+ * parser's event lists.
  */
 typedef struct nj_midi_stream {
     mid_song song;

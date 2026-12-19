@@ -665,7 +665,7 @@ static void max_size_test(void)
     }
     nj_vm_destroy(vm); nj_port_shutdown(&port);
 }
-static int key_presses, key_releases, pressed_code, released_code;
+static int key_presses, key_releases, key_repeats, pressed_code, released_code, repeated_code;
 static nj_status capture_press(nj_vm *vm, nj_thread *th, nj_value *args, nj_value *ret)
 {
     (void)vm; (void)th; (void)ret;
@@ -678,6 +678,13 @@ static nj_status capture_release(nj_vm *vm, nj_thread *th, nj_value *args, nj_va
     (void)vm; (void)th; (void)ret;
     released_code = args[0].i;
     key_releases++;
+    return NJ_OK;
+}
+static nj_status capture_repeat(nj_vm *vm, nj_thread *th, nj_value *args, nj_value *ret)
+{
+    (void)vm; (void)th; (void)ret;
+    repeated_code = args[0].i;
+    key_repeats++;
     return NJ_OK;
 }
 static void key_frame(nj_vm *vm, nj_u1 type, int key)
@@ -790,11 +797,12 @@ static void repeat_policy_test(void)
 {
     static const nj_builtin_method methods[] = {
         {"keyPressed", "(I)V", NJ_ACC_PUBLIC},
-        {"keyReleased", "(I)V", NJ_ACC_PUBLIC}
+        {"keyReleased", "(I)V", NJ_ACC_PUBLIC},
+        {"keyRepeated", "(I)V", NJ_ACC_PUBLIC}
     };
     static const nj_builtin_class fixture = {
         "test/RepeatCanvas", NJ_C_CANVAS, NJ_ACC_PUBLIC,
-        NULL, 0u, methods, 2u
+        NULL, 0u, methods, 3u
     };
     static const int keys[] = {NJ_KEY_SOFT_RIGHT, NJ_KEY_UP, NJ_KEY_FIRE};
     nj_port port;
@@ -810,16 +818,17 @@ static void repeat_policy_test(void)
     CHECK(cls != NULL); if (!cls) { nj_vm_destroy(vm); nj_port_shutdown(&port); return; }
     cls->methods[0].native = capture_press;
     cls->methods[1].native = capture_release;
+    cls->methods[2].native = capture_repeat;
     canvas = nj_root(vm, nj_object_new(vm, fixture.name));
     CHECK(canvas != NULL);
     CHECK(nj_call_special(vm, canvas, NJ_C_CANVAS, "<init>", "()V", NULL, NULL) == NJ_OK);
     current(vm, canvas);
-    CHECK(nj_call(vm, canvas, NJ_C_CANVAS, "hasRepeatEvents", "()Z", NULL, &ret) == NJ_OK && !ret.i);
+    CHECK(nj_call(vm, canvas, NJ_C_CANVAS, "hasRepeatEvents", "()Z", NULL, &ret) == NJ_OK && ret.i);
     for (i = 0; i < (int)(sizeof(keys) / sizeof(keys[0])); i++) {
-        key_presses = key_releases = 0;
+        key_presses = key_releases = key_repeats = 0;
         key_frame(vm, NJ_EV_KEY_DOWN, keys[i]);
         for (j = 0; j < 3; j++) { key_frame(vm, NJ_EV_KEY_REPEAT, keys[i]); }
-        CHECK(key_presses == 1 && key_releases == 0);
+        CHECK(key_presses == 1 && key_releases == 0 && key_repeats == 3);
         key_frame(vm, NJ_EV_KEY_UP, keys[i]);
         CHECK(key_presses == 1 && key_releases == 1);
         key_frame(vm, NJ_EV_KEY_DOWN, keys[i]);

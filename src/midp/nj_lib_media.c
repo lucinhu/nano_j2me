@@ -167,7 +167,7 @@ static nj_av_mem *av_mem_new(nj_vm *vm)
 #define F_P_VOLUME   "pVolume"     /* I 0..100 */
 #define F_P_MUTED    "pMuted"      /* Z */
 #define F_P_SEQ      "pSeq"        /* [B the tone sequence as given */
-#define F_P_TONES    "pTones"      /* [I freq,ms pairs */
+#define F_P_TONES    "pTones"      /* [I freq,ms,volume triples */
 #define F_P_NTONES   "pNTones"     /* I */
 #define F_P_DEVROOM  "pDevRoom"    /* I free frames when the device was opened */
 #define F_P_DATA     "pData"       /* [B PCM little-endian s16 */
@@ -571,10 +571,13 @@ static void fire(nj_vm *vm, nj_ref player, const char *event)
 /* Tone sequences (JSR 135)                                            */
 /* ------------------------------------------------------------------ */
 /*
- * A tone sequence is a big-endian length in the first two bytes followed by
- * triples of (note, duration_units, duration).  A note of 0 is a rest; the
- * frequency is 440 * 2^((note - 69) / 12) Hz, the MIDI convention.  Converting here rather than in the port keeps every port free of
- * the format, which is the point of the port being small.
+ * A tone sequence is the JSR-135 format: even-length [type, data] pairs
+ * starting with VERSION, with optional TEMPO/RESOLUTION, then tone events
+ * (type >= SILENCE, data duration in ticks) and commands for volume, repeat
+ * and blocks.  SILENCE is a rest; the other types are MIDI note numbers
+ * (69 is A4) and the frequency is 440 * 2^((note - 69) / 12) Hz.  The
+ * frequency is computed here rather than in the port, so every port stays
+ * free of the sequence format, which is the point of the port being small.
  */
 static nj_u2 tone_freq(int note)
 {
@@ -616,13 +619,292 @@ static nj_u2 tone_freq(int note)
     return table[note];
 }
 
+/* JSR-135 ToneControl sequence commands, as signed bytes. */
+#define TONE_CTL_VERSION     (-2)
+#define TONE_CTL_TEMPO       (-3)
+#define TONE_CTL_RESOLUTION  (-4)
+#define TONE_CTL_BLOCK_START (-5)
+#define TONE_CTL_BLOCK_END   (-6)
+#define TONE_CTL_PLAY_BLOCK  (-7)
+#define TONE_CTL_SET_VOLUME  (-8)
+#define TONE_CTL_REPEAT      (-9)
+#define TONE_CTL_SILENCE     (-1)
+
+static nj_s4 tone_ctl_type(const nj_u1 *b, nj_u4 pos)
+{
+    return (nj_s4)(nj_s1)b[pos];
+}
+
+static nj_s4 tone_std_find_block(const nj_u1 *b, nj_u4 body, nj_u4 len,
+                                 int id)
+{
+    nj_u4 p;
+    for (p = body; p + 1u < len; p += 2u) {
+        if (tone_ctl_type(b, p) == TONE_CTL_BLOCK_START && b[p + 1u] == id) {
+            return (nj_s4)p;
+        }
+    }
+    return -1;
+}
+
+static int tone_std_header(const nj_u1 *b, nj_u4 len, nj_u4 *body,
+                           int *tempo, int *resolution)
+{
+    nj_u4 p = 2u;
+    int t = 30;
+    int r = 64;
+
+    if (len < 4u || (len & 1u) != 0u || b[0] != 0xfeu || b[1] != 1u) {
+        return 0;
+    }
+    if (tone_ctl_type(b, p) == TONE_CTL_TEMPO) {
+        if (b[p + 1u] < 5u || b[p + 1u] > 127u) {
+            return 0;
+        }
+        t = b[p + 1u];
+        p += 2u;
+    }
+    if (p + 1u < len && tone_ctl_type(b, p) == TONE_CTL_RESOLUTION) {
+        if (b[p + 1u] < 1u || b[p + 1u] > 127u) {
+            return 0;
+        }
+        r = b[p + 1u];
+        p += 2u;
+    }
+    *body = p;
+    *tempo = t;
+    *resolution = r;
+    return 1;
+}
+
+static int tone_std_valid(const nj_u1 *b, nj_u4 body, nj_u4 len)
+{
+    nj_u1 blocks[128];
+    int depth = 0;
+    nj_u4 p;
+
+    for (p = body; p + 1u < len; p += 2u) {
+        nj_s4 ty = tone_ctl_type(b, p);
+        int data = b[p + 1u];
+        if (ty >= TONE_CTL_SILENCE) {
+            if (data < 1 || data > 127) {
+                return 0;
+            }
+        } else if (ty == TONE_CTL_BLOCK_START) {
+            if (data > 127 || depth >= 128) {
+                return 0;
+            }
+            blocks[depth++] = (nj_u1)data;
+        } else if (ty == TONE_CTL_BLOCK_END) {
+            if (data > 127 || depth == 0 || blocks[depth - 1] != (nj_u1)data) {
+                return 0;
+            }
+            depth--;
+        } else if (ty == TONE_CTL_PLAY_BLOCK) {
+            if (data > 127 || tone_std_find_block(b, body, len, data) < 0) {
+                return 0;
+            }
+        } else if (ty == TONE_CTL_SET_VOLUME) {
+            if (data > 100) {
+                return 0;
+            }
+        } else if (ty == TONE_CTL_REPEAT) {
+            int nt;
+            int nd;
+            if (data < 2 || data > 127 || p + 3u >= len) {
+                return 0;
+            }
+            nt = (int)tone_ctl_type(b, p + 2u);
+            nd = b[p + 3u];
+            if (nt < TONE_CTL_SILENCE || nd < 1 || nd > 127) {
+                return 0;
+            }
+        } else {
+            return 0;
+        }
+    }
+    return depth == 0;
+}
+
+static int tone_std_start(const nj_u1 *b, nj_u4 body, nj_u4 len,
+                          nj_u4 *start)
+{
+    nj_s4 i;
+    for (i = (nj_s4)len - 2; i >= (nj_s4)body; i -= 2) {
+        nj_s4 ty = tone_ctl_type(b, (nj_u4)i);
+        if (ty < TONE_CTL_REPEAT) {
+            return 0;
+        }
+        if (ty < TONE_CTL_SILENCE && ty != TONE_CTL_PLAY_BLOCK
+            && ty != TONE_CTL_SET_VOLUME && ty != TONE_CTL_REPEAT) {
+            *start = (nj_u4)i + 2u;
+            return 1;
+        }
+    }
+    *start = body;
+    return 1;
+}
+
+static nj_u2 tone_std_ms(int ticks, int tempo, int resolution)
+{
+    nj_u8 denom = (nj_u8)tempo * (nj_u8)resolution;
+    nj_u8 ms = ((nj_u8)ticks * (nj_u8)60000u + denom / 2u) / denom;
+    if (ms < 1u) {
+        ms = 1u;
+    }
+    if (ms > 65535u) {
+        ms = 65535u;
+    }
+    return (nj_u2)ms;
+}
+
+typedef struct tone_walk {
+    const nj_u1 *b;
+    nj_u4 body, len;
+    nj_audio_tone *out;
+    int cap, n;
+    int tempo, resolution, vol;
+    int depth, ret_depth;
+    nj_u1 blocks[128];
+    nj_s4 rets[128];
+    nj_u4 steps;
+} tone_walk;
+
+static int tone_walk_note(tone_walk *w, int ty, int data)
+{
+    if (w->n >= w->cap) {
+        return 0;
+    }
+    w->out[w->n].freq_hz = (ty >= 0) ? tone_freq(ty) : 0u;
+    w->out[w->n].duration_ms = tone_std_ms(data, w->tempo, w->resolution);
+    w->out[w->n].volume = (nj_u2)w->vol;
+    w->n++;
+    return 1;
+}
+
+static int tone_std_run(const nj_u1 *b, nj_u4 len, nj_u4 body,
+                        nj_u4 start, int tempo, int resolution,
+                        nj_audio_tone *out, int cap)
+{
+    tone_walk w;
+    nj_u4 pos = start;
+
+    w.b = b;
+    w.body = body;
+    w.len = len;
+    w.out = out;
+    w.cap = cap;
+    w.n = 0;
+    w.tempo = tempo;
+    w.resolution = resolution;
+    w.vol = 100;
+    w.depth = 0;
+    w.ret_depth = 0;
+    w.steps = 0;
+
+    while (pos + 1u < len) {
+        nj_s4 ty;
+        int data;
+        if (++w.steps > 1000000u) {
+            return -1;
+        }
+        ty = tone_ctl_type(b, pos);
+        data = b[pos + 1u];
+        if (ty >= TONE_CTL_SILENCE) {
+            if (data < 1 || data > 127) {
+                return -1;
+            }
+            if (!tone_walk_note(&w, (int)ty, data)) {
+                return -1;
+            }
+            pos += 2u;
+        } else if (ty == TONE_CTL_BLOCK_START) {
+            if (data > 127 || w.depth >= 128) {
+                return -1;
+            }
+            w.blocks[w.depth++] = (nj_u1)data;
+            pos += 2u;
+        } else if (ty == TONE_CTL_BLOCK_END) {
+            if (data > 127 || w.depth == 0
+                || w.blocks[w.depth - 1] != (nj_u1)data
+                || w.ret_depth <= 0) {
+                return -1;
+            }
+            w.depth--;
+            pos = (nj_u4)w.rets[--w.ret_depth];
+        } else if (ty == TONE_CTL_PLAY_BLOCK) {
+            nj_s4 target = tone_std_find_block(b, body, len, data);
+            if (target < 0 || w.ret_depth >= 128) {
+                return -1;
+            }
+            w.rets[w.ret_depth++] = (nj_s4)(pos + 2u);
+            pos = (nj_u4)target;
+        } else if (ty == TONE_CTL_SET_VOLUME) {
+            if (data > 100) {
+                return -1;
+            }
+            w.vol = data;
+            pos += 2u;
+        } else if (ty == TONE_CTL_REPEAT) {
+            int k;
+            int nty;
+            int ndata;
+            if (data < 2 || data > 127 || pos + 3u >= len) {
+                return -1;
+            }
+            nty = (int)tone_ctl_type(b, pos + 2u);
+            ndata = b[pos + 3u];
+            if (nty < TONE_CTL_SILENCE || ndata < 1 || ndata > 127) {
+                return -1;
+            }
+            for (k = 0; k < data; k++) {
+                if (!tone_walk_note(&w, nty, ndata)) {
+                    return -1;
+                }
+            }
+            pos += 4u;
+        } else {
+            return -1;
+        }
+    }
+    if (w.depth != 0 || w.ret_depth != 0) {
+        return -1;
+    }
+    return w.n;
+}
+
 /*
  * Parse a tone sequence into port tones.  Returns the number written, or -1 if
- * the sequence is malformed - a sequence whose declared length disagrees with
- * its size, or whose triples run past the end, is a MediaException and not a
- * silent truncation.
+ * the sequence is malformed.
+ *
+ * A JSR-135 ToneControl sequence is a even-length byte array of [type, data]
+ * pairs: VERSION(-2),1 then optional TEMPO, RESOLUTION, then tone events and
+ * commands.  The old project format - a 2-byte big-endian declared length
+ * followed by 3-byte (note, ignored, duration-units) triples - is still
+ * accepted by the fallback parser, because games in the wild shipped it.
  */
-static int tone_parse(const nj_u1 *b, nj_u4 len, nj_audio_tone *out, int cap)
+static int tone_std_parse(const nj_u1 *b, nj_u4 len, nj_audio_tone *out,
+                          int cap)
+{
+    nj_u4 body;
+    nj_u4 start;
+    int tempo;
+    int resolution;
+
+    if (!tone_std_header(b, len, &body, &tempo, &resolution)) {
+        return -1;
+    }
+    if (!tone_std_valid(b, body, len)) {
+        return -1;
+    }
+    if (!tone_std_start(b, body, len, &start)) {
+        return -1;
+    }
+    return tone_std_run(b, len, body, start, tempo, resolution, out, cap);
+}
+
+static int tone_parse_legacy(const nj_u1 *b, nj_u4 len, nj_audio_tone *out,
+                             int cap)
 {
     nj_u4 declared;
     nj_u4 p;
@@ -645,9 +927,21 @@ static int tone_parse(const nj_u1 *b, nj_u4 len, nj_audio_tone *out, int cap)
         out[n].freq_hz = tone_freq((int)b[p]);
         /* One duration unit is 1/12800 s = 10000/128 microseconds. */
         out[n].duration_ms = (nj_u2)(((nj_u4)b[p + 2]) * 10u);
+        out[n].volume = 100u;
         n++;
     }
     return n;
+}
+
+static int tone_parse(const nj_u1 *b, nj_u4 len, nj_audio_tone *out, int cap)
+{
+    if (!b || len < 2u) {
+        return -1;
+    }
+    if (b[0] == 0xfeu) {
+        return tone_std_parse(b, len, out, cap);
+    }
+    return tone_parse_legacy(b, len, out, cap);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2545,31 +2839,29 @@ NJFN(media_playTone)
 {
     nj_s4 note = NJ_ARG_INT(args, 0);
     nj_s4 dur = NJ_ARG_INT(args, 1);
-    nj_s4 mode = NJ_ARG_INT(args, 2);
+    nj_s4 vol = NJ_ARG_INT(args, 2);
     nj_audio_tone t[1];
-    nj_s8 total;
 
-    if (note < 0 || dur < 0) {
+    if (note < 0 || note > 127) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "negative note or duration");
+                        "note out of range");
+    }
+    if (dur <= 0) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "duration must be positive");
+    }
+    if (vol < 0) {
+        vol = 0;
+    } else if (vol > 100) {
+        vol = 100;
     }
     if (!vm->port || !vm->port->tone_play) {
         return NJ_OK;           /* a port without audio is not an error */
     }
     t[0].freq_hz = tone_freq(note);
     t[0].duration_ms = (nj_u2)(dur > 65535 ? 65535 : dur);
+    t[0].volume = (nj_u2)vol;
     (void)vm->port->tone_play(vm->port->ud, t, 1);
-    total = dur;
-
-    if ((mode & 2) != 0 && total > 0) {          /* TONE_BLOCKING */
-        /*
-         * Blocking is the CALLING JAVA THREAD, cooperatively: this returns
-         * NJ_ERR_TIMEOUT and the interpreter suspends the thread, exactly as
-         * Thread.sleep() does.  Sleeping the C thread here would freeze every
-         * other thread in the VM, which for a game means the picture stops.
-         */
-        return nj_thread_sleep(vm, th, total);
-    }
     return NJ_OK;
 }
 
@@ -3745,12 +4037,18 @@ NJFN(media_createPlayer_url)
     n = (int)nj_string_len(url);
 
     /*
-     * A tone: URL is a real MIDP form - "tone://..." or just the sequence - and
-     * it is what a game that ships a jingle as text uses.  Everything else is
-     * refused BY NAME: silently returning a Player that plays nothing is the
-     * failure mode that costs an afternoon.
+     * The standard Manager.TONE_DEVICE_LOCATOR is "device://tone".  The old
+     * project form "tone://..." (with a literal sequence after it, or empty as
+     * a locator) is still accepted because games in the wild use it.
+     * Everything else is refused BY NAME: silently returning a Player that
+     * plays nothing is the failure mode that costs an afternoon.
      */
-    if (n > 5 && c[0] == 't' && c[1] == 'o' && c[2] == 'n' && c[3] == 'e') {
+    if ((n > 5 && c[0] == 't' && c[1] == 'o' && c[2] == 'n'
+         && c[3] == 'e')
+        || (n == 13 && c[0] == 'd' && c[1] == 'e' && c[2] == 'v'
+            && c[3] == 'i' && c[4] == 'c' && c[5] == 'e' && c[6] == ':'
+            && c[7] == '/' && c[8] == '/' && c[9] == 't' && c[10] == 'o'
+            && c[11] == 'n' && c[12] == 'e')) {
         nj_u4 tmark = nj_root_mark(vm);
         nj_ref p = player_new(vm, 0);
         nj_ref seq;
@@ -3767,18 +4065,22 @@ NJFN(media_createPlayer_url)
          */
         p = nj_root(vm, p);
         player_set_type(vm, p, "audio/x-tone-seq");
-        for (i = 5; i < n && c[i] != (nj_u2)'/'; i++) {
-            /* skip the "://" or ":" */
-        }
-        while (i < n && c[i] == (nj_u2)'/') {
-            i++;
+        if (n == 13) {
+            i = n;              /* the official device://tone locator */
+        } else {
+            for (i = 5; i < n && c[i] != (nj_u2)'/'; i++) {
+                /* skip the "://" or ":" */
+            }
+            while (i < n && c[i] == (nj_u2)'/') {
+                i++;
+            }
         }
         /*
-         * "tone://" with nothing after it is Manager.TONE_DEVICE_LOCATOR, and it
-         * is the NORMAL way to get a tone Player: the sequence arrives later
-         * through ToneControl.setToneSequence().  Treating the empty form as an
-         * error - which this did at first - rejects the documented idiom and
-         * accepts only the unusual literal-sequence form.
+         * An empty "device://tone" or "tone://" is the normal way to get a tone
+         * Player: the sequence arrives later through
+         * ToneControl.setToneSequence().  Treating the empty form as an error
+         * would reject the documented idiom and accept only the unusual
+         * literal-sequence form.
          */
         if (i >= n) {
             nj_root_release(vm, tmark);
@@ -3917,15 +4219,17 @@ NJFN(player_realize)
                                 "malformed tone sequence" NJ_MEXC_DATA);
             }
             {
-                nj_ref arr = nj_array_new(vm, "I", (nj_u4)(n * 2));
+                nj_ref arr = nj_array_new(vm, "I", (nj_u4)(n * 3));
                 int i;
                 if (!arr) {
                     return NJ_ERR;
                 }
                 for (i = 0; i < n; i++) {
-                    ((nj_s4 *)arr->u.bytes)[i * 2] = (nj_s4)tmp[i].freq_hz;
-                    ((nj_s4 *)arr->u.bytes)[i * 2 + 1] =
+                    ((nj_s4 *)arr->u.bytes)[i * 3] = (nj_s4)tmp[i].freq_hz;
+                    ((nj_s4 *)arr->u.bytes)[i * 3 + 1] =
                         (nj_s4)tmp[i].duration_ms;
+                    ((nj_s4 *)arr->u.bytes)[i * 3 + 2] =
+                        (nj_s4)tmp[i].volume;
                 }
                 w_r(vm, self, F_P_TONES, "[I", arr);
                 w_i(vm, self, F_P_NTONES, n);
@@ -4021,25 +4325,39 @@ NJFN(player_start)
         int n = (int)r_i(vm, self, F_P_NTONES);
         if (tones && n > 0 && vm->port && vm->port->tone_play) {
             /*
-             * The field holds int pairs (frequency, duration) so that a
-             * ToneControl sequence survives the arena; the port asks for
-             * nj_audio_tone, which is two 16-bit fields.  Casting the int
-             * array looked plausible and was wrong: on a little-endian host
-             * the port read 440 Hz and a duration of 0, and the tone player
-             * went silent.  Copy the pairs, and cap what one call can carry.
+             * The field holds int triples (frequency, duration, volume) so
+             * that a ToneControl sequence survives the arena; the port asks
+             * for nj_audio_tone.  A snapshot written by an older build has
+             * pairs - treat those as full-volume tones instead of reading
+             * past the array.  Cap what one call can carry.
              */
             nj_audio_tone seq[64];
-            const nj_s4 *pairs = (const nj_s4 *)(const void *)tones->u.bytes;
+            const nj_s4 *src = (const nj_s4 *)(const void *)tones->u.bytes;
+            nj_u4 stored = nj_array_length(tones);
+            int total = n;
             int i;
 
             if (n > (int)(sizeof(seq) / sizeof(seq[0]))) {
                 n = (int)(sizeof(seq) / sizeof(seq[0]));
             }
-            for (i = 0; i < n; i++) {
-                seq[i].freq_hz = (nj_u2)pairs[i * 2];
-                seq[i].duration_ms = (nj_u2)pairs[i * 2 + 1];
+            if (stored == (nj_u4)total * 2u) {
+                for (i = 0; i < n; i++) {
+                    seq[i].freq_hz = (nj_u2)src[i * 2];
+                    seq[i].duration_ms = (nj_u2)src[i * 2 + 1];
+                    seq[i].volume = 100u;
+                }
+            } else if (stored >= (nj_u4)total * 3u) {
+                for (i = 0; i < n; i++) {
+                    seq[i].freq_hz = (nj_u2)src[i * 3];
+                    seq[i].duration_ms = (nj_u2)src[i * 3 + 1];
+                    seq[i].volume = (nj_u2)src[i * 3 + 2];
+                }
+            } else {
+                n = 0;
             }
-            (void)vm->port->tone_play(vm->port->ud, seq, n);
+            if (n > 0) {
+                (void)vm->port->tone_play(vm->port->ud, seq, n);
+            }
         }
     } else if (r_z(vm, self, F_P_PLAT)) {
         void *mh = midi_handle(vm, self);
@@ -4661,14 +4979,15 @@ NJFN(tone_setSequence)
     }
     w_r(vm, self, F_P_SEQ, "[B", b);
     {
-        nj_ref arr = nj_array_new(vm, "I", (nj_u4)(n * 2));
+        nj_ref arr = nj_array_new(vm, "I", (nj_u4)(n * 3));
         int i;
         if (!arr) {
             return NJ_ERR;
         }
         for (i = 0; i < n; i++) {
-            ((nj_s4 *)arr->u.bytes)[i * 2] = (nj_s4)tmp[i].freq_hz;
-            ((nj_s4 *)arr->u.bytes)[i * 2 + 1] = (nj_s4)tmp[i].duration_ms;
+            ((nj_s4 *)arr->u.bytes)[i * 3] = (nj_s4)tmp[i].freq_hz;
+            ((nj_s4 *)arr->u.bytes)[i * 3 + 1] = (nj_s4)tmp[i].duration_ms;
+            ((nj_s4 *)arr->u.bytes)[i * 3 + 2] = (nj_s4)tmp[i].volume;
         }
         w_r(vm, self, F_P_TONES, "[I", arr);
         w_i(vm, self, F_P_NTONES, n);
@@ -5380,7 +5699,8 @@ nj_status nj_media_late_init(nj_vm *vm)
     if (!vm) {
         return NJ_ERR;
     }
-    nj_media_const_str(vm, NJ_C_MANAGER, "TONE_DEVICE_LOCATOR", "tone://");
+    nj_media_const_str(vm, NJ_C_MANAGER, "TONE_DEVICE_LOCATOR",
+                       "device://tone");
 
     /*
      * MIDIControl's two constants.  176 is the MIDI "control change" status
@@ -5431,10 +5751,10 @@ nj_status nj_media_late_init(nj_vm *vm)
         }
     }
     {
-        /* The TONE_* modes live on the PLAYER here, which is where this
-         * runtime reads them; the stubs declare them on Manager, so a MIDlet
-         * writes Manager.TONE_STOP.  Both are given values, because a field
-         * that reads 0 is a game taking the wrong branch quietly. */
+        /* Legacy TONE_* fields some old MIDlets reference.  The standard
+         * playTone(note,duration,volume) no longer interprets them as mode
+         * flags, but both the Manager names and the old Player aliases below
+         * stay populated so a binary that names one still links. */
         static const struct { const char *cls; const char *n; nj_s4 v; } k[] = {
             { NJ_C_MANAGER, "TONE_STOP", 1 },
             { NJ_C_MANAGER, "TONE_BLOCKING", 2 },
@@ -5447,6 +5767,30 @@ nj_status nj_media_late_init(nj_vm *vm)
         unsigned i;
         for (i = 0u; i < sizeof(k) / sizeof(k[0]); i++) {
             nj_field *f = nj_field_lookup(vm, k[i].cls, k[i].n, "I", 1);
+            if (f) {
+                nj_field_write_int(vm, NULL, f, k[i].v);
+            }
+        }
+    }
+    {
+        /* ToneControl's standard sequence commands.  They are byte constants
+         * in the MIDP API; javac folds them at the use site, and this runtime
+         * declares them as ints like its other class constants. */
+        static const struct { const char *n; nj_s4 v; } k[] = {
+            { "VERSION",     TONE_CTL_VERSION },
+            { "TEMPO",       TONE_CTL_TEMPO },
+            { "RESOLUTION",  TONE_CTL_RESOLUTION },
+            { "BLOCK_START", TONE_CTL_BLOCK_START },
+            { "BLOCK_END",   TONE_CTL_BLOCK_END },
+            { "PLAY_BLOCK",  TONE_CTL_PLAY_BLOCK },
+            { "SET_VOLUME",  TONE_CTL_SET_VOLUME },
+            { "REPEAT",      TONE_CTL_REPEAT },
+            { "SILENCE",     TONE_CTL_SILENCE },
+            { "C4",          60 }
+        };
+        unsigned i;
+        for (i = 0u; i < sizeof(k) / sizeof(k[0]); i++) {
+            nj_field *f = nj_field_lookup(vm, NJ_C_TONE, k[i].n, "I", 1);
             if (f) {
                 nj_field_write_int(vm, NULL, f, k[i].v);
             }
@@ -5805,6 +6149,25 @@ static const nj_builtin_field ctl_fields[] = {
 };
 
 /*
+ * ToneControl has the same owner handle every control carries plus the
+ * commands the standard interface declares.  They are ints here for the same
+ * reason as MIDIControl's: the const fixture looks them up as "I".
+ */
+static const nj_builtin_field tone_fields[] = {
+    FLD(F_C_OWNER, "L" NJ_C_PLAYER ";", 0),
+    FLD("VERSION",     "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("TEMPO",       "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("RESOLUTION",  "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("BLOCK_START", "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("BLOCK_END",   "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("PLAY_BLOCK",  "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("SET_VOLUME",  "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("REPEAT",      "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("SILENCE",     "I", NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("C4",          "I", NJ_ACC_STATIC | NJ_ACC_FINAL)
+};
+
+/*
  * The two constants a MIDlet may read off a MIDIControl.  JSR 135 defines
  * them, the stubs declare them, and a field the runtime does not have is a
  * NoSuchFieldError naming a descriptor the MIDlet never wrote - which is
@@ -5977,8 +6340,8 @@ const nj_builtin_class nj_lib_media_classes[] = {
       NULL, 0u, controllable_methods,
       (nj_u2)(sizeof(controllable_methods) / sizeof(controllable_methods[0])) },
     { NJ_C_TONE, "java/lang/Object", NJ_ACC_PUBLIC,
-      ctl_fields,
-      (nj_u2)(sizeof(ctl_fields) / sizeof(ctl_fields[0])), toneseq_methods,
+      tone_fields,
+      (nj_u2)(sizeof(tone_fields) / sizeof(tone_fields[0])), toneseq_methods,
       (nj_u2)(sizeof(toneseq_methods) / sizeof(toneseq_methods[0])) },
     { NJ_C_VOLUME, "java/lang/Object", NJ_ACC_PUBLIC,
       ctl_fields,
@@ -6101,4 +6464,3 @@ const int nj_lib_media_count =
 /* ------------------------------------------------------------------ */
 /* The per-frame pump                                                  */
 /* ------------------------------------------------------------------ */
-

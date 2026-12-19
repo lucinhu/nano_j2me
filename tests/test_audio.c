@@ -241,6 +241,10 @@ int main(int argc, char **argv)
         ok(field(cap.buf, "AUDIO http=", v, sizeof(v)) &&
            strcmp(v, "unsupported protocol: http") == 0,
            "an unsupported protocol is refused BY NAME, not silently");
+        ok(contains(cap.buf, "AUDIO badnote=IAE"),
+           "Manager.playTone refuses a note above 127");
+        ok(contains(cap.buf, "AUDIO baddur=IAE"),
+           "Manager.playTone refuses a non-positive duration");
 
         /* ---- what the port saw ---- */
 
@@ -281,6 +285,17 @@ int main(int argc, char **argv)
                "the C5 note keeps its 100 ms duration");
             ok(n >= 3 && seq[2].freq_hz == 0 && seq[2].duration_ms == 50,
                "the rest keeps its 50 ms duration");
+            ok(n >= 3 && seq[0].volume == 60 && seq[1].volume == 60
+               && seq[2].volume == 60,
+               "SET_VOLUME 60 applies to every note of the sequence");
+            {
+                int vols[8];
+                int nv = nj_port_headless_tone_volumes(&port, vols, 8);
+                ok(nv == 4, "four tone requests, each with a volume");
+                ok(nv >= 4 && vols[0] == 100 && vols[1] == 70
+                   && vols[2] == 50 && vols[3] == 60,
+                   "Manager.playTone volumes and the tone sequence volume reach the port");
+            }
         }
         /*
          * Three Players reach the device: the WAV, the AMR the runtime decodes

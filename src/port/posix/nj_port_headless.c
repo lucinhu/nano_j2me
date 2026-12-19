@@ -106,6 +106,8 @@ typedef struct nj_headless_state {
     int    tone_stops;
     nj_audio_tone last_tones[8];
     int    last_tones_n;
+    int    tone_call_volumes[16]; /* first tone's volume per tone_play call */
+    int    tone_call_volumes_n;
 
     int    pcm_opens;
     int    pcm_closes;
@@ -636,6 +638,9 @@ static int hl_tone_play(void *ud, const nj_audio_tone *tones, int count)
     for (i = 0; i < s->last_tones_n; i++) {
         s->last_tones[i] = tones[i];
     }
+    if (s->tone_call_volumes_n < 16) {
+        s->tone_call_volumes[s->tone_call_volumes_n++] = tones[0].volume;
+    }
     return 0;
 }
 
@@ -695,6 +700,27 @@ int nj_port_headless_tone_stops(const nj_port *p)
 int nj_port_headless_tone_first(const nj_port *p)
 {
     return (p && p->ud) ? HS(p->ud)->tone_last_first : -1;
+}
+
+int nj_port_headless_tone_volumes(const nj_port *p, int *out, int cap)
+{
+    nj_headless_state *s;
+    int i, n;
+
+    if (!p || !p->ud || cap < 0) {
+        return -1;
+    }
+    s = HS(p->ud);
+    n = s->tone_call_volumes_n;
+    if (n > cap) {
+        n = cap;
+    }
+    if (out) {
+        for (i = 0; i < n; i++) {
+            out[i] = s->tone_call_volumes[i];
+        }
+    }
+    return s->tone_call_volumes_n;
 }
 
 int nj_port_headless_tone_last(const nj_port *p, nj_audio_tone *out, int cap)
