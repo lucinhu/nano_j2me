@@ -203,15 +203,26 @@ that option. When a network or Bluetooth backend is active, manual save states
 and rewind are unavailable for the session because live connections cannot be
 restored. In-game RecordStore saves remain available.
 
+HTTP and HTTPS requests can reuse connections within a game session.
+Unloading content interrupts pending HTTP, TCP and Bluetooth waits and
+releases the session's connections. Calls still run on the VM worker, so
+a slow server can delay gameplay while the game waits for a reply.
+
 ## Heap and state compatibility
 
-Automatic heap selection now tops out at 64 MB. In a Linux RetroArch 1.22.2
-test, compressed automatic states restored at 16, 32 and 64 MB. At 128 MB
-the frontend reported success but did not restore the game. Uncompressed
-states worked at 128 MB. Games needing more memory can still select 128 MB
-manually. For a state created with the previous automatic setting, use the
-original build and heap size. In-game RecordStore files are independent of
-this setting.
+The automatic heap setting chooses 32–64 MB to limit the size of frontend
+state buffers. Select 128 MB manually for games that need it. Use the same
+heap size when restoring a state. In-game RecordStore files are independent
+of this setting.
+
+RetroArch 1.22.2 on Linux restored compressed automatic states at 128 MB
+from both JAR and JAD launches. An earlier headless check ended before the
+queued load completed. The regression test now waits for the core's restore
+message. Leave compression enabled if desired.
+
+The VM saves the arena through its last allocated block. This skips the
+unused tail after garbage collection and preserves object offsets and heap
+capacity. The frontend still reserves a fixed buffer based on the heap limit.
 
 ## Core options
 

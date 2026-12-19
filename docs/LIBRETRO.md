@@ -240,19 +240,30 @@ that option. When a network or Bluetooth backend is active, manual save states
 and rewind are unavailable for the session because live connections cannot be
 restored. In-game RecordStore saves remain available.
 
+HTTP and HTTPS requests can reuse connections within a game session.
+Unloading content interrupts pending HTTP, TCP and Bluetooth waits and
+releases the session's connections. Calls still run on the VM worker, so
+a slow server can delay gameplay while the game waits for a reply.
+
 On Android, when the frontend has no rumble interface, the existing JNI
 fallback requests the system vibrator. A frontend that offers no usable
 motor can still play games without vibration.
 
 ## Heap and state compatibility
 
-Automatic heap selection now tops out at 64 MB. In a Linux RetroArch 1.22.2
-test, compressed automatic states restored at 16, 32 and 64 MB. At 128 MB
-the frontend reported success but did not restore the game. Uncompressed
-states worked at 128 MB. Games needing more memory can still select 128 MB
-manually. For a state created with the previous automatic setting, use the
-original build and heap size. In-game RecordStore files are independent of
-this setting.
+The automatic heap setting chooses 32–64 MB to limit the size of frontend
+state buffers. Select 128 MB manually for games that need it. Use the same
+heap size when restoring a state. In-game RecordStore files are independent
+of this setting.
+
+RetroArch 1.22.2 on Linux restored compressed automatic states at 128 MB
+from both JAR and JAD launches. An earlier headless check ended before the
+queued load completed. The regression test now waits for the core's restore
+message. Leave compression enabled if desired.
+
+The VM saves the arena through its last allocated block. This skips the
+unused tail after garbage collection and preserves object offsets and heap
+capacity. The frontend still reserves a fixed buffer based on the heap limit.
 
 ## Core options
 
@@ -424,13 +435,11 @@ There is no determinism claim. Netplay and runahead are not advertised; use
 manual states and the game's own save system. Frontend rewind works in a bounded
 sense: RetroArch's rewind buffer is fed from the same `retro_serialize()` path,
 so it only fits when the Java heap budget keeps snapshots small -- see Rewind
-below and `tools/check_libretro_rewind.sh` for the measured setup. Snapshot
-sizes include the VM heap budget and can be large, but the frontend's own
-state compression keeps them small on disk: an auto-heap `loopdemo` state is
-140,816,472 bytes raw and 170,087 bytes as the `.state.auto` file RetroArch
-writes. `tools/check_libretro_retroarch_state.sh` proves the real frontend path
-end to end -- first launch auto-saves on unload, second launch auto-loads and
-the core logs `resumed from a save state`. The
+below and `tools/check_libretro_rewind.sh` for the measured setup. On a Linux host with a 64 MB automatic
+heap, RetroArch compressed the 82,096,192-byte `loopdemo` buffer to a
+102,507-byte file. The two-launch test in
+`tools/check_libretro_retroarch_state.sh` requires the core to report
+`resumed from a save state` on the second launch. The
 [submission checklist](LIBRETRO_SUBMISSION.md#validation) records final test gates.
 
 ## Timing, media and limitations
@@ -485,41 +494,26 @@ These are deliberate non-features, not untested paths. The libretro API can
 advertise each of them, and claiming support the core cannot honour would be
 worse than refusing it.
 
-- **Rewind** — `retro_serialize()` is a request posted to the VM worker, not
-  a synchronous frame snapshot: the frontend thread hands over the request and
-  the worker copies the whole Java heap, both framebuffers and VM state. The
-  snapshot therefore costs the heap budget: about **23 MB with
-  `nano_j2me_heap=16`**, 40 MB at 32, and ~140 MB with the auto heap on a big
-  host. RetroArch's rewind ring buffer must hold at least one snapshot
-  (`rewind_buffer_size` in MB; the default 67 MB buffer at granularity 2 holds
-  the 16 MB-heap snapshot). Measured headless on the released core with
-  `nano_j2me_heap=16` and `rewind_granularity=2`: 600 loopdemo frames take
-  **2730 ms with rewind versus 491 ms without**, i.e. the frontend pays about
-  **7.4 ms per stored frame** (snapshot size 25,473,088 bytes, 300 snapshots).
-  That is what decides whether rewind feels smooth: at granularity 2 it eats
-  roughly half of a 60 Hz frame, so it works but competes with the emulation,
-  and the ring holds only about two seconds of history in the default buffer.
-  With the former 128 MB automatic setting the snapshot was about 150 MiB.
-  The frontend reported "rewind buffer capacity insufficient". The mock
-  frontend benchmark (`tests/test_libretro_frontend
-  --serialize-timing`) took about one second per save or restore at that size.
-  To use rewind, select
-  `nano_j2me_heap=16` plus a rewind buffer of at least twice the snapshot
-  size, and a coarser `rewind_granularity` to trade history resolution for
-  buffer use and CPU -- `tools/check_libretro_rewind.sh` runs exactly that
-  check and now also prints the measured per-stored-frame cost. History
-  fidelity is still VM-only: a restored VM keeps newer
-  RecordStore/FileConnection data and loses native media handles, so rewind is
-  a convenience, not a validated guarantee. Manual save states remain the
-  supported mechanism.
-- **Runahead** — runahead requires running frames ahead of presentation and
-  restoring a state every frame deterministically. The asynchronous worker,
-  host wall-clock timers, external file side effects and Java scheduling
-  nondeterminism break that contract, so the frame that is finally presented
-  could differ from the one run at the same input. The cost side is measured
-  too: even at `nano_j2me_heap=16` a snapshot is ~7.4 ms, and a two-frame
-  runahead needs at least two of them per displayed frame, so it would spend
-  the whole 60 Hz budget before any emulation runs. Not advertised.
+- **Rewind** — the VM worker writes the heap image, two framebuffers and VM
+  state at a safe point. RetroArch reserves space according to the maximum
+  state size, even when the game uses only a fraction of that space. On Linux
+  x86_64 the `loopdemo` buffers measured 25,473,088 bytes at 16 MB, 82,096,192
+  bytes at 64 MB and 157,593,664 bytes at 128 MB. Start with
+  `nano_j2me_heap=16` and a 64 MB rewind buffer if the game fits. Increase
+  the buffer to at least twice the state size for larger heaps. A larger
+  `rewind_granularity` reduces the number of snapshots per second.
+  Run `tools/check_libretro_rewind.sh` for a frontend timing check.
+  Rewind keeps newer RecordStore and FileConnection writes and discards
+  native media handles. Manual saves remain the supported mechanism.
+
+  In five consecutive mock-frontend round trips with `loopdemo` and a 128 MB
+  heap, median save/load times fell from 1515/1461 ms at commit `122088e5`
+  to 8.74/9.58 ms after trimming the free tail. This measures core calls on a
+  small workload. Frontend compression, disk I/O and rewind history management
+  cost additional time. Games with objects near the heap limit save more data.
+- **Runahead** — the asynchronous worker, wall-clock timers, file writes and
+  Java scheduling can produce different frames when replaying the same input.
+  The core does not advertise runahead.
 - **Netplay** — rollback netplay needs cheap, deterministic snapshots and a
   stable input-to-frame mapping. The same nondeterminism, the multi-megabyte
   state and the single process-wide VM make lockstep/rollback synchronization
@@ -634,15 +628,16 @@ RETROARCH=/path/to/retroarch tools/check_libretro_retroarch.sh \
 # than a frame-rate measurement.
 tools/check_libretro_retroarch_corpus.sh \
   build/libretro-check/libretro/nano_j2me_libretro.so 600
-# Frontend rewind smoke check.  RetroArch snapshots the whole Java heap, so
-# this only fits with a small heap budget; the script asserts the rewind buffer
-# initializes and the snapshots fit, and prints the wall-time cost.
+# Frontend rewind smoke check. RetroArch sizes the buffer from the heap
+# limit. Check that snapshots fit and measure the wall-time cost.
 tools/check_libretro_rewind.sh \
   build/libretro-check/libretro/nano_j2me_libretro.so tests/fixtures/loopdemo.jar 600
 # Real-frontend save-state round trip: launch 1 lets RetroArch auto-save on
 # unload, launch 2 auto-loads the same file and must log
 # "[nano_j2me] resumed from a save state".
 tools/check_libretro_retroarch_state.sh \
+  build/libretro-check/libretro/nano_j2me_libretro.so tests/fixtures/loopdemo.jar 150
+NJ_RA_HEAP=128 tools/check_libretro_retroarch_state.sh \
   build/libretro-check/libretro/nano_j2me_libretro.so tests/fixtures/loopdemo.jar 150
 tools/check_no_statics.sh
 # Offline validation of the prepared upstream submission bundle.  Without the
