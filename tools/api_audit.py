@@ -127,6 +127,8 @@ def expand_calls(text, defs):
     for _ in range(8):
         changed = False
         for name, (params, body) in defs.items():
+            if name not in text:
+                continue
             pos = 0
             while True:
                 m = re.compile(r'\b' + re.escape(name) + r'[ \t]*\(').search(text, pos)
@@ -209,24 +211,32 @@ def main(argv):
         print("no %s: run tools/build_api_ref.py first" % REF, file=sys.stderr)
         return 2
 
-    headers = "\n".join(t for p, t in read_files() if p.endswith(".h"))
+    files = read_files()
+    headers = "\n".join(t for p, t in files if p.endswith(".h"))
+    # All translation units share the same header prefix. Strip comments
+    # once, but keep the raw definitions for per-source overrides and for
+    # aliases whose expansion depends on a local macro.
+    header_src = shared.strip_comments(headers) + "\n"
+    header_defs = "\n".join(line for line in headers.split("\n")
+                             if line.lstrip(" \t").startswith("#")) + "\n"
+    header_calls = read_call_macros(headers)
     # Some classes are declared by a list macro rather than a table row (the
     # exception hierarchy is built by X("java/lang/Exception", ...) inside
     # NJ_EXC_LIST).  Those cannot be read statically here, so they are reported
     # as unread rather than as missing: a false alarm costs more than a blind
     # spot, and the tables they feed are checked by test_natives anyway.
     generated = set()
-    for path, text in read_files():
+    for path, text in files:
         generated.update(re.findall(r'"((?:[A-Za-z_$][\w$]*/)+[A-Za-z_$][\w$]*)"', text))
     arrays = {}          # path -> {array name: entries}
     classes = {}         # class name -> [(super, array name, path)]
-    for path, text in read_files():
+    for path, text in files:
         if not path.endswith(".c"):
             continue
-        whole = headers + "\n" + text
-        macros = shared.read_macros(whole)
-        src = shared.strip_comments(whole)
-        src = expand_calls(src, read_call_macros(whole))
+        macros = shared.read_macros(header_defs + text)
+        calls = header_calls.copy()
+        calls.update(read_call_macros(text))
+        src = expand_calls(header_src + shared.strip_comments(text), calls)
         arrays[path] = parse_rows(src, macros)
         for cls_raw, sup_raw, arr in class_tables(src):
             cls = shared.descriptor(cls_raw, macros)
