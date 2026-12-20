@@ -457,6 +457,14 @@ static int present_canvas_direct(nj_vm *vm, const nj_surface *scr,
     if (!vm->port->hd_present_any_surface) {
         return 0;
     }
+    /* A GPU-resident presenter owns its physical target between presents.
+     * Even a port that advertises hd_present_any_surface must not receive a
+     * foreign Canvas companion until that presentation path has its own
+     * device regression coverage; otherwise a Canvas whose companion lost a
+     * layer (the 0.6.0 HUD flicker) would be presented as-is. */
+    if (vm->port->hd_present_gpu) {
+        return 0;
+    }
     if (vm->render_quality.scale < 2 || vm->render_quality.ssaa != 1) {
         return 0;
     }

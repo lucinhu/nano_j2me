@@ -209,7 +209,7 @@ NJ_NATIVE_FN(run_fixture)
     return vm->exception ? NJ_ERR : NJ_OK;
 }
 
-static int begin(fixture *f, const char *name)
+static int begin_render(fixture *f, const char *name, int render_scale, int render_ssaa)
 {
     static const nj_builtin_field fields[] = {
         { "id", "I", 0 }, { "mode", "I", 0 }, { "payload", "[I", 0 }
@@ -230,6 +230,8 @@ static int begin(fixture *f, const char *name)
     CHECK(nj_port_headless(&f->port) == NJ_OK);
     if (!f->port.ud) { return 0; }
     f->port.fps_cap = 0;
+    f->port.render_scale = render_scale;
+    f->port.render_ssaa = render_ssaa;
     f->present = f->port.display_present;
     f->port.display_present = observe_present;
     f->vm = nj_vm_create(&f->port, 4u * 1024u * 1024u);
@@ -254,6 +256,11 @@ static int begin(fixture *f, const char *name)
         return 0;
     }
     return 1;
+}
+
+static int begin(fixture *f, const char *name)
+{
+    return begin_render(f, name, 1, 1);
 }
 
 static void end(fixture *f)

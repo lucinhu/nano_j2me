@@ -936,7 +936,10 @@ typedef struct nj_port {
     void (*hd_present_detach)(void *ud);
     /* The HD presenter consumes the physical target on the GPU, so the CPU
      * does not need it current before a present: skip the export that the
-     * software present path needs (the next CPU draw still syncs). */
+     * software present path needs (the next CPU draw still syncs).  A GPU
+     * presenter must not receive a foreign Canvas companion through
+     * NJ_PRESENT_CANVAS_DIRECT; the VM keeps the screen-mirror expansion
+     * path until that combination has device regression coverage. */
     int hd_present_gpu;
     int (*hd_present_frame)(void *ud, const nj_surface *frame);
     void *hd_present_ud;

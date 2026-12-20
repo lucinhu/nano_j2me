@@ -2020,11 +2020,12 @@ int nj_vk_renderer_attach(nj_port *port) {
         port->hd_present_frame = nj_vk_renderer_present_frame;
         port->hd_present_view = nj_vk_renderer_present_view;
         port->hd_present_ud = r;
-        /* The presenter consumes whatever frame it is handed: the resident
-         * mirror it adopted, or a foreign CPU surface (a full-screen Canvas
-         * companion) it uploads itself.  FSR2 is excluded by the VM until the
-         * combination is verified on a device (render_quality.fsr2). */
-        port->hd_present_any_surface = 1;
+        /* The resident presenter only owns the mirror it adopted.  Direct
+         * Canvas presentation handed it a foreign companion and lost parts
+         * of the frame on a real device again (0.6.0 HUD flicker), so keep
+         * the VM on the screen-mirror expansion path.  FSR2 remains excluded
+         * by the VM as well (render_quality.fsr2). */
+        port->hd_present_any_surface = 0;
         port->hd_present_gpu = 1;
     }
 #endif
