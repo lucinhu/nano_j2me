@@ -12,6 +12,14 @@ if(NJ_BUILD_TESTS AND NJ_BUILD_LIBRETRO AND UNIX
   target_include_directories(test_libretro_frontend PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/port/libretro)
   target_link_libraries(test_libretro_frontend PRIVATE ${CMAKE_DL_LIBS})
+  if(NJ_SANITIZE)
+    # The core .so is instrumented; the executable that dlopen()s it must link
+    # the same sanitizer runtime or ASan refuses to start.
+    target_compile_options(test_libretro_frontend PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(test_libretro_frontend PRIVATE
+      -fsanitize=address,undefined)
+  endif()
 
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_libretro_frontend.sh)
     # The harness executable dlopen()s the core.  When the core is built with
