@@ -355,7 +355,10 @@ static void vm_test(void)
     for (i = 0; i < 2; ++i) vm_calls(vm[i],&p[i]);
     CHECK(p[0].calls == 4u*(unsigned)ACTIVE && p[1].calls == p[0].calls);
     CHECK(p[0].accepted == 2u*(unsigned)ACTIVE && p[1].accepted == p[0].accepted);
-    for (i = 0; i < 2; ++i) CHECK(nj_vm_destroy(vm[i]) > 0);
+    for (i = 0; i < 2; ++i) {
+        CHECK(nj_vm_destroy(vm[i]) > 0);
+        nj_port_shutdown(&ports[i]);
+    }
 }
 #endif
 #endif
