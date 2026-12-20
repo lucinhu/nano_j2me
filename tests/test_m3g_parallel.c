@@ -56,7 +56,52 @@ static void batch_case(int format)
     nj_u8 tris = t.vm->tris;
     render(&t);
     CHECK(t.vm->tris - tris == 2*N);
-    if (test_parallel_for) CHECK(fork_count - before == 2);
+    /* The full 32-triangle batch exceeds the accumulated-work threshold and
+     * forks; the six-triangle tail is below it and stays serial. */
+    if (test_parallel_for) CHECK(fork_count - before == 1);
+    guards(&t);
+    CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
+    CHECK(fwrite(depth(&t), sizeof(nj_s4), W*H, capture) == W*H);
+    destroy(&t);
+}
+
+/* Enough triangles to enter the batch path, but far too little visible work
+ * to justify a cross-core handoff. Ten tiny strips (20 triangles) cover only
+ * a few hundred pixels in total. */
+static void tiny_batch_case(int format)
+{
+    enum { N = 10 };
+    target t;
+    nj_value a[2];
+    init(&t, format);
+    nj_ref indices = nj_root(t.vm, nj_int_array_new(t.vm, N * 4));
+    nj_ref lengths = nj_root(t.vm, nj_int_array_new(t.vm, N));
+    CHECK(indices && lengths);
+    for (int i = 0; i < N; ++i) {
+        ((nj_s4 *)nj_array_data(lengths))[i] = 4;
+        for (int j = 0; j < 4; ++j)
+            ((nj_s4 *)nj_array_data(indices))[4*i+j] = (i & 1) ? 3 - j : j;
+    }
+    t.ib = nj_root(t.vm, nj_object_new(t.vm, C("TriangleStripArray")));
+    a[0].r = indices;
+    a[1].r = lengths;
+    CHECK(nj_call_special(t.vm, t.ib, C("TriangleStripArray"), "<init>",
+                          "([I[I)V", a, NULL) == NJ_OK);
+    {
+        static const nj_s2 tiny[12] = {-2, -2, -4, 2, -2, -4,
+                                       -2, 2, -4, 2, 2, -4};
+        memcpy(nj_array_data(t.positions), tiny, sizeof tiny);
+    }
+    texture(&t, 0x51c43210u, 0x802893cau);
+    integer(&t, t.cm, C("CompositingMode"), "setBlending", "(I)V", 64);
+    integer(&t, t.cm, C("CompositingMode"), "setDepthTestEnable", "(Z)V", 0);
+    viewport(&t, 31, 47, 83, 71);
+    clear(&t);
+    unsigned before = fork_count;
+    nj_u8 tris = t.vm->tris;
+    render(&t);
+    CHECK(t.vm->tris - tris == 2*N);
+    if (test_parallel_for) CHECK(fork_count == before);
     guards(&t);
     CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
     CHECK(fwrite(depth(&t), sizeof(nj_s4), W*H, capture) == W*H);
@@ -162,6 +207,9 @@ static void run_cases(FILE *file)
     batch_case(NJ_PIXFMT_RGB565);
     batch_case(NJ_PIXFMT_RGB888);
     batch_case(NJ_PIXFMT_ARGB8888);
+    tiny_batch_case(NJ_PIXFMT_RGB565);
+    tiny_batch_case(NJ_PIXFMT_RGB888);
+    tiny_batch_case(NJ_PIXFMT_ARGB8888);
     cases(NJ_PIXFMT_RGB565);
     cases(NJ_PIXFMT_RGB888);
     cases(NJ_PIXFMT_ARGB8888);

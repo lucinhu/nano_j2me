@@ -48,7 +48,7 @@ static nj_u4 sw_batch_flush(nj_vm *vm, m3g_batch *b)
     } else {
         /* Follow the geometry, not the centre of the display. A mesh
          * can occupy just a few rows near the top of the viewport. */
-        float total = 0.0f, weights = 0.0f;
+        float total = 0.0f, weights = 0.0f, work = 0.0f;
         int top = b->sw->vy, bottom = top + b->sw->vh;
         int left = b->sw->vx, right = left + b->sw->vw;
         for (nj_u4 i = 0; i < b->count; ++i) {
@@ -65,13 +65,47 @@ static nj_u4 sw_batch_flush(nj_vm *vm, m3g_batch *b)
             float weight = 128.0f + fabsf((x1-x0)*(y2-y0) - (x2-x0)*(y1-y0));
             total += (y0 + y1 + y2) * weight;
             weights += weight;
+            /* Conservative pixel work: the smaller of the triangle's own
+             * area and its viewport-clipped bounding-box area. Bounding
+             * boxes alone would charge thin diagonal triangles for empty
+             * space, while the full triangle alone would charge off-screen
+             * geometry. sw_tri's per-triangle gate is 8192 on both its
+             * doubled cross product and its visible box; the batch instead
+             * sums actual pixel area against the same 8192-pixel threshold,
+             * so a run of smaller triangles can add up to a paid handoff. */
+            float area = (xy[2]-xy[0])*(xy[5]-xy[1]) -
+                         (xy[4]-xy[0])*(xy[3]-xy[1]);
+            float tri = 0.5f * fabsf(area);
+            float lx = sw_coord_max((float)left,
+                sw_coord_min(sw_coord_min(xy[0], xy[2]), xy[4]));
+            float hx = sw_coord_min((float)right,
+                sw_coord_max(sw_coord_max(xy[0], xy[2]), xy[4]));
+            float ly = sw_coord_max((float)top,
+                sw_coord_min(sw_coord_min(xy[1], xy[3]), xy[5]));
+            float hy = sw_coord_min((float)bottom,
+                sw_coord_max(sw_coord_max(xy[1], xy[3]), xy[5]));
+            if (hx > lx && hy > ly) {
+                float box = (hx-lx)*(hy-ly);
+                work += tri < box ? tri : box;
+            }
         }
-        float mean = total / (3.0f * weights);
-        b->cut = mean >= (float)bottom ? bottom : (int)mean;
-        vm->port->parallel_for(vm->port->ud, sw_batch_work, b, 2u);
-        /* A triangle spanning both halves still counts only once. */
-        nj_u4 mask = b->drawn[0] | b->drawn[1];
-        while (mask) { ++drawn; mask &= mask - 1u; }
+        if (work >= 8192.0f) {
+            float mean = total / (3.0f * weights);
+            b->cut = mean >= (float)bottom ? bottom : (int)mean;
+            vm->port->parallel_for(vm->port->ud, sw_batch_work, b, 2u);
+            /* A triangle spanning both halves still counts only once. */
+            nj_u4 mask = b->drawn[0] | b->drawn[1];
+            while (mask) { ++drawn; mask &= mask - 1u; }
+        } else {
+            /* Not enough work to pay for a cross-core handoff. Run serially,
+             * but through sw_tri so an individually large triangle still
+             * keeps its own per-triangle decision. */
+            for (nj_u4 i = 0; i < b->count; ++i) {
+                const m3g_command *c = &b->commands[i];
+                drawn += sw_tri(vm, b->sw, c->xy, c->inv, c->depth, c->st, b->textured,
+                                c->rgb, c->rgb2, b->twosided);
+            }
+        }
     }
     b->count = 0;
     return drawn;
