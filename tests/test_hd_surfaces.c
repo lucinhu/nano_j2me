@@ -377,6 +377,25 @@ static void check_extremes(void)
     }
 }
 
+static void check_asset_filter_mapping(void)
+{
+    for (int filter = NJ_ASSET_NEAREST; filter <= NJ_ASSET_FSR1_STRONG; ++filter) {
+        nj_port port = {0};
+        CHECK(nj_port_headless_ex(&port, 12, 8, 0, NULL) == NJ_OK);
+        port.display_hd = capture;
+        port.render_scale = 2;
+        port.render_smooth_assets = filter;
+        nj_vm *vm = nj_vm_create(&port, 1024u * 1024u);
+        CHECK(vm);
+        CHECK(vm->render_quality.smooth_assets == filter);
+        nj_surface *screen = nj_midp_screen(vm);
+        nj_render_mirror *m = nj_midp_hd_target(vm, screen);
+        CHECK(m && m->smooth_assets == filter);
+        nj_vm_destroy(vm);
+        nj_port_shutdown(&port);
+    }
+}
+
 int main(void)
 {
     nj_port port = {0};
@@ -437,5 +456,6 @@ int main(void)
     check_resolve_rows();
     check_extremes();
     check_missing_source();
+    check_asset_filter_mapping();
     return 0;
 }
