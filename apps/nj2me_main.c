@@ -1263,7 +1263,7 @@ int main(int argc, char **argv)
         /* The Vulkan port reads this at attach time; the flag is the CLI-side
          * spelling of the same opt-in that the Android build reads from a
          * debug property. */
-        setenv("NJ_VK_RESIDENT", "1", 1);
+        NJ_CLI_SETENV("NJ_VK_RESIDENT", "1");
     }
     {
         int prc = setup_port(&c, &port, &settings);
