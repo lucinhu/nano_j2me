@@ -339,7 +339,7 @@ static void m3g_temporal_triangle(m3g_jr *r, const jr_vtx *a, const jr_vtx *b,
     memset(s->scratch_z + (size_t)y * s->w + x0, 0,
            (size_t)(x1 - x0) * sizeof(nj_s4));
   if (!sw_tri_band(&sw, jit, inv, depth, st, sw.tex && (r->tpos || sw.sprite),
-                   rgb, rgb2, r->twosided, -1))
+                   rgb, rgb2, r->twosided, -1, -1))
     return;
   float area = temporal_edge(xy[0], xy[1], xy[2], xy[3], xy[4], xy[5]);
   for (int y = y0; y < y1; y++)
