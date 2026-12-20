@@ -144,6 +144,16 @@ static int inject_open(void *ud, const char *name, const char *mode,
     return g_inject_base.file_open(g_inject_base.ud, name, mode, out);
 }
 
+/* Opens normally and accepts only 3 bytes of any write, so a save reaches the
+ * writer buffer's flush and its deferred failure must still be reported. */
+static nj_s4 inject_short_write(void *ud, nj_file *f, const void *p, nj_u4 n)
+{
+    (void)ud;
+    (void)f;
+    (void)p;
+    return n > 3u ? 3 : (nj_s4)n;
+}
+
 /* What the VM's clock reads right now, given it was created at the current
  * value of the counter.  Only valid immediately after creating a VM. */
 static nj_s8 clock_vm_now(void)
@@ -1084,6 +1094,78 @@ static void test_write_failure_keeps_timestamp(const nj_port *base,
         clean(vm, "fault/recover");
         nj_vm_destroy(vm);
     }
+}
+
+/* A mutation whose save fails inside the buffered write path must report the
+ * failure and must not publish a new lastModified, just like the open-failure
+ * case above. */
+static void test_short_write_keeps_timestamp(const nj_port *base,
+                                             const char *dir)
+{
+    const char *name = "writefault.sav";
+    char path[1200];
+    nj_port port = make_port(base, dir, 0);
+    nj_vm *vm;
+    nj_ref store;
+    nj_s8 saved;
+
+    store_path(path, sizeof(path), dir, name);
+    (void)remove(path);
+
+    clock_reset();
+    vm = vm_new(&port);
+    if (!vm) {
+        return;
+    }
+    store = open_store(vm, name, 1, "writefault/setup");
+    if (!store) {
+        clean(vm, "writefault/setup");
+        nj_vm_destroy(vm);
+        return;
+    }
+    clock_advance(1000u);
+    (void)add_bytes(vm, store, "keep", 4u, "writefault/setup-add");
+    saved = EPOCH_2040_MS + 1000;
+    close_store(vm, store, "writefault/setup");
+    clean(vm, "writefault/setup");
+    nj_vm_destroy(vm);
+
+    port = make_port(base, dir, 0);
+    port.file_write = inject_short_write;
+    clock_advance(4000u);
+    vm = vm_new(&port);
+    if (!vm) {
+        return;
+    }
+    store = open_store(vm, name, 0, "writefault/reopen");
+    if (store) {
+        nj_ref arr;
+        nj_value a[3], ret;
+        nj_status st;
+
+        clock_advance(2000u);
+        arr = nj_byte_array_new(vm, 1u);
+        if (arr) {
+            arr->u.bytes[0] = 'X';
+        }
+        a[0] = vref(arr);
+        a[1] = vint(0);
+        a[2] = vint(1);
+        ret.bits = 0u;
+        st = nj_call(vm, store, RS, "addRecord", "([BII)I", a, &ret);
+        OK_MSG(st != NJ_OK && nj_has_exception(vm),
+               "a buffered save that is short-written reports failure");
+        OK_MSG(nj_has_exception(vm) &&
+               strstr(nj_exception_describe(vm), "RecordStoreException"),
+               "the buffered save failure is a RecordStoreException (%s)",
+               nj_has_exception(vm) ? nj_exception_describe(vm) : "none");
+        nj_clear_exception(vm);
+        expect_lm(vm, store, saved,
+                  "short write must not move lastModified");
+    }
+    clean(vm, "writefault/reopen");
+    /* Closing would save again through the same failing hook. */
+    nj_vm_destroy(vm);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2258,6 +2340,7 @@ int main(void)
     snprintf(dir, sizeof(dir), "%s/getlastmodified-fault", base_dir);
     mkdir_p(dir);
     test_write_failure_keeps_timestamp(&base_port, dir);
+    test_short_write_keeps_timestamp(&base_port, dir);
     test_port_backend(&base_port, dir);
     snprintf(dir, sizeof(dir), "%s/api-regression", base_dir);
     mkdir_p(dir);

@@ -463,6 +463,11 @@ static nj_status rs_notify_enumerations(nj_vm *vm, nj_ref rs);
 /* ------------------------------------------------------------------ */
 /* Persistence                                                         */
 /* ------------------------------------------------------------------ */
+/* Small fixed buffer: a save writes many u2/u4 fields and record payloads,
+ * and unbuffered port hooks turn each field into its own file_write call.
+ * Large payloads bypass the buffer, so a big record still costs one write. */
+#define NJ_RS_WRITE_BUF 1024u
+
 typedef struct rs_writer {
     nj_vm   *vm;
     nj_file  f;
@@ -470,6 +475,8 @@ typedef struct rs_writer {
 #if NJ_USE_LIBC
     FILE    *fp;        /* hosted fallback; the port's hooks win when present */
 #endif
+    nj_u1    buf[NJ_RS_WRITE_BUF];
+    nj_u4    used;      /* bytes in buf not yet handed to the file */
     nj_u4    written;
     int      failed;    /* a short write: the file is incomplete */
 } rs_writer;
@@ -579,15 +586,13 @@ static int w_open(nj_vm *vm, rs_writer *w, const char *path)
 }
 
 /*
- * Append bytes.  A port hook or the C library may accept only part of what it
- * was given (or fail outright); that is recorded instead of being rounded up
- * to success, so rs_save() can report the failure and keep the old timestamp.
+ * Hand bytes to the port hook or the C library.  A hook may accept only part
+ * of what it was given (or fail outright); that is recorded instead of being
+ * rounded up to success, so rs_save() can report the failure and keep the old
+ * timestamp.
  */
-static void w_bytes(rs_writer *w, const void *p, nj_u4 n)
+static void w_direct(rs_writer *w, const void *p, nj_u4 n)
 {
-    if (w->failed || n == 0u) {
-        return;
-    }
     if (w->use_port) {
         nj_s4 put = w->vm->port->file_write(w->vm->port->ud, &w->f, p, n);
         if (put < 0 || (nj_u4)put != n) {
@@ -604,6 +609,41 @@ static void w_bytes(rs_writer *w, const void *p, nj_u4 n)
         w->written += n;
 #endif
     }
+}
+
+static void w_flush(rs_writer *w)
+{
+    if (!w->failed && w->used != 0u) {
+        w_direct(w, w->buf, w->used);
+        w->used = 0u;
+    }
+}
+
+/*
+ * Append bytes through the fixed buffer.  On-disk ordering is unchanged; a
+ * failure can surface one flush later than before, but still inside rs_save()
+ * and before the timestamp is published.
+ */
+static void w_bytes(rs_writer *w, const void *p, nj_u4 n)
+{
+    if (w->failed || n == 0u) {
+        return;
+    }
+    if (n >= NJ_RS_WRITE_BUF) {
+        w_flush(w);
+        if (!w->failed) {
+            w_direct(w, p, n);
+        }
+        return;
+    }
+    if (n > (nj_u4)NJ_RS_WRITE_BUF - w->used) {
+        w_flush(w);
+        if (w->failed) {
+            return;
+        }
+    }
+    memcpy(w->buf + w->used, p, (size_t)n);
+    w->used += n;
 }
 
 static void w_u2(rs_writer *w, nj_u4 v)
@@ -640,7 +680,10 @@ static void w_u8(rs_writer *w, nj_s8 v)
 /* Returns 1 when every byte reached the file and the handle closed cleanly. */
 static int w_close(rs_writer *w)
 {
-    int ok = !w->failed;
+    int ok;
+
+    w_flush(w);
+    ok = !w->failed;
 
     if (w->use_port) {
         w->vm->port->file_close(w->vm->port->ud, &w->f);
@@ -860,6 +903,91 @@ static void r_close(rs_reader *r)
 }
 
 /*
+ * Read the records/ids Vectors without crossing into Java when they are the
+ * runtime's builtin java.util.Vector of builtin Integers - the same layout
+ * rs_find_ids() fast-paths.  The cached elementData pointers are only valid
+ * until the next Java call, so a save either validates every id and then
+ * stays in C, or follows the original bridge path for the whole write.  No
+ * Java call is made between validation and the last use of these pointers.
+ */
+typedef struct rs_save_view {
+    nj_ref   *recs;
+    nj_ref   *ids;
+    nj_s4     count;
+    nj_field *int_value;
+    int       fast;
+} rs_save_view;
+
+static void rs_save_view_open(nj_vm *vm, nj_ref recs, nj_ref ids,
+                              rs_save_view *v)
+{
+    nj_field *data, *count, *value;
+    nj_ref ra, ia;
+    nj_s4 rn, in, i;
+
+    v->recs = NULL;
+    v->ids = NULL;
+    v->count = 0;
+    v->int_value = NULL;
+    v->fast = 0;
+
+    data = nj_field_lookup(vm, "java/util/Vector", "elementData",
+                           "[Ljava/lang/Object;", 0);
+    count = nj_field_lookup(vm, "java/util/Vector", "elementCount", "I", 0);
+    value = nj_field_lookup(vm, "java/lang/Integer", "value", "I", 0);
+    if (!data || !count || !value) {
+        return;
+    }
+    if (recs->kind != NJ_OBJ_PLAIN || ids->kind != NJ_OBJ_PLAIN ||
+        recs->cls != data->owner || ids->cls != data->owner) {
+        return;
+    }
+
+    ra = nj_field_read_ref_fast(vm, recs, data);
+    ia = nj_field_read_ref_fast(vm, ids, data);
+    rn = nj_field_read_int_fast(vm, recs, count);
+    in = nj_field_read_int_fast(vm, ids, count);
+    if (rn != in || rn < 0 || !ra || !ia ||
+        ra->kind != NJ_OBJ_ARRAY || ia->kind != NJ_OBJ_ARRAY ||
+        ra->aflags != NJ_ARRAY_T_REF || ia->aflags != NJ_ARRAY_T_REF ||
+        !ra->u.refs || !ia->u.refs ||
+        (nj_u4)rn > ra->length || (nj_u4)rn > ia->length) {
+        return;
+    }
+
+    for (i = 0; i < rn; i++) {
+        nj_ref o = ia->u.refs[i];
+        if (o && (o->kind != NJ_OBJ_PLAIN || o->cls != value->owner)) {
+            return;
+        }
+    }
+
+    v->recs = ra->u.refs;
+    v->ids = ia->u.refs;
+    v->count = rn;
+    v->int_value = value;
+    v->fast = 1;
+}
+
+static nj_ref rs_save_rec(nj_vm *vm, rs_save_view *v, nj_ref recs, nj_s4 i)
+{
+    return v->fast ? v->recs[i] : vec_at(vm, recs, i);
+}
+
+static nj_s4 rs_save_id(nj_vm *vm, rs_save_view *v, nj_ref ids, nj_s4 i)
+{
+    nj_ref ido;
+
+    if (v->fast) {
+        ido = v->ids[i];
+        return ido ? nj_field_read_int_fast(vm, ido, v->int_value) : 0;
+    }
+    ido = vec_at(vm, ids, i);
+    return ido ? nj_call_int(vm, ido, "java/lang/Integer", "intValue", "()I",
+                             NULL) : 0;
+}
+
+/*
  * Write the store out.
  *
  * The whole file is rewritten on every modification.  A high-score table is a
@@ -888,6 +1016,7 @@ static nj_status rs_save(nj_vm *vm, nj_ref rs, int mutated)
     char nbuf[128];
     char path[320];
     rs_writer w;
+    rs_save_view view;
     nj_s4 n, i;
     nj_u4 big;
     nj_s8 ts;
@@ -920,24 +1049,23 @@ static nj_status rs_save(nj_vm *vm, nj_ref rs, int mutated)
     w_u2(&w, 0u);
     w_u2(&w, (nj_u4)rs_geti(vm, rs, NJ_F_RS_NEXTID));
 
-    n = vec_size(vm, recs);
+    rs_save_view_open(vm, recs, ids, &view);
+    n = view.fast ? view.count : vec_size(vm, recs);
     w_u2(&w, (nj_u4)n);
 
     /* Records whose length does not fit the u2 header go into the overflow
      * section written after the record area; count them first. */
     big = 0u;
     for (i = 0; i < n; i++) {
-        nj_ref rec = vec_at(vm, recs, i);
+        nj_ref rec = rs_save_rec(vm, &view, recs, i);
         if (rec && rec->length > 0xFFFFu) {
             big++;
         }
     }
 
     for (i = 0; i < n; i++) {
-        nj_ref rec = vec_at(vm, recs, i);
-        nj_ref ido = vec_at(vm, ids, i);
-        nj_s4 id = ido ? nj_call_int(vm, ido, "java/lang/Integer", "intValue",
-                                     "()I", NULL) : 0;
+        nj_ref rec = rs_save_rec(vm, &view, recs, i);
+        nj_s4 id = rs_save_id(vm, &view, ids, i);
         nj_u4 len = rec ? rec->length : 0u;
 
         w_u2(&w, (nj_u4)id);
@@ -955,16 +1083,14 @@ static nj_status rs_save(nj_vm *vm, nj_ref rs, int mutated)
         w_u4(&w, NJ_RS_BIG_VERSION);
         w_u4(&w, big);
         for (i = 0; i < n; i++) {
-            nj_ref rec = vec_at(vm, recs, i);
-            nj_ref ido = vec_at(vm, ids, i);
+            nj_ref rec = rs_save_rec(vm, &view, recs, i);
             nj_s4 id;
             nj_u4 len;
 
             if (!rec || rec->length <= 0xFFFFu) {
                 continue;
             }
-            id = ido ? nj_call_int(vm, ido, "java/lang/Integer", "intValue",
-                                   "()I", NULL) : 0;
+            id = rs_save_id(vm, &view, ids, i);
             len = rec->length;
             w_u2(&w, (nj_u4)id);
             w_u2(&w, 0u);
