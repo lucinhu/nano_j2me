@@ -64,7 +64,7 @@ paragraph predates the final release and is kept for history.
 The core identifier is `nano_j2me`; metadata uses `systemid = "j2me"`, matching
 existing J2ME metadata. Libraries use `nano_j2me_libretro.so`, `.dll` or `.dylib`.
 The Android CI template publishes the `_libretro_android.so` suffix. The source
-version is currently 0.6.0; refresh the metadata version whenever that changes.
+version is currently 0.6.1; refresh the metadata version whenever that changes.
 
 ## Readiness status, checked 2026-11-15
 
@@ -2392,7 +2392,7 @@ Both upstream PRs remain open; neither has been merged or accepted.
 
 The [current manual](libretro/nano_j2me.md) and source info file include JAD
 and device options. The [prepared snapshots](libretro/upstream/) now carry
-the v0.6.0 metadata and page. The fork branches and live library page remain
+the v0.6.1 metadata and page. The fork branches and live library page remain
 at the earlier v0.5.68 submission until they are updated upstream. Older
 builds accept only JARs.
 
@@ -2405,7 +2405,7 @@ builds accept only JARs.
   and [Pages deployment](https://github.com/libretro/docs/actions/runs/50511684472) succeeded.
   The upstream Markdown matched the [bundled page](libretro/upstream/nano_j2me.md)
   at that submission and documents all 19 option keys; the prepared bundle
-  now carries the v0.6.0 page.
+  now carries the v0.6.1 page.
 * [libretro-super #2204](https://github.com/libretro/libretro-super/pull/2204)
   remains open and mergeable at `c79b6434`. The single-file patch applies to
   master `c1bf9485`. The PR description links the published docs and asks
