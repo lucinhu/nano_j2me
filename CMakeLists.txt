@@ -17,7 +17,7 @@
 #  built and is what the tests use).
 # =====================================================================
 cmake_minimum_required(VERSION 3.16)
-project(nano_j2me VERSION 0.5.68 LANGUAGES C)
+project(nano_j2me VERSION 0.6.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -182,7 +182,7 @@ set(NJ_THREADED_DISPATCH ${NJ_THREADED_DISPATCH_DEFAULT} CACHE STRING "Use the c
 set(NJ_ENABLE_SUPERINSTR 1 CACHE STRING "Run fused bytecode pairs in one dispatch (no RAM cost)")
 set(NJ_ENABLE_JUMP_THREADING 1 CACHE STRING "Follow goto chains without re-dispatching")
 set(NJ_ENABLE_ENGINE 0 CACHE STRING "Pluggable execution engine interface")
-set(NJ_ENABLE_JIT 0 CACHE STRING "Enable the RV32/ARM64/x86-64 baseline JIT (implies engine interface)")
+set(NJ_ENABLE_JIT 0 CACHE STRING "Enable the RV32/ARM64/x86-64/MIPS32 baseline JIT (implies engine interface)")
 if(NOT NJ_ENABLE_JIT MATCHES "^[01]$")
   message(FATAL_ERROR "NJ_ENABLE_JIT must be 0 or 1")
 endif()

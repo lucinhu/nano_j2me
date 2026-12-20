@@ -1,22 +1,12 @@
-From c79b6434902c4382f9bebac40ee465f249d7d48c Mon Sep 17 00:00:00 2001
-From: lucinhu <lucinhu@users.noreply.github.com>
-Date: Wed, 25 Nov 2026 20:56:18 +0800
-Subject: [PATCH] info: add nano_j2me (Mobile - J2ME)
-
----
- dist/info/nano_j2me_libretro.info | 31 +++++++++++++++++++++++++++++++
- 1 file changed, 31 insertions(+)
- create mode 100644 dist/info/nano_j2me_libretro.info
-
 diff --git a/dist/info/nano_j2me_libretro.info b/dist/info/nano_j2me_libretro.info
 new file mode 100644
-index 00000000..8f1359a7
+index 0000000..0c59a59
 --- /dev/null
 +++ b/dist/info/nano_j2me_libretro.info
 @@ -0,0 +1,31 @@
 +display_name = "Mobile - J2ME (nano_j2me)"
 +authors = "nano_j2me contributors"
-+supported_extensions = "jar"
++supported_extensions = "jar|jad"
 +corename = "nano_j2me"
 +manufacturer = "Sun Microsystems"
 +categories = "Emulator"
@@ -27,7 +17,7 @@ index 00000000..8f1359a7
 +# Preserve all applicable MIT, OFL and Apache license/notice files in packages.
 +license = "MIT|OFL-1.1|Apache-2.0"
 +permissions = ""
-+display_version = "0.5.68"
++display_version = "0.6.0"
 +supports_no_game = "false"
 +# Manual states only; architecture/ABI/build dependent, with external resources omitted.
 +savestate = "true"
@@ -43,7 +33,5 @@ index 00000000..8f1359a7
 +needs_fullpath = "true"
 +disk_control = "false"
 +is_experimental = "true"
-+notes = "Local JAR MIDlet-1 loading; JAD files are not read. RMS and FileConnection saves are core-managed under <save directory>/nano_j2me/<normalized JAR stem>/. Manual save states are architecture/ABI/build dependent; decoded heap PCM and playback cursors are preserved, native playback handles/queues are cleared, and external files are not rewound. Frontend rewind is usable when a state fits the frontend buffer; no claim for auto-heap states, runahead, netplay or determinism. MIT code, Apache-2.0 AMR data and OFL font notices accompany distribution."
-+description = "A native C99 J2ME runtime for MIDP MIDlets, with handset profiles, keypad/pointer input and software video. No external JVM or BIOS is required. Loads local JAR content; JAD and network services are not supported by this core."
--- 
-2.56.1
++notes = "Load a local JAR or a JAD naming a JAR in the same directory. RMS and FileConnection use <save directory>/nano_j2me/<normalized JAR stem>/. Manual states depend on architecture, ABI, build and content. Rewind requires sufficient buffer space. Active network or Bluetooth backends disable states and rewind. External files and live connections are not rewound."
++description = "Native C99 MIDP runtime with handset profiles, keypad, pointer, rumble and optional frontend sensors. HTTP, HTTPS, TCP and Linux Bluetooth serial clients depend on build options and require opt-in. No external JVM or BIOS is required."

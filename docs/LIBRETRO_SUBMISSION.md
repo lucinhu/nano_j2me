@@ -48,7 +48,7 @@ paragraph predates the final release and is kept for history.
 | Library page draft | [nano_j2me library page](libretro/nano_j2me.md) | `libretro/docs`, `docs/library/nano_j2me.md` plus navigation/index updates |
 | Copy-ready upstream bundle | [docs/libretro/upstream/](libretro/upstream/README.md) | exact `.info` and documentation-page copies plus index-update checklist for the two PRs |
 | `libretro-super` patch | [libretro-super-nano_j2me-info.patch](libretro/upstream/libretro-super-nano_j2me-info.patch) | one-file diff adding `dist/info/nano_j2me_libretro.info`; verified against `libretro-super` master `93f0b2ea` and the current PR head `c79b6434` |
-| `libretro/docs` patch | [libretro-docs-nano_j2me.patch](libretro/upstream/libretro-docs-nano_j2me.patch) | 5-file, +306-line diff: library page with upstream front matter, `mkdocs.yml` nav, `core-list.md`, `licenses.md`, `see-also.md`; verified against `libretro/docs` master `2ccb1c33` and the current PR head `16971949`; `mkdocs build --strict` passes |
+| `libretro/docs` patch | [libretro-docs-nano_j2me.patch](libretro/upstream/libretro-docs-nano_j2me.patch) | 5-file, +363-line diff: library page with upstream front matter, `mkdocs.yml` nav, `core-list.md`, `licenses.md`, `see-also.md`; targets `libretro/docs` master `2ccb1c33`, the pre-merge base of PR #1239 |
 | Open PR record: `libretro-super` | [PR-libretro-super.md](libretro/upstream/PR-libretro-super.md) | current title, branch head, body and checklist for the `.info` PR |
 | Open PR record: `libretro/docs` | [PR-libretro-docs.md](libretro/upstream/PR-libretro-docs.md) | current title, branch head, body and checklist for the library-page PR |
 | CI template simulation | [tools/simulate_ci_builds.sh](../tools/simulate_ci_builds.sh) | local pre-submission check that the Linux/Windows/Android template command shapes build and place artifacts where the templates collect them |
@@ -64,7 +64,7 @@ paragraph predates the final release and is kept for history.
 The core identifier is `nano_j2me`; metadata uses `systemid = "j2me"`, matching
 existing J2ME metadata. Libraries use `nano_j2me_libretro.so`, `.dll` or `.dylib`.
 The Android CI template publishes the `_libretro_android.so` suffix. The source
-version is currently 0.5.68; refresh the metadata version whenever that changes.
+version is currently 0.6.0; refresh the metadata version whenever that changes.
 
 ## Readiness status, checked 2026-11-15
 
@@ -2390,19 +2390,22 @@ Both upstream PRs remain open; neither has been merged or accepted.
 
 ## Upstream status (2026-12-20)
 
-The [current manual](libretro/nano_j2me.md) and source info file now include
-JAD and device options. The [upstream snapshots](libretro/upstream/) still
-describe the released core. Refresh the upstream page and the info PR when
-the first JAD-capable packages ship. Older builds accept only JARs.
+The [current manual](libretro/nano_j2me.md) and source info file include JAD
+and device options. The [prepared snapshots](libretro/upstream/) now carry
+the v0.6.0 metadata and page. The fork branches and live library page remain
+at the earlier v0.5.68 submission until they are updated upstream. Older
+builds accept only JARs.
 
-* [Docs #1239](https://github.com/libretro/docs/pull/1239) merged in
+* [Docs #1239](https://github.com/libretro/docs/pull/1239) merged at the time of
+  the v0.5.68 submission in
   [0707866c](https://github.com/libretro/docs/commit/0707866ce1922587d1df195ce975e5f12beea24b).
   Both PR workflows ([Build Docs](https://github.com/libretro/docs/actions/runs/49992834080)
   and [Typos](https://github.com/libretro/docs/actions/runs/49992834086)) expired while
   awaiting approval. Neither started a job. The [merged site's publish workflow](https://github.com/libretro/docs/actions/runs/50510761240)
   and [Pages deployment](https://github.com/libretro/docs/actions/runs/50511684472) succeeded.
-  The upstream Markdown matches the [bundled copy](libretro/upstream/nano_j2me.md)
-  and documents all 19 option keys.
+  The upstream Markdown matched the [bundled page](libretro/upstream/nano_j2me.md)
+  at that submission and documents all 19 option keys; the prepared bundle
+  now carries the v0.6.0 page.
 * [libretro-super #2204](https://github.com/libretro/libretro-super/pull/2204)
   remains open and mergeable at `c79b6434`. The single-file patch applies to
   master `c1bf9485`. The PR description links the published docs and asks

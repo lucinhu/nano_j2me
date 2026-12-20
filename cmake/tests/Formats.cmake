@@ -103,6 +103,11 @@ add_test(NAME check_api_audit
 # ESP32-S3 image stopped linking and nobody noticed until it was rebuilt.
 add_test(NAME check_port_sources
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_port_sources.py)
+# The runtime version is repeated in CMake, the public header, libretro
+# metadata and every Android manifest.  Android also compares versionCode as
+# an integer, where deleting dots would make 0.6.0 (60) older than 0.5.68.
+add_test(NAME check_release_version
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_release_version.py)
 # The audit is a text pass over every source unit and takes ~50 s on an idle
 # machine; under a loaded one it crossed the old 120 s ceiling and failed a
 # whole suite run as a timeout.  300 s leaves room to spare without hiding a

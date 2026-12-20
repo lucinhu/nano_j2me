@@ -207,8 +207,8 @@ tools/build_libretro_cores.sh --list    # 交叉编译 libretro 核心
 
 可选加速默认关闭：移植层的 GLES2 二维后端和 M3G/Micro3D 片段路径
 （`NJ_BUILD_GLES2_ACCEL=ON`，见 [docs/GLES2_BACKEND.md](docs/GLES2_BACKEND.md) 与
-[docs/GLES2_3D.md](docs/GLES2_3D.md)），以及 RV32/ARM64 的 JIT 后端
-（`NJ_ENABLE_JIT=1`，见 [docs/JIT.md](docs/JIT.md)）。
+[docs/GLES2_3D.md](docs/GLES2_3D.md)），以及 RV32、ARM64、System V x86-64
+和小端 MIPS32 的 JIT 后端（`NJ_ENABLE_JIT=1`，见 [docs/JIT.md](docs/JIT.md)）。
 
 ## 现状
 
@@ -224,7 +224,7 @@ tools/build_libretro_cores.sh --list    # 交叉编译 libretro 核心
 | Mascot Capsule Micro3D v3：figures、命令列表、仿射/平行/透视投影 | 完成 |
 | 网络：通过可移植移植层钩子提供 `http(s)://` 与 `socket://`；蓝牙发现和 JSR 256 传感器 | 在移植层提供无线能力时完成 |
 | 软件光栅器、点阵字体、图像解码器、DEFLATE/ZIP | 完成 |
-| 执行引擎 | 解释器，另有可选的 RV32/ARM64 JIT |
+| 执行引擎 | 解释器，另有可选的 RV32、ARM64、x86-64 和 MIPS32 JIT |
 
 兼容性是测出来的，不是声称的：[docs/CORPUS.md](docs/CORPUS.md) 的 404 个游戏语料
 中 **399 个可运行**；其余行都是游戏自身原因（一个在自己的线程里抛异常，两个自行退出，

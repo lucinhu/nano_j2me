@@ -28,7 +28,9 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(sed -n 's/^project(nano_j2me VERSION \([0-9][0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
 [ -n "$VERSION" ] || { echo "cannot read the version from CMakeLists.txt" >&2; exit 2; }
-VERSION_CODE=$((10#${VERSION//./}))
+# shellcheck source=android_version_code.sh
+. "$ROOT/tools/android_version_code.sh"
+VERSION_CODE="$(nj_android_version_code "$VERSION")" || exit 2
 FSR2_SDK=""
 OUT="$ROOT/build/android-release"
 LEGACY=1

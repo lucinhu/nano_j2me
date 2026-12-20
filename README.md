@@ -257,7 +257,8 @@ Optional accelerators stay off by default outside the Android release APKs
 port-side GLES2 2D backend and
 M3G/ Micro3D fragment path (`NJ_BUILD_GLES2_ACCEL=ON`, see
 [docs/GLES2_BACKEND.md](docs/GLES2_BACKEND.md) and
-[docs/GLES2_3D.md](docs/GLES2_3D.md)), and JIT backends for RV32/ARM64
+[docs/GLES2_3D.md](docs/GLES2_3D.md)), and JIT backends for RV32, ARM64,
+System V x86-64 and little-endian MIPS32
 (`NJ_ENABLE_JIT=1`, see [docs/JIT.md](docs/JIT.md)).
 
 ## Status
@@ -275,7 +276,7 @@ that way:
 | Mascot Capsule Micro3D v3: figures, command lists, affine/parallel/perspective projections | complete |
 | Networking: `http(s)://` and `socket://` via portable port hooks; Bluetooth discovery and JSR 256 sensors | complete where a port supplies the radio |
 | Software rasterizer, bitmap fonts, image decoders, DEFLATE/ZIP | complete |
-| Execution engines | interpreter, plus opt-in RV32/ARM64 JITs |
+| Execution engines | interpreter, plus opt-in RV32, ARM64, x86-64 and MIPS32 JITs |
 
 Compatibility is measured, not claimed: of the 404-title corpus in
 [docs/CORPUS.md](docs/CORPUS.md), **399 run**; the remaining rows are game-side

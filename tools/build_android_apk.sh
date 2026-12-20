@@ -40,7 +40,9 @@ PKG=com.lucinhu.nj2me
 # Read the release version from CMake and pass a decimal Android version code.
 VERSION="$(sed -n 's/^project(nano_j2me VERSION \([0-9][0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
 [ -n "$VERSION" ] || { echo 'missing CMake project version' >&2; exit 2; }
-VERSION_CODE=$((10#${VERSION//./}))
+# shellcheck source=android_version_code.sh
+. "$ROOT/tools/android_version_code.sh"
+VERSION_CODE="$(nj_android_version_code "$VERSION")" || exit 2
 ABIS=""
 FSR2_SDK=""
 MIN_API=21

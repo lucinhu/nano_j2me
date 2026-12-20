@@ -97,17 +97,16 @@ check_nonempty() { # check_nonempty <description> <file> [pattern]
 echo "== bundle files"
 check_nonempty "source .info exists" "$INFO"
 check_nonempty "bundle .info copy exists" "$BUNDLE_INFO"
-# The submitted snapshot predates JAD support. Permit only these three
-# fields to differ until the next release, and check both sets of extensions.
+# Since v0.6.0 the prepared snapshot carries the same JAD-capable metadata as
+# the source tree.  Keep both copies byte-identical so a release cannot ship a
+# stale submission copy.
 for name in source submitted; do
     if [ "$name" = source ]; then file=$INFO; else file=$BUNDLE_INFO; fi
-    sed -E '/^(supported_extensions|description|notes) = /d' "$file" > "$TMP/$name.fields"
     check_nonempty "$name .info has notes" "$file" '^notes = "..*"$'
     check_nonempty "$name .info has a description" "$file" '^description = "..*"$'
 done
-check "stable metadata matches the submission" cmp -s "$TMP/source.fields" "$TMP/submitted.fields"
-check "released metadata accepts JAR" grep -Fxq 'supported_extensions = "jar"' "$BUNDLE_INFO"
-check "development metadata accepts JAR and JAD" grep -Fxq 'supported_extensions = "jar|jad"' "$INFO"
+check "source and submission .info are byte-identical" cmp -s "$INFO" "$BUNDLE_INFO"
+check "submission metadata accepts JAR and JAD" grep -Fxq 'supported_extensions = "jar|jad"' "$BUNDLE_INFO"
 INFO_SHA=$(sha256sum "$INFO" 2>/dev/null | awk '{print $1}')
 printf '     .info SHA-256: %s\n' "${INFO_SHA:-unknown}"
 

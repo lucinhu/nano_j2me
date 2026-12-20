@@ -7,13 +7,14 @@ for the release comparison and Buildbot checks.
 
 | Repository | Contents | Record |
 | --- | --- | --- |
-| libretro/docs | The [merged page](nano_j2me.md), navigation, core list, licenses and related cores. The archived patch targets the pre-merge tree at `2ccb1c33`. | [#1239](PR-libretro-docs.md) |
-| libretro/libretro-super | [Core information](nano_j2me_libretro.info) for `dist/info/`. The patch at `c79b6434` applies to master `c1bf9485`. | [#2204](PR-libretro-super.md) |
+| libretro/docs | The [prepared 0.6.0 page](nano_j2me.md), navigation, core list, licenses and related cores. The archived patch targets the pre-merge tree at `2ccb1c33`. | [#1239](PR-libretro-docs.md) |
+| libretro/libretro-super | [Core information](nano_j2me_libretro.info) for `dist/info/`. The prepared patch applies to master `c1bf9485`. | [#2204](PR-libretro-super.md) |
 
-The snapshots describe v0.5.68. The [development manual](../nano_j2me.md)
-tracks the new JAD, network, Bluetooth, sensor and rumble options. Release
-packages use the metadata under `src/port/libretro/`. Refresh these snapshots
-with the upstream changes when publishing the next release.
+The snapshots describe v0.6.0 and include the JAD, network, Bluetooth, sensor
+and rumble options. Release packages use the metadata under
+`src/port/libretro/`. The linked PR records describe the last state pushed
+upstream; the fork branches and live library page still carry the v0.5.68
+submission. Refresh these snapshots again when publishing the next release.
 
 ## Verification
 

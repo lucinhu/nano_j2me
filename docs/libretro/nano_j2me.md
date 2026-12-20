@@ -175,7 +175,7 @@ reproducible baseline for replay and a future netplay path; see
 
 ## Connectivity and device input
 
-These options are available in current source builds after v0.5.68. Open
+These options are available in v0.6.0 and later. Open
 **Quick Menu → Core Options**, change the settings, then close and reload
 the content. Use a per-game override to allow access only for trusted games.
 
