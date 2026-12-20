@@ -2,6 +2,8 @@ package com.lucinhu.nj2me;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -13,6 +15,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
+import android.net.Uri;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -36,8 +39,11 @@ import android.graphics.Typeface;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -1489,6 +1495,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         LinearLayout searchRow = Md3.row(this, Md3.IC_TUNE, "搜索作弊数值",
                 null, false, null);
         LinearLayout save = Md3.row(this, Md3.IC_MEMORY, "保存状态", null, false, null);
+        LinearLayout exportSaves = Md3.row(this, Md3.IC_IMPORT, "导出存档",
+                "ZIP · 存档槽和全部 RMS 存档", false, null);
         LinearLayout quit = Md3.dangerRow(this, Md3.IC_POWER, "退出游戏", null);
 
         box.addView(Md3.header(this, "画面"));
@@ -1542,6 +1550,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         box.addView(graphicsDetails, Md3.gap(this, 6));
         box.addView(Md3.header(this, "存档"));
         box.addView(save);
+        box.addView(exportSaves);
         box.addView(Md3.divider(this));
         box.addView(rewindSetting());
         box.addView(Md3.header(this, "高级"));
@@ -1641,6 +1650,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             public void onClick(View v) {
                 dlg.dismiss();
                 saveSlotDialog();
+            }
+        });
+        exportSaves.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+                shareSaves();
             }
         });
         quit.setOnClickListener(new View.OnClickListener() {
@@ -1887,6 +1903,106 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             toast("这次没能保存：游戏线程正忙，这类游戏暂不支持中途存档");
         } else {
             toast("这次没能保存（错误 " + rc + "）");
+        }
+    }
+
+    /**
+     * Packs the game's saved states and the shared RMS directory into a ZIP and
+     * hands it to the system share sheet.  This is the way to move a save off a
+     * phone whose data directory the player cannot reach with a file manager.
+     *
+     * <p>The archive is written on a worker thread because reading every state
+     * and RMS file can take a moment; the share sheet itself starts on the main
+     * thread.  A live snapshot is deliberately not attempted here: this port's
+     * {@code nativeSaveState} refuses titles whose MIDlet thread is parked in
+     * {@code serviceRepaints}, so the already-written saves are the reliable
+     * contents.
+     */
+    private void shareSaves() {
+        final List<File> states = new ArrayList<File>();
+        for (int slot = 0; slot <= JarStore.SLOT_MAX; slot++) {
+            if (JarStore.hasSlot(this, jarName, slot)) {
+                states.add(JarStore.slotFile(this, jarName, slot));
+            }
+        }
+        final List<File> rms = new ArrayList<File>();
+        File[] files = JarStore.rmsRoot(this).listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isFile() && file.getName().endsWith(".rms")
+                        && file.length() > 0) {
+                    rms.add(file);
+                }
+            }
+        }
+        if (states.isEmpty() && rms.isEmpty()) {
+            toast("没有可导出的存档：先在游戏里存档，或在面板里保存状态");
+            return;
+        }
+
+        final File dir = SaveShareProvider.exportDir(this);
+        final long time = System.currentTimeMillis();
+        final File zip = new File(dir, SaveArchive.fileName(jarTitle, time));
+        final String title = jarTitle;
+        final String jar = jarName;
+        toast("正在打包存档…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                SaveArchive.Counts counts;
+                try {
+                    counts = SaveArchive.write(zip, title, jar, time, states, rms);
+                } catch (IOException e) {
+                    zip.delete();
+                    Log.i(TAG, "save export failed", e);
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!finishing) {
+                                toast("导出失败，可能存储空间不足");
+                            }
+                        }
+                    });
+                    return;
+                }
+                final int total = counts.states + counts.rms;
+                if (total == 0) {
+                    zip.delete();
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!finishing) {
+                                toast("没有可导出的存档文件");
+                            }
+                        }
+                    });
+                    return;
+                }
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!finishing) {
+                            shareArchive(zip);
+                        }
+                    }
+                });
+            }
+        }, "nj2me-save-export").start();
+    }
+
+    private void shareArchive(File zip) {
+        Uri uri = SaveShareProvider.uriFor(zip);
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("application/zip");
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.setClipData(ClipData.newRawUri("save", uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent chooser = Intent.createChooser(send, "分享存档");
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(chooser);
+        } catch (ActivityNotFoundException e) {
+            toast("没有可以分享文件的 app");
         }
     }
 

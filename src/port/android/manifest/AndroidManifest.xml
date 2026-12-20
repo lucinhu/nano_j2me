@@ -110,5 +110,13 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/NjTheme" />
+
+        <!-- The in-game export writes a ZIP into cache and shares it by content
+             URI.  Access is granted per shared file, not opened to other apps. -->
+        <provider
+            android:name=".SaveShareProvider"
+            android:authorities="com.lucinhu.nj2me.saveshare"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

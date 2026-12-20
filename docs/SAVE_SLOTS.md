@@ -58,12 +58,13 @@ load restores the arena and Java stacks in place, which is what the runner's
 
 ## Android
 
-The APK keeps its snapshots in the app's private files directory, one file per
-slot:
+The APK keeps snapshots next to each JAR in the app's external files directory
+(`Android/data/com.lucinhu.nj2me/files/jars`), falling back to internal files
+when there is no external volume, one file per slot:
 
 ```
-<filesDir>/<jar name>.state              slot 0, the original quick save
-<filesDir>/<jar name>-slot1.state        slot 1
+<jars>/<jar name>.state                  slot 0, the original quick save
+<jars>/<jar name>-slot1.state            slot 1
 ...                                     up to slot 4
 ```
 
@@ -76,6 +77,11 @@ slot:
   single "恢复进度" row is now this chooser, and legacy `.state` files appear as
   快速存档, so old snapshots still resume.
 - **删除存档** clears every slot for the game.
+- The panel's **导出存档** row packs the game's existing state slots and every
+  `files/rms/*.rms` file into a ZIP (`states/`, `rms/`, `manifest.txt`) and
+  opens the system share sheet.  It only reads saves that already exist: it
+  does not take a live snapshot, needs no storage permission, and can still be
+  used when **保存状态** reports that the MIDlet thread is busy.
 - Emulator verification checklist: save to 快速存档 and to 存档位 1, overwrite a
   slot (confirm dialog), relaunch the game from both slots, delete the archive
   and confirm the slots disappear.
