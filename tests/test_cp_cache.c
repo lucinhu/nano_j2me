@@ -243,6 +243,22 @@ static void real_resolver(void)
     cp_record(&caller,data,info,33,NJ_CP_METHODREF,20,26);
     malformed(vm,&caller,33,NJ_ERR,"NoSuchMethodError");
     CHECK(!nj_has_exception(vm),"all expected resolver exceptions cleared");
+    context="a full cache resets instead of failing resolution";
+    nj_host_free(vm,vm->cp_cache); vm->cp_cache=NULL;
+    fixture(nj_cp_cache_init(vm,4)==NJ_OK,"tiny cache for full-table test");
+    for(i=0;i<4;i++) {
+        vm->cp_cache[i].used=1u;
+        vm->cp_cache[i].cls=&caller;
+        vm->cp_cache[i].cp_index=(nj_u2)(90u+i);
+    }
+    vm->cp_cache_used=4u;
+    CHECK(nj_cp_resolve(vm,&caller,13u,&entry)==NJ_OK && entry!=NULL,
+          "resolution succeeds after resetting a full CP cache");
+    CHECK(vm->cp_cache_used==1u,"full cache was reset and repopulated");
+    CHECK(entry && entry->used && entry->cls==&caller && entry->cp_index==13u,
+          "entry after reset has the right key");
+    CHECK(entry && entry->kind==NJ_LINK_FIELD_INST && entry->target==&owner->fields[0],
+          "entry after reset resolves the right field");
     nj_vm_destroy(vm); nj_port_shutdown(&port);
 }
 int main(void)

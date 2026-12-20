@@ -1514,6 +1514,27 @@ static nj_cpentry *cp_cache_slot(nj_vm *vm, nj_class *c, nj_u4 cp_index)
     return NULL;   /* table full */
 }
 
+/*
+ * A full cache is a performance event, not a program error.  Entries are
+ * pure memoisation (resolved fields/methods/strings and inline-call hints),
+ * so dropping them is semantically invisible; unresolved CP entries will be
+ * re-resolved on their next execution.  Without this, cp_cache_slot() returns
+ * NULL once the 8192-entry cap is full and nj_cp_resolve() turns a normal
+ * cache-capacity boundary into OutOfMemoryError for a large program.
+ */
+static void cp_cache_reset(nj_vm *vm)
+{
+    nj_u4 i;
+
+    if (!vm || !vm->cp_cache) {
+        return;
+    }
+    for (i = 0u; i < (nj_u4)vm->cp_cache_size; i++) {
+        vm->cp_cache[i].used = 0u;
+    }
+    vm->cp_cache_used = 0u;
+}
+
 nj_status nj_cp_cache_init(nj_vm *vm, nj_u2 size)
 {
     nj_u4 i;
@@ -1577,6 +1598,10 @@ nj_status nj_cp_resolve(nj_vm *vm, nj_class *c, nj_u2 index, nj_cpentry **out)
         return NJ_ERR;
     }
     e = cp_cache_slot(vm, c, index);
+    if (!e) {
+        cp_cache_reset(vm);
+        e = cp_cache_slot(vm, c, index);
+    }
     if (e && e->used) {
         vm->cp_cache_hits++;
         *out = e;
