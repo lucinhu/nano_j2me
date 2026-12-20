@@ -3,7 +3,8 @@
 0.6.0 是 0.5.68 之后的下一个版本。这一版新增小端 MIPS32
 JIT，扩展 x86-64 JIT，加入 libretro 的本地 JAD、网络、Bluetooth 与设备输入
 支持，以及原创的 MIT General MIDI 音源；同时集中优化 VM/JIT、M3G/Lcdui
-光栅和图像绘制，并修复兼容性与发布构建中的若干问题。
+光栅和图像绘制，并修复兼容性与发布构建中的若干问题。本版同时提供 Linux
+x86_64、Windows x86_64 与 Web 预构建包。
 
 ## 新特性
 
@@ -68,6 +69,10 @@ JIT，扩展 x86-64 JIT，加入 libretro 的本地 JAD、网络、Bluetooth 与
   `nj_port_shutdown()`，消除 headless 端口泄漏；sanitized 构建中的
   `test_libretro_frontend` 链接 ASan/UBSan 运行时，修复 5 个前端测试因
   `ASan runtime does not come first` 失败的问题。
+- 修复 Windows MinGW 构建中直接调用 `setenv()` 导致的编译失败：改用跨平台的
+  `NJ_CLI_SETENV()`（Windows 使用 `_putenv_s`）。
+- Linux 桌面包按文档声明的 glibc 2.17 符号基线构建（Zig
+  `x86_64-linux-gnu.2.17`），不再继承构建机的较新 glibc 要求。
 - 0.5.68 的 Vulkan 常驻镜面暂存缓冲 flush 与子矩形纹理采样修复保持有效。
 
 ## 验证
@@ -83,6 +88,12 @@ JIT，扩展 x86-64 JIT，加入 libretro 的本地 JAD、网络、Bluetooth 与
 - `tools/build_android_apks.sh --out build/release-0.6.0 --fsr2-sdk
   .local-tools/debug-runs/fsr2-sdk/install`：6 个 APK 构建成功并通过
   versionCode、versionName、minSdk、ABI 与签名检查。
+- Linux x86_64 发布包通过 `--version` 与 120 帧 headless `keysdemo.jar` 冒烟
+  测试；`objdump -T` 显示所需最高 GLIBC 符号为 2.17。
+- Windows x86_64 发布包在 Wine 下通过 `nj2me.exe --version` 与 60 帧
+  headless `keysdemo.jar` 冒烟测试。
+- Web 构建通过 `tools/check_web.sh --all --smoke`：Node API 36/36、42-title
+  corpus 47/47、真实浏览器 45/45、smoke 7/7，主题检查通过。
 - 新增并运行 `tools/check_release_version.py`，校验 CMake、头文件、libretro
   `.info` 和 Android 版本码之间的关系。
 
@@ -96,6 +107,9 @@ JIT，扩展 x86-64 JIT，加入 libretro 的本地 JAD、网络、Bluetooth 与
 | `nj2me-0.6.0-x86.apk` | x86 设备 |
 | `nj2me-0.6.0-arm64-v8a-vulkan-fsr2.apk` | arm64 + AMD FSR2 时域放大 + JIT（实验性） |
 | `nj2me-0.6.0-legacy.apk` | ARMv5 老设备（API 5） |
+| `nj2me-0.6.0-linux-x86_64.tar.gz` | Linux x86_64 桌面客户端 |
+| `nj2me-0.6.0-windows-x86_64.zip` | Windows x86_64 桌面客户端 |
+| `nj2me-0.6.0-web.zip` | Web 版静态站点（WASM） |
 | `nj2me-0.6.0-libretro-cores.zip` | 八个平台的 libretro 核心（含许可证文档） |
 | `SHA256SUMS-0.6.0.txt` | 全部资产的校验和 |
 
@@ -105,6 +119,13 @@ JIT，扩展 x86-64 JIT，加入 libretro 的本地 JAD、网络、Bluetooth 与
 
 现代 APK 的系统下限为 **API 24**，FSR2 增强包为 **API 28**，老设备继续使用
 legacy 包（API 5）。
+
+Linux 桌面包包含 `nj2me`、`README.txt`、`LICENSE` 和五个示例 JAR；运行时使用
+系统的 SDL2（建议 2.0.18+）、libcurl 7.85+ 与 zlib。Windows 包包含
+`nj2me.exe`、`SDL2.dll`、`README.txt` 与相同示例，不包含 libcurl，因此
+HTTP/datagram 等联网功能不可用。Web 包是静态站点，解压后可用任意 HTTP
+服务器打开；在线版本位于 <https://lucinhu.github.io/nano_j2me/>。Arch Linux
+用户可以从 AUR 安装 `nano-j2me`。
 
 ## 其它
 
