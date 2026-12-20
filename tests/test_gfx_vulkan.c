@@ -1550,6 +1550,14 @@ static void bench_mirror_triangles(nj_vk_renderer *r) {
 
 int main(int argc, char **argv) {
     nj_vk_renderer *r = nj_vk_renderer_create();
+    /* Opt-in texture sharpening must stay off by default on every platform.
+     * The old Android-only implicit default is what coloured the red edges. */
+    CHECK(nj_vk_tex_sharp_setting(0, NULL, NULL) == 0);
+    CHECK(nj_vk_tex_sharp_setting(1, NULL, NULL) == 0);
+    CHECK(nj_vk_tex_sharp_setting(0, "1", NULL) == 1);
+    CHECK(nj_vk_tex_sharp_setting(0, NULL, "1") == 0);
+    CHECK(nj_vk_tex_sharp_setting(1, NULL, "1") == 1);
+    CHECK(nj_vk_tex_sharp_setting(1, "1", "0") == 0);
     if (!r) {
 #if NJ_ENABLE_GFX_ACCEL
         nj_port port = {0}, saved;

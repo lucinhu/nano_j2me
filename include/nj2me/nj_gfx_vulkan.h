@@ -8,6 +8,13 @@ extern "C" {
 /* Install an owned renderer on an initialized port before the VM starts. */
 int nj_vk_renderer_attach(nj_port *port);
 typedef struct nj_vk_renderer nj_vk_renderer;
+/* Resolve the optional 3D texture unsharp filter.  It is opt-in on every
+ * platform: the environment variable overrides, and on Android the debug
+ * system property overrides the environment.  The default is always off;
+ * enabling it by default on Android caused coloured high-contrast borders
+ * (0.5.58-0.6.0 regression).  `android` selects whether the property is
+ * honored and exists so host tests can cover the Android default. */
+int nj_vk_tex_sharp_setting(int android, const char *env_value, const char *prop_value);
 nj_vk_renderer *nj_vk_renderer_create(void);
 void nj_vk_renderer_destroy(nj_vk_renderer *);
 int nj_vk_renderer_triangles(void *ud, const nj_gfx_triangles *packet, nj_u4 *submitted);

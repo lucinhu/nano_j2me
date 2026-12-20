@@ -22,6 +22,18 @@
 #include "post_spv.inc"
 #endif
 
+/* The default must stay off on every platform.  Android previously turned
+ * the filter on implicitly, but at fixed strength it produces visible halos
+ * on high-contrast textures (the 0.6.0 red-edge report).  Keep both routes
+ * opt-in so a platform-specific default cannot sneak back in. */
+int nj_vk_tex_sharp_setting(int android, const char *env_value, const char *prop_value)
+{
+    int enabled = 0;
+    if (env_value) enabled = env_value[0] == '1';
+    if (android && prop_value) enabled = prop_value[0] == '1';
+    return enabled;
+}
+
 static double vk_prof_now(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
@@ -686,21 +698,18 @@ nj_vk_renderer *nj_vk_renderer_create(void) {
     if ((stage = vkAllocateDescriptorSets(r->dev, &set, &r->set)) != VK_SUCCESS)
         goto fail;
     {
-        /* Unsharp filter for magnified 3D textures (shader flag bit 5).  It is
-         * on by default on Android, where it measured no frame-time cost, and
-         * stays off on desktop so the deterministic replay baseline is stable.
-         * Both the environment variable and the debug property can override it
-         * in either direction. */
+        /* Unsharp filter for magnified 3D textures (shader flag bit 5).  Keep
+         * it opt-in: its fixed-strength halo can show as coloured borders at
+         * high-contrast texture edges.  The environment variable and debug
+         * property can still turn it on for evaluation on any platform. */
         const char *tsv = getenv("NJ_VK_TEX_SHARP");
-        int ts = 0;
-#if defined(__ANDROID__)
-        ts = 1;
-#endif
-        if (tsv) ts = tsv[0] == '1';
+        int ts;
 #if defined(__ANDROID__)
         char tsp[PROP_VALUE_MAX];
-        if (__system_property_get("debug.nj2me.vk_tex_sharp", tsp) > 0)
-            ts = tsp[0] == '1';
+        int has_tsp = __system_property_get("debug.nj2me.vk_tex_sharp", tsp) > 0;
+        ts = nj_vk_tex_sharp_setting(1, tsv, has_tsp ? tsp : NULL);
+#else
+        ts = nj_vk_tex_sharp_setting(0, tsv, NULL);
 #endif
         r->tex_sharp = ts;
         if (ts) VK_LOG("vulkan: 3D texture sharpening enabled");
