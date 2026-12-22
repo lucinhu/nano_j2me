@@ -29,6 +29,25 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-22 Android gamepad button mapping
+
+- **VERIFIED** the mapping table and its persistence: `tools/check_android_java.sh`
+  passes the full suite, including the new `GamepadMapTest` (108 checks: all 31
+  standard gamepad key codes, defaults, remap/reset, changed count, serialization
+  round trip, malformed and missing entries).
+- **VERIFIED** on the `OpenHV_API36_googleapis` x86_64 emulator (320×640,
+  x86_64 debug APK): the in-game panel's 游戏 → 手柄映射 row opens the dialog
+  with A→确定, B→右软键, C→未映射, X→左软键, Y→游戏 A; remapping A to
+  右软键 persists `96:4` in `SharedPreferences("pad")`; injecting
+  `adb shell input keyevent 96` moves the 1942 test title from its sound prompt
+  to the title screen; 恢复默认映射 restores `96:23`. Evidence:
+  `.local-tools/debug-runs/android-gamepad/` (`gamepad-dialog.png`,
+  `after-keyevent96.png`, `gamepad-reset.png`).
+- **OPEN** physical Bluetooth/wired controllers and left-stick/hat axis input;
+  this pass had no controller attached, so the axis path was only compiled and
+  unit-adjacent code reviewed, not observed on hardware. See
+  [the gamepad note](notes/2026-12-22-android-gamepad-mapping.md).
+
 ## 2026-11-11 Complete ZIP names and Image resource lookup
 
 VERIFIED a reproducible resource lookup defect: truncated ZIP CENTRAL names

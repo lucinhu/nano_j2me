@@ -9,6 +9,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.hardware.input.InputManager;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,7 +19,9 @@ import android.os.Vibrator;
 import android.net.Uri;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -94,6 +97,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
     private int surfaceGlPresent;
     private PadView pad;
     private PadConfig padConfig;
+    private GamepadMap gamepadMap;
+    private InputManager inputManager;
     private TextView status;
     private TextView graphicsPanelStatus;
     private TextView handleButton;
@@ -201,13 +206,39 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
     /*
      * Hardware keys the player is holding.  The pad's own keys live in
-     * PadPress; these are the codes dispatchKeyEvent forwards to the MIDlet,
+     * PadPress; these are the targets dispatchKeyEvent forwards to the MIDlet,
      * and the one thing they need that PadPress does not do for them is a
      * release when the key stream goes away: a dialog takes the keyboard, a
      * paused activity gets no ACTION_UP, and the MIDlet would hold that key
      * down until the player pressed it again.
+     *
+     * A gamepad button and a phone key can share one target (A and R2 are both
+     * 确定 by default, for instance), so targets are reference-counted: the
+     * MIDlet gets one down when the first source goes down and one up when the
+     * last source lets go.  heldSources remembers which physical code produced
+     * which target, so releasing a remapped button releases what it sent, not
+     * what the table says today.
      */
-    private final java.util.HashSet<Integer> heldKeys = new java.util.HashSet<Integer>();
+    private final java.util.HashMap<Integer, Integer> heldTargets =
+            new java.util.HashMap<Integer, Integer>();
+    private final java.util.HashMap<Integer, Integer> heldSources =
+            new java.util.HashMap<Integer, Integer>();
+    private final java.util.HashSet<Integer> axisDpad = new java.util.HashSet<Integer>();
+    private static final float GAMEPAD_AXIS_DEADZONE = 0.5f;
+    private final InputManager.InputDeviceListener inputDeviceListener =
+            new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int deviceId) {
+        }
+
+        @Override public void onInputDeviceRemoved(int deviceId) {
+            /* A controller that goes away sends no key-up for the buttons it
+             * was holding, so let go of everything before it sticks. */
+            releaseHeldKeys();
+        }
+
+        @Override public void onInputDeviceChanged(int deviceId) {
+        }
+    };
 
     /*
      * BACK has two jobs on a J2ME phone, and doing them on the same press was
@@ -492,6 +523,11 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         applyFullscreen();
 
         padConfig = PadConfig.forGame(this, jarName);
+        gamepadMap = GamepadMap.load(this);
+        inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
+        if (inputManager != null) {
+            inputManager.registerInputDeviceListener(inputDeviceListener, ui);
+        }
         JarStore.Entry se = JarStore.byName(this, jarName);
         if (se != null && se.speed > 0) {
             speed = se.speed;
@@ -710,6 +746,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         /* The editor may have changed the layout or moved the picture while
          * we were away - it is the one screen where both are set up. */
         padConfig.replaceWith(PadConfig.forGame(this, jarName));
+        gamepadMap = GamepadMap.load(this);
         pad.setConfig(padConfig);
         positionHandle();
         reloadView();
@@ -763,6 +800,9 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         /* The VM is gone by now, but a Player it left started is not: the shell
          * closes every MediaPlayer it opened, or the music outlives the game. */
         MidiPlayer.closeAll();
+        if (inputManager != null) {
+            inputManager.unregisterInputDeviceListener(inputDeviceListener);
+        }
         ui.removeCallbacks(statusTick);
         synchronized (lock) {
             if (handle != 0) {
@@ -827,18 +867,57 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
      * the MIDlet has no way to learn the player let go.
      */
     private void releaseHeldKeys() {
-        if (heldKeys.isEmpty()) {
+        if (heldTargets.isEmpty() && heldSources.isEmpty() && axisDpad.isEmpty()) {
             return;
         }
+        int n = heldTargets.size();
         synchronized (lock) {
             if (handle != 0) {
-                for (Integer code : heldKeys) {
-                    nativeKey(handle, code, false);
+                for (Integer code : heldTargets.keySet()) {
+                    nativeKey(handle, code.intValue(), false);
                 }
             }
         }
-        Log.i(TAG, "keys: released " + heldKeys.size() + " held key(s)");
-        heldKeys.clear();
+        if (n > 0) {
+            Log.i(TAG, "keys: released " + n + " held key(s)");
+        }
+        heldTargets.clear();
+        heldSources.clear();
+        axisDpad.clear();
+    }
+
+    /*
+     * Press or release one MIDP-facing target.  Native gets one down on the
+     * first source and one up on the last, so a remapped gamepad button and a
+     * handset key that both mean 确定 do not fight each other.
+     */
+    private void pressHeldTarget(int target) {
+        synchronized (lock) {
+            Integer n = heldTargets.get(target);
+            int count = n == null ? 0 : n.intValue();
+            heldTargets.put(target, count + 1);
+            if (count == 0 && handle != 0) {
+                nativeKey(handle, target, true);
+            }
+        }
+    }
+
+    private void releaseHeldTarget(int target) {
+        synchronized (lock) {
+            Integer n = heldTargets.get(target);
+            if (n == null) {
+                return;
+            }
+            int count = n.intValue() - 1;
+            if (count > 0) {
+                heldTargets.put(target, count);
+                return;
+            }
+            heldTargets.remove(target);
+            if (handle != 0) {
+                nativeKey(handle, target, false);
+            }
+        }
     }
 
     /* --------------------------------------------------------------- surface */
@@ -1207,20 +1286,102 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         if (down && ev.getRepeatCount() > 0) {
             return true;        /* MIDP has no key repeat; a held key is held */
         }
-        /* Remember what this class forwards: when the stream is taken away by
-         * the panel or by the activity pausing, releaseHeldKeys() sends the
-         * ACTION_UP the framework is not going to deliver. */
         if (down) {
-            heldKeys.add(code);
+            if (heldSources.containsKey(code)) {
+                return true;
+            }
+            int target = code;
+            if (GamepadMap.isGamepadButton(code)) {
+                target = gamepadMap.targetFor(code);
+                if (target == GamepadMap.NONE) {
+                    return true;
+                }
+            }
+            /* Remember what this class forwards: when the stream is taken
+             * away by the panel or by the activity pausing, releaseHeldKeys()
+             * sends the ACTION_UP the framework is not going to deliver. */
+            heldSources.put(code, target);
+            pressHeldTarget(target);
         } else {
-            heldKeys.remove(code);
-        }
-        synchronized (lock) {
-            if (handle != 0) {
-                nativeKey(handle, code, down);
+            Integer target = heldSources.remove(code);
+            if (target != null) {
+                releaseHeldTarget(target.intValue());
+            } else if (!GamepadMap.isGamepadButton(code)) {
+                /* A release whose press this class did not see.  Keep the old
+                 * forwarding behaviour, unless a different source currently
+                 * owns the same target and must stay down. */
+                boolean held = heldTargets.containsKey(code);
+                synchronized (lock) {
+                    if (!held && handle != 0) {
+                        nativeKey(handle, code, false);
+                    }
+                }
             }
         }
         return true;
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (gamepadMotion(ev)) {
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(ev);
+    }
+
+    /*
+     * A gamepad's d-pad (hat axes) and left stick arrive as generic motion
+     * events, not as keys.  Turn their directions into the same d-pad key
+     * codes the hardware d-pad sends, through the shared held-target table so
+     * a stick direction and the d-pad cannot leave two ups for one down.
+     */
+    private boolean gamepadMotion(MotionEvent ev) {
+        if (!ev.isFromSource(InputDevice.SOURCE_GAMEPAD)
+                && !ev.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+            return false;
+        }
+        if (ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            updateAxisDpad(0);
+            return true;
+        }
+        if (ev.getActionMasked() != MotionEvent.ACTION_MOVE) {
+            return false;
+        }
+        float hatX = ev.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float hatY = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        float x = ev.getAxisValue(MotionEvent.AXIS_X);
+        float y = ev.getAxisValue(MotionEvent.AXIS_Y);
+        int mask = 0;
+        if (hatY < -GAMEPAD_AXIS_DEADZONE || y < -GAMEPAD_AXIS_DEADZONE) {
+            mask |= 1;       /* up */
+        }
+        if (hatY > GAMEPAD_AXIS_DEADZONE || y > GAMEPAD_AXIS_DEADZONE) {
+            mask |= 2;       /* down */
+        }
+        if (hatX < -GAMEPAD_AXIS_DEADZONE || x < -GAMEPAD_AXIS_DEADZONE) {
+            mask |= 4;       /* left */
+        }
+        if (hatX > GAMEPAD_AXIS_DEADZONE || x > GAMEPAD_AXIS_DEADZONE) {
+            mask |= 8;       /* right */
+        }
+        updateAxisDpad(mask);
+        return true;
+    }
+
+    private void updateAxisDpad(int mask) {
+        int[] codes = { KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT };
+        for (int i = 0; i < codes.length; i++) {
+            boolean want = (mask & (1 << i)) != 0;
+            boolean have = axisDpad.contains(codes[i]);
+            if (want && !have) {
+                axisDpad.add(codes[i]);
+                pressHeldTarget(codes[i]);
+            } else if (!want && have) {
+                axisDpad.remove(codes[i]);
+                releaseHeldTarget(codes[i]);
+            }
+        }
     }
 
     @Override
@@ -1497,6 +1658,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         LinearLayout save = Md3.row(this, Md3.IC_MEMORY, "保存状态", null, false, null);
         LinearLayout exportSaves = Md3.row(this, Md3.IC_IMPORT, "导出存档",
                 "ZIP · 存档槽和全部 RMS 存档", false, null);
+        LinearLayout gamepadRow = Md3.row(this, Md3.IC_KEYS, "手柄映射",
+                gamepadSummary(), false, null);
         LinearLayout quit = Md3.dangerRow(this, Md3.IC_POWER, "退出游戏", null);
 
         box.addView(Md3.header(this, "画面"));
@@ -1548,6 +1711,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             @Override public void run() { applyDisplaySettings(); }
         }));
         box.addView(graphicsDetails, Md3.gap(this, 6));
+        box.addView(Md3.divider(this));
+        box.addView(gamepadRow);
         box.addView(Md3.header(this, "存档"));
         box.addView(save);
         box.addView(exportSaves);
@@ -1606,6 +1771,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 it.putExtra("w", screenW);
                 it.putExtra("h", screenH);
                 startActivity(it);
+            }
+        });
+        gamepadRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+                gamepadDialog();
             }
         });
         fontRow.setOnClickListener(new View.OnClickListener() {
@@ -1670,6 +1842,106 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 }
             }
         });
+    }
+
+    private String gamepadSummary() {
+        int n = gamepadMap.changedCount();
+        return (n == 0 ? "默认映射" : n + " 个按键已自定义")
+                + " · 蓝牙/有线手柄";
+    }
+
+    /**
+     * Bluetooth and wired controllers send their own key codes, and which pad
+     * button should be 确定 or 左软键 is the player's call.  The rows show what
+     * each physical button currently sends; a tap picks another key from the
+     * same catalog the on-screen keypad uses.  Directions are intentionally
+     * not editable: the d-pad and left stick always drive the four direction
+     * keys, as they do on the desktop and web players.
+     */
+    private void gamepadDialog() {
+        final GamepadMap map = GamepadMap.load(this);
+        gamepadMap = map;
+        LinearLayout box = Md3.body(this);
+        box.addView(Md3.titleWith(this, Md3.IC_KEYS, "手柄映射"));
+        box.addView(Md3.supporting(this,
+                "点一个手柄按键，再选它对应的 J2ME 按键。方向键和左摇杆固定为上下左右；"
+                        + "设为“不映射”的按键不会传给游戏。"), Md3.gap(this, 6));
+        final List<GamepadMap.Button> buttons = map.buttons();
+        final LinearLayout[] rows = new LinearLayout[buttons.size()];
+        boolean extension = false;
+        for (int i = 0; i < buttons.size(); i++) {
+            final GamepadMap.Button button = buttons.get(i);
+            if (i == 0) {
+                box.addView(Md3.header(this, "标准按键"));
+            } else if (button.code >= 188 && !extension) {
+                extension = true;
+                box.addView(Md3.header(this, "扩展按键"));
+            }
+            LinearLayout row = Md3.row(this, 0, button.label,
+                    button.target == GamepadMap.NONE
+                            ? "未映射" : KeyCatalog.labelOf(button.target),
+                    false, null);
+            rows[i] = row;
+            box.addView(row);
+        }
+        final LinearLayout reset = Md3.row(this, Md3.IC_CHECK, "恢复默认映射",
+                "A 确定 · B 右软键 · X 左软键 · Y 游戏 A", false, null);
+        box.addView(Md3.divider(this), Md3.gap(this, 12));
+        box.addView(reset);
+
+        final AlertDialog dlg = Md3.show(new AlertDialog.Builder(this)
+                .setView(Md3.scroller(this, box))
+                .setNegativeButton("关闭", null), this);
+        for (int i = 0; i < rows.length; i++) {
+            final GamepadMap.Button button = buttons.get(i);
+            rows[i].setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    gamepadTargetDialog(map, button, dlg);
+                }
+            });
+        }
+        reset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                map.reset();
+                map.save(GameActivity.this);
+                gamepadMap = map;
+                dlg.dismiss();
+                gamepadDialog();
+            }
+        });
+    }
+
+    private void gamepadTargetDialog(final GamepadMap map,
+            final GamepadMap.Button button, final AlertDialog parent) {
+        final List<KeyCatalog.Item> catalog = KeyCatalog.items();
+        String[] labels = new String[catalog.size() + 1];
+        labels[0] = "不映射";
+        int checked = button.target == GamepadMap.NONE ? 0 : -1;
+        for (int i = 0; i < catalog.size(); i++) {
+            KeyCatalog.Item item = catalog.get(i);
+            labels[i + 1] = item.label + "　(" + item.code + ")";
+            if (item.code == button.target) {
+                checked = i + 1;
+            }
+        }
+        Md3.chooser(this, Md3.IC_KEYS, button.label,
+                button.target == GamepadMap.NONE
+                        ? "选择要发送的 J2ME 按键"
+                        : "当前：" + KeyCatalog.labelOf(button.target),
+                labels, null, checked, new Md3.Choice() {
+                    @Override public void picked(int which, AlertDialog dialog) {
+                        map.setTarget(button.code, which == 0
+                                ? GamepadMap.NONE : catalog.get(which - 1).code);
+                        map.save(GameActivity.this);
+                        gamepadMap = map;
+                        if (parent != null) {
+                            parent.dismiss();
+                        }
+                        gamepadDialog();
+                    }
+                });
     }
 
     /**

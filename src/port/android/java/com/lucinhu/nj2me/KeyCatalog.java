@@ -116,7 +116,7 @@ final class KeyCatalog {
                     return String.valueOf(code - 7);
                 }
                 if (code >= 29 && code <= 32) {
-                    return String.valueOf((char) ('A' + code - 29));
+                    return "游戏 " + (char) ('A' + code - 29);
                 }
                 return fallback;
         }

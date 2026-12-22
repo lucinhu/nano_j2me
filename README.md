@@ -150,7 +150,7 @@ FSR2 SDK/Vulkan build notes: [src/port/fsr2/README.md](src/port/fsr2/README.md).
 |---|---|
 | **Linux** x86_64 / aarch64 | CLI runner and the SDL2 desktop client; builds for glibc 2.17+ |
 | **Windows** x86_64 | `nj2me.exe` (mingw-w64): console runner plus the same library client, UTF-8 paths, verified under Wine |
-| **Android 5.0+** | release ships one APK per ABI (arm64-v8a / armeabi-v7a / x86 / x86_64): launcher, floating keypads, AAudio/OpenSL ES sound, **GLES2 hardware acceleration on by default** (M3G triangle/raster paths, software fallback toggle in the panel); `tools/build_android.sh` makes a universal APK for local use. **Devices on Android 2.x–4.4 must use the legacy APK below** (the standard APKs require Android 5.0+). |
+| **Android 5.0+** | release ships one APK per ABI (arm64-v8a / armeabi-v7a / x86 / x86_64): launcher, floating keypads, **Bluetooth and wired gamepads with per-button remapping** (in-game panel → 手柄映射; d-pad and left stick stay on the directions), AAudio/OpenSL ES sound, **GLES2 hardware acceleration on by default** (M3G triangle/raster paths, software fallback toggle in the panel); `tools/build_android.sh` makes a universal APK for local use. **Devices on Android 2.x–4.4 must use the legacy APK below** (the standard APKs require Android 5.0+). |
 | **Android 2.x legacy** | ARMv5 `armeabi` + lightweight launcher, minSdk 5, works on Android 2.x and newer old devices; software rendering only — see [docs/ANDROID_LEGACY.md](docs/ANDROID_LEGACY.md) |
 | **Web browsers** | Emscripten module plus a dependency-free ES-module shell — touch input with multi-finger canvas pointers and touch-down on-screen keys, [live demo](https://lucinhu.github.io/nano_j2me/), see [docs/WEB.md](docs/WEB.md) |
 | **RetroArch / libretro** | native cores for Linux (x86_64, aarch64, armv7) and Android (arm64, armv7, x86_64) |
@@ -207,6 +207,11 @@ keypad, `F11` fullscreen, `F10` back to the library. A gamepad works as a
 first-class controller. Text can be drawn with a TrueType file instead of the
 built-in bitmap faces (`--font <ttf>`); a malformed file is a warning, not a
 failure.
+
+On Android, a Bluetooth or wired controller works out of the box as well. The
+in-game panel's **手柄映射** row points each face button, shoulder, trigger,
+Start/Select and extra button at any phone key; the D-pad and left stick keep
+the four directions, and an unmapped button is deliberately ignored.
 
 Some titles check which handset they are on. A built-in profile answers as a
 real phone, identity properties included:

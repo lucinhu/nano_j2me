@@ -129,7 +129,7 @@ FSR2 需要标准透视、完整颜色/深度清除、深度写入且片元不�
 |---|---|
 | **Linux** x86_64 / aarch64 | 命令行运行器和 SDL2 桌面客户端；最低 glibc 2.17 |
 | **Windows** x86_64 | `nj2me.exe`（mingw-w64）：命令行运行器加同一个游戏库客户端，UTF-8 路径，已在 Wine 下验证 |
-| **Android 5.0+** | 发布版本按 ABI 打包（arm64-v8a / armeabi-v7a / x86 / x86_64）：启动器、浮动键盘、AAudio/OpenSL ES 声音，**默认开启 GLES2 硬件加速**（M3G 三角形/光栅路径，可在面板里切换软件回退）；本地可用 `tools/build_android.sh` 生成通用 APK。**Android 2.x–4.4 的老设备请使用下面的 legacy 版**（标准 APK 要求 Android 5.0+） |
+| **Android 5.0+** | 发布版本按 ABI 打包（arm64-v8a / armeabi-v7a / x86 / x86_64）：启动器、浮动键盘、**蓝牙/有线手柄与逐键映射**（游戏内面板 → 手柄映射；十字键和左摇杆固定为方向键）、AAudio/OpenSL ES 声音，**默认开启 GLES2 硬件加速**（M3G 三角形/光栅路径，可在面板里切换软件回退）；本地可用 `tools/build_android.sh` 生成通用 APK。**Android 2.x–4.4 的老设备请使用下面的 legacy 版**（标准 APK 要求 Android 5.0+） |
 | **Android 2.x 旧版** | ARMv5 `armeabi` 版本，配轻量启动器，minSdk 5，兼容 Android 2.x 及更老设备；仅软件渲染——见 [docs/ANDROID_LEGACY.md](docs/ANDROID_LEGACY.md) |
 | **网页浏览器** | Emscripten 模块加零依赖 ES-module 外壳——[在线演示](https://lucinhu.github.io/nano_j2me/)，见 [docs/WEB.md](docs/WEB.md) |
 | **RetroArch / libretro** | Linux（x86_64、aarch64、armv7）和 Android（arm64、armv7、x86_64）原生核心 |
@@ -180,6 +180,10 @@ build/nj2me --port headless --dump-frames out/ game.jar
 `F11` 全屏，`F10` 返回游戏库。手柄可以直接当第一类控制器使用。文字可以用
 TrueType 文件绘制，代替内置点阵字体（`--font <ttf>`），坏文件只会告警，不会导致
 运行失败。
+
+Android 上蓝牙或有线手柄同样开箱可用。游戏内面板的**手柄映射**里可以把每个面键、
+肩键、扳机、Start/Select 和扩展按键指到任意手机按键；十字键和左摇杆固定对应四个
+方向键，设为“不映射”的按键会故意忽略。
 
 有些游戏会检查自己运行在哪款手机上，内置设备档案可以像真机一样回答，包括身份
 属性：
