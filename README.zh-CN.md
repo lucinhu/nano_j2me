@@ -4,7 +4,7 @@
 
 [![最新版本](https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue)](https://github.com/lucinhu/nano_j2me/releases/latest)
 [![许可证](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![测试](https://img.shields.io/badge/ctest-199%20passing-brightgreen)](docs/VERIFICATION.md)
+[![测试](https://img.shields.io/badge/ctest-232%20passing-brightgreen)](docs/VERIFICATION.md)
 [![sanitized](https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen)](tools/run_sanitized_tests.sh)
 [![C99](https://img.shields.io/badge/C99-no%20dependencies-informational)](#设计承诺)
 
@@ -20,7 +20,7 @@
 > DeepSeek Harness 中的 DeepSeek 编程模型完成。感谢 **DeepSeek**。
 >
 > **马上试试：**[网页模拟器](https://lucinhu.github.io/nano_j2me/) ·
-> [ESP32-S3（Korvo）移植版](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) ·
+> [ESP32-S31（Korvo）移植版](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) ·
 > [最新版本](https://github.com/lucinhu/nano_j2me/releases/latest)
 
 - **是整台手机，不是一个子集。** CLDC 1.1 字节码包含 `long`、`double`、异常、
@@ -38,8 +38,11 @@
   回调）。运行时不保存任何可写全局状态；同一进程可以共存多个 VM，
   `nj_vm_destroy()` 会返回它释放的字节数。
 - **可作弊。** libretro 内核接受针对已暴露 Java arena 的 `<arena 偏移>:<十六进制字节>` 作弊码，并在每帧重新写入（偏移来自前端作弊搜索）；Android APK 用同一套引擎，游戏内面板既能编辑作弊码，也能**搜索数值**、缩小候选并一键生成代码，两边读写同一种文件格式。详见 [作弊说明](docs/notes/2026-11-19-android-cheat-editor.md) 与 [搜索说明](docs/notes/2026-11-19-cheat-search.md)。
-- **可验证。** `ctest` 里 199 个测试全部通过；404 个真实游戏的兼容性语料中 399 个
-  可运行；下面每一条说法都有测试、检查脚本或可回放的记录作为依据。
+- **可验证。** `ctest` 里 232 个测试全部通过；404 个真实游戏的兼容性语料中 399 个
+  可运行（其余 5 个是游戏自身原因：1 个在自己的线程里抛异常，1 个绘制 91 帧后
+  自行退出，2 个不显示画面，1 个是截断的 ZIP）；另 646 个已抓取语料使实测可运行
+  标题达到 1036 个。整套实测语料也在 ASan+UBSan 构建下运行，没有 sanitizer 报告；
+  下面每一条说法都有测试、检查脚本或可回放的记录作为依据。
 
 ## 截图
 
@@ -70,14 +73,14 @@
 <img src="docs/images/readme-web-panel.png" width="330" alt="带存档与设置的游戏内面板">
 </p>
 
-**Android、RetroArch 与 ESP32-S3**——同一份核心分别跑在手机启动器、libretro
+**Android、RetroArch 与 ESP32-S31**——同一份核心分别跑在手机启动器、libretro
 核心和真实 240 MHz Xtensa 芯片上。
 
 <p>
 <img src="docs/images/readme-android-launcher.png" width="200" height="400" alt="Nano J2ME 启动器，列出四个游戏">
 <img src="docs/images/readme-android-game.png" width="200" height="400" alt="Android 上的 1942 空战英雄与浮动键盘">
 <img src="docs/images/readme-retroarch.png" width="270" height="360" alt="RetroArch 加载 nano_j2me 核心">
-<img src="docs/images/esp-emu-1942-menu.png" width="180" height="240" alt="模拟的 ESP32-S3 上运行的 1942 空战英雄">
+<img src="docs/images/esp-emu-1942-menu.png" width="180" height="240" alt="模拟的 ESP32-S31 上运行的 1942 空战英雄">
 </p>
 
 **3D 与视频**——JSR 184 M3G（Minecraft PE）、Mascot Capsule Micro3D，以及一段
@@ -90,13 +93,43 @@
 <img src="docs/images/gof-micro3d-flight.png" width="240" height="320" alt="浴火银河飞行场景，由 Micro3D 渲染">
 </p>
 
+## 放大与高清渲染
+
+四块画面是《孤岛余生2：时间之谜》同一帧的同一块 90×100 逻辑区域（游戏逻辑
+分辨率 240×320）。**关闭放大（1×）** 是未放大的帧缓冲；**2× 内部渲染**、
+**4× 内部渲染** 用 `--render-scale` 在 480×640、960×1280 上重绘 M3G 几何和
+纹理；**FSR1 4×** 是 GLES2 呈现滤镜，把同一 1× 帧放大到 960×1280 窗口，游戏
+本身仍按 240×320 渲染。低分辨率面板做了放大，以便用相同尺寸并排比较。
+
+<p>
+<img src="docs/images/upscale-island-compare.png" width="600" alt="孤岛余生2：关闭放大（1×）、2×/4× 内部渲染与 FSR1 4× 的同区域对照">
+</p>
+
+FSR2 需要标准透视、完整颜色/深度清除、深度写入且片元不透明的 M3G 绘制；
+《孤岛余生2》的等距精灵没有深度，不满足条件，因此会回退到空间高清路径。下面
+三块画面是《毁灭战士3》的关闭放大（1×）、2× 内部渲染和 2× FSR2（Vulkan
+构建）；1× 面板放大后比较。
+
+<p>
+<img src="docs/images/upscale-doom3-compare.png" width="900" alt="毁灭战士3：关闭放大（1×）、2× 内部渲染、2× FSR2 的同区域对照">
+</p>
+
+| 开关 | 作用 | 本页示例 |
+|---|---|---|
+| `--render-scale N` | 以 N 倍物理分辨率重绘几何和纹理（1–8×；240×320 在 8× 为 1920×2560） | 2×、4× 面板 |
+| `--graphics gles2 --scale 4 --upscale fsr --upscale-scale 4` | FSR1 窗口/呈现滤镜；游戏仍按逻辑分辨率渲染 | 孤岛余生2，FSR1 4× |
+| `--fsr2 --render-scale 2` | 对符合条件的 M3G 场景做 AMD FSR2 2.2.1 时域重建，内部倍率 2×–3×；更高倍率或不符合条件的绘制回退到空间高清 | 毁灭战士3，2× FSR2 |
+| `--subdivide` | 在高清绘制时把符合条件的 M3G 不透明面片一分为四；仅对满足混合模式、透明度和深度条件的面片生效 | 本页场景没有可见差异，是否生效取决于游戏场景 |
+
+完整选项、构建步骤和画质数据见 [docs/UPSCALING.md](docs/UPSCALING.md)；FSR2 SDK 与 Vulkan 构建说明见 [src/port/fsr2/README.md](src/port/fsr2/README.md)。
+
 ## 平台
 
 | 目标 | 提供的内容 |
 |---|---|
 | **Linux** x86_64 / aarch64 | 命令行运行器和 SDL2 桌面客户端；最低 glibc 2.17 |
 | **Windows** x86_64 | `nj2me.exe`（mingw-w64）：命令行运行器加同一个游戏库客户端，UTF-8 路径，已在 Wine 下验证 |
-| **Android 5.0+** | 单个 APK，含 arm64-v8a / armeabi-v7a / x86 / x86_64：启动器、浮动键盘、AAudio/OpenSL ES 声音。**Android 2.x–4.4 的老设备请使用下面的 legacy 版**（标准 APK 要求 Android 5.0+） |
+| **Android 5.0+** | 发布版本按 ABI 打包（arm64-v8a / armeabi-v7a / x86 / x86_64）：启动器、浮动键盘、AAudio/OpenSL ES 声音，**默认开启 GLES2 硬件加速**（M3G 三角形/光栅路径，可在面板里切换软件回退）；本地可用 `tools/build_android.sh` 生成通用 APK。**Android 2.x–4.4 的老设备请使用下面的 legacy 版**（标准 APK 要求 Android 5.0+） |
 | **Android 2.x 旧版** | ARMv5 `armeabi` 版本，配轻量启动器，minSdk 5，兼容 Android 2.x 及更老设备；仅软件渲染——见 [docs/ANDROID_LEGACY.md](docs/ANDROID_LEGACY.md) |
 | **网页浏览器** | Emscripten 模块加零依赖 ES-module 外壳——[在线演示](https://lucinhu.github.io/nano_j2me/)，见 [docs/WEB.md](docs/WEB.md) |
 | **RetroArch / libretro** | Linux（x86_64、aarch64、armv7）和 Android（arm64、armv7、x86_64）原生核心 |
@@ -128,7 +161,7 @@ cmake --build build          # 几秒即可，无任何依赖
 
 ```sh
 cmake --build build --target nj_fixtures
-ctest --test-dir build --output-on-failure     # 190 个测试
+ctest --test-dir build --output-on-failure     # 232 个测试
 ```
 
 测试数据生成是独立步骤：这样普通 `cmake --build` 仍然只是编译，不联网、不需要
@@ -195,13 +228,14 @@ python3 -m http.server -d build/web 8000
 
 ```sh
 tools/build_android.sh                  # Android APK（标准版）
+tools/build_android_apks.sh             # Android 分 ABI 发布 APK + SHA256SUMS
 tools/build_android_legacy.sh           # Android 2.x 旧版 APK
 tools/build_windows.sh                  # Windows x86_64 zip（自动下载 SDL2 mingw）
 tools/build_libretro_cores.sh --list    # 交叉编译 libretro 核心
 ```
 
 在 RetroArch 中以 **Mobile - J2ME (nano_j2me)** 加载该核心并选择 `.jar`；操作、
-核心选项和存档位置见 [docs/LIBRETRO.md](docs/LIBRETRO.md)。ESP32-S3 见
+核心选项和存档位置见 [docs/LIBRETRO.md](docs/LIBRETRO.md)。ESP32-S31 见
 [docs/PORTING.md](docs/PORTING.md) 和 `tests/embedded/idf/`，该移植层通过
 `tools/run_esp_emulator.sh` 在乐鑫的 `esp-emu` 下验证。
 
@@ -227,8 +261,8 @@ tools/build_libretro_cores.sh --list    # 交叉编译 libretro 核心
 | 执行引擎 | 解释器，另有可选的 RV32、ARM64、x86-64 和 MIPS32 JIT |
 
 兼容性是测出来的，不是声称的：[docs/CORPUS.md](docs/CORPUS.md) 的 404 个游戏语料
-中 **399 个可运行**；其余行都是游戏自身原因（一个在自己的线程里抛异常，两个自行退出，
-两个不显示画面，一个包是截断的 ZIP）。
+中 **399 个可运行**；其余行都是游戏自身原因（一个在自己的线程里抛异常，一个绘制
+91 帧后自行退出，两个不显示画面，一个包是截断的 ZIP）。
 各平台的实测结果、测试清单和已知限制见
 [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) 与
 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
@@ -273,7 +307,7 @@ docs/               架构、移植、兼容性、性能文档
 | [docs/WEB.md](docs/WEB.md) | WebAssembly 移植：接口、持久化、验证 |
 | [docs/LIBRETRO.md](docs/LIBRETRO.md) | 构建与使用 RetroArch 核心 |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | 已实现与未实现的内容，以及游戏如何失败 |
-| [docs/CORPUS.md](docs/CORPUS.md) | 400 个游戏的兼容性语料及结果 |
+| [docs/CORPUS.md](docs/CORPUS.md) | 404 个游戏的兼容性语料及结果 |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | 各平台的实测性能 |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | 测试清单：在哪个构建上跑过什么 |
 

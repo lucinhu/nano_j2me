@@ -4,7 +4,7 @@
 
 [![latest release](https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue)](https://github.com/lucinhu/nano_j2me/releases/latest)
 [![licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![tests](https://img.shields.io/badge/ctest-208%20passing-brightgreen)](docs/VERIFICATION.md)
+[![tests](https://img.shields.io/badge/ctest-232%20passing-brightgreen)](docs/VERIFICATION.md)
 [![sanitized](https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen)](tools/run_sanitized_tests.sh)
 [![C99](https://img.shields.io/badge/C99-no%20dependencies-informational)](#design-commitments)
 
@@ -22,7 +22,7 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
 > **DeepSeek** for making this possible.
 >
 > **Try it now:** [web emulator](https://lucinhu.github.io/nano_j2me/) ·
-> [ESP32-S3 (Korvo) port](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) ·
+> [ESP32-S31 (Korvo) port](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) ·
 > [latest release](https://github.com/lucinhu/nano_j2me/releases/latest)
 
 - **The whole phone, not a subset.** CLDC 1.1 bytecodes including `long`,
@@ -49,13 +49,14 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
   (about ten callbacks). The runtime keeps zero mutable global state; several VMs
   can coexist in one process, and `nj_vm_destroy()` returns the bytes it released.
 - **Cheatable.** The libretro core accepts `<arena offset>:<hex bytes>` cheat codes over the exposed Java arena and re-applies them every frame (frontend cheat search gives the offsets); the Android APK has the same engine with an in-game panel that **searches** for a value, narrows the candidate list, **change-searches** by the control-variable method (record a baseline, then keep addresses that changed / stayed / grew / shrank) and generates the code, with a choice between a continuous code and a single write. Both read the same file format. See [the cheat note](docs/notes/2026-11-19-android-cheat-editor.md), [the search note](docs/notes/2026-11-19-cheat-search.md) and [the change-search note](docs/notes/2026-11-22-cheat-change-search.md).
-- **Verifiable.** 208 registered tests pass under `ctest`; 400 of the 404
-  in-repository corpus titles run (the exceptions are a truncated archive, a
-  JAR whose manifest names no MIDlet, and two titles that exit themselves), and
-  the 646-title fetched corpus brings the measured total to 1036 running
-  titles. The whole measured corpus also runs under an ASan+UBSan build with
-  zero sanitizer reports; every claim below is checked by a test, a gate or a
-  recorded playback.
+- **Verifiable.** 232 registered tests pass under `ctest`; 399 of the 404
+  in-repository corpus titles run (the exceptions are one game that throws
+  inside its own thread, one title that exits by itself after 91 frames, two
+  that never show a frame, and one truncated archive), and the 646-title
+  fetched corpus brings the measured total to 1036 running titles. The whole
+  measured corpus also runs under an ASan+UBSan build with zero sanitizer
+  reports; every claim below is checked by a test, a gate or a recorded
+  playback.
 
 ## Screenshots
 
@@ -89,14 +90,14 @@ says 离线可用 / "offline ready" once the engine is in the service-worker cac
 <img src="docs/images/readme-web-panel.png" width="330" alt="The in-game panel with save states and settings">
 </p>
 
-**Android, RetroArch and ESP32-S3** — the same core on a phone launcher, as a
+**Android, RetroArch and ESP32-S31** — the same core on a phone launcher, as a
 libretro core, and on a real 240 MHz Xtensa part.
 
 <p>
 <img src="docs/images/readme-android-launcher.png" width="200" height="400" alt="Nano J2ME launcher listing four games">
 <img src="docs/images/readme-android-game.png" width="200" height="400" alt="1942 Air Combat on Android with the floating keypad">
 <img src="docs/images/readme-retroarch.png" width="270" height="360" alt="RetroArch running the nano_j2me core">
-<img src="docs/images/esp-emu-1942-menu.png" width="180" height="240" alt="1942 Air Combat running on the emulated ESP32-S3">
+<img src="docs/images/esp-emu-1942-menu.png" width="180" height="240" alt="1942 Air Combat running on the emulated ESP32-S31">
 </p>
 
 **3D and video** — JSR 184 M3G (Minecraft PE), Mascot Capsule Micro3D, and an
@@ -108,6 +109,40 @@ MPEG-4 intro movie with its own AMR-NB track.
 <img src="docs/images/dmc-micro3d-combat.png" width="240" height="320" alt="Devil May Cry 3D mission combat rendered by Micro3D">
 <img src="docs/images/gof-micro3d-flight.png" width="240" height="320" alt="Galaxy on Fire flight scene rendered by Micro3D">
 </p>
+
+## Upscaling and HD rendering
+
+The four panels are the same 90×100 logical crop of the same frame of *Stranded
+2* (孤岛余生2：时间之谜) at its 240×320 logical resolution. **Upscaling off (1×)**
+is the unmodified framebuffer; **2× internal** and **4× internal** redraw the
+M3G geometry and textures at 480×640 and 960×1280 with `--render-scale`;
+**FSR1 4×** is the GLES2 presentation filter upscaling the same 1× frame to a
+960×1280 window while the game still renders at 240×320. The lower-resolution
+panels are enlarged to match the 4× crop.
+
+<p>
+<img src="docs/images/upscale-island-compare.png" width="600" alt="Stranded 2: upscaling off, 2x/4x internal rendering and FSR1 4x, same crop">
+</p>
+
+FSR2 needs standard-perspective M3G draws with full color and depth clears,
+depth writes and opaque fragments; *Stranded 2*'s depthless isometric sprites
+are not eligible, so it falls back to the spatial HD path. The next panels show
+*Doom 3* (毁灭战士3) with upscaling off, 2× internal rendering and 2× FSR2
+(Vulkan build); the 1× panel is enlarged for comparison.
+
+<p>
+<img src="docs/images/upscale-doom3-compare.png" width="900" alt="Doom 3: upscaling off vs 2x internal rendering vs 2x FSR2, same crop">
+</p>
+
+| Setting | What it does | Shown here |
+|---|---|---|
+| `--render-scale N` | Redraws geometry and textures at N× physical resolution (1–8×; 240×320 becomes 1920×2560 at 8×) | 2× and 4× panels |
+| `--graphics gles2 --scale 4 --upscale fsr --upscale-scale 4` | FSR1 window/presentation filter; the game still renders at its logical resolution | Stranded 2, FSR1 4× |
+| `--fsr2 --render-scale 2` | AMD FSR2 2.2.1 temporal reconstruction for eligible M3G scenes at 2×–3× internal resolution; higher scales and ineligible draws fall back to spatial HD | Doom 3, 2× FSR2 |
+| `--subdivide` | Splits eligible opaque M3G triangles into four during HD drawing; only faces that meet the blend, alpha and depth conditions participate | No visible change on these scenes; it is a per-title option |
+
+Full options, build steps and quality data: [docs/UPSCALING.md](docs/UPSCALING.md);
+FSR2 SDK/Vulkan build notes: [src/port/fsr2/README.md](src/port/fsr2/README.md).
 
 ## Platforms
 
@@ -152,7 +187,7 @@ the fixtures are ~1 MB of regenerable data):
 
 ```sh
 cmake --build build --target nj_fixtures
-ctest --test-dir build --output-on-failure     # 208 tests
+ctest --test-dir build --output-on-failure     # 232 tests
 ```
 
 The fixture step is separate on purpose: a plain `cmake --build` stays a compile
@@ -245,7 +280,7 @@ tools/build_libretro_cores.sh --list    # cross-built libretro cores
 Load the libretro core in RetroArch as **Mobile - J2ME (nano_j2me)** and pick a
 `.jar`; controls, core options and save locations are in
 [docs/LIBRETRO.md](docs/LIBRETRO.md), [docs/SAVE_SLOTS.md](docs/SAVE_SLOTS.md),
-[docs/REWIND.md](docs/REWIND.md). For the ESP32-S3 see
+[docs/REWIND.md](docs/REWIND.md). For the ESP32-S31 see
 [docs/PORTING.md](docs/PORTING.md) and `tests/embedded/idf/`; the port is
 exercised under Espressif's `esp-emu` with `tools/run_esp_emulator.sh`. The
 ready-to-flash Korvo board port is
@@ -280,9 +315,9 @@ that way:
 
 Compatibility is measured, not claimed: of the 404-title corpus in
 [docs/CORPUS.md](docs/CORPUS.md), **399 run**; the remaining rows are game-side
-(one game throws inside its own thread, two exit by themselves, two never show
-a frame, one archive is a truncated ZIP). Per-platform results, the
-test ledger and known limits are in
+(one game throws inside its own thread, one title exits by itself after 91
+painted frames, two never show a frame, one archive is a truncated ZIP).
+Per-platform results, the test ledger and known limits are in
 [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) and
 [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
@@ -329,7 +364,7 @@ docs/               architecture, porting, compatibility, performance
 | [docs/LIBRETRO.md](docs/LIBRETRO.md) | building and using the RetroArch core |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | what is implemented, what is not, and how titles fail |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | known behavioural limits of the runtime and the libretro core, with evidence |
-| [docs/CORPUS.md](docs/CORPUS.md) | the 400-title compatibility corpus and its results |
+| [docs/CORPUS.md](docs/CORPUS.md) | the 404-title compatibility corpus and its results |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | measured performance, per platform |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | the test ledger: what was run, on which build |
 
