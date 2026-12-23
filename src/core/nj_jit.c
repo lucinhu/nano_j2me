@@ -1009,7 +1009,8 @@ static nj_u4 jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
          * goes back through normal heat, budget and allocation policy. */
         if (chain && e->block.link_exit == which + 1u && !e->link) {
             nj_u4 slot;
-            nj_jit_entry *next = jit_entry_find(jit, e->method, *pc, &slot);
+            nj_u4 target = nj_jit_follow_goto(e->method, *pc);
+            nj_jit_entry *next = jit_entry_find(jit, e->method, target, &slot);
             if (next && !jit->code_refused[slot]) e->link = next;
         }
 #endif

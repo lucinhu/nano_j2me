@@ -79,6 +79,26 @@ typedef struct nj_jit_entry {
 } nj_jit_entry;
 
 #if NJ_JIT_RV32_CHAIN_ACTIVE
+/* Take at most one simple goto in a linked exit. The compiler charges
+ * its bytecode only on a successful native hop; C still sees the original
+ * exit PC if the link has not been published or admission fails. */
+static inline nj_u4 nj_jit_follow_goto(const nj_method *m, nj_u4 pc)
+{
+    nj_u4 target;
+    nj_s4 offset;
+    if (pc >= m->code_len || m->code_len - pc < 3u ||
+        m->code[pc] != 0xa7u) return pc;
+    offset = (nj_s2)(((nj_u2)m->code[pc + 1u] << 8) | m->code[pc + 2u]);
+    if (offset < 0) {
+        if ((nj_u4)-offset > pc) return pc;
+        target = pc - (nj_u4)-offset;
+    } else {
+        if ((nj_u4)offset >= m->code_len - pc) return pc;
+        target = pc + (nj_u4)offset;
+    }
+    return target;
+}
+
 /* Private fourth argument of runtime-emitted RV32 blocks. A tail jump
  * publishes the next entry state here. The final block returns the usual
  * result word relative to that state, including on a guard failure. */

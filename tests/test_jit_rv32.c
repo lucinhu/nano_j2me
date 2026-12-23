@@ -2014,6 +2014,95 @@ static nj_u4 chain_cache_set(const nj_method *m, nj_u4 pc)
     return hash % (NJ_JIT_CACHE_ENTRIES / NJ_JIT_CACHE_WAYS);
 }
 
+static void test_runtime_chain_forward_goto(void)
+{
+    enum {
+        TAKEN = NJ_JIT_MIN_BLOCK_INSNS + 4,
+        LOAD_PC = NJ_JIT_MIN_BLOCK_INSNS + 3,
+        BRANCH_PC = LOAD_PC + 2,
+        RETURN_PC = BRANCH_PC + 4,
+        GOTO_PC = RETURN_PC + 1,
+        LAP = TAKEN + 1
+    };
+    nj_u1 code[GOTO_PC + 3] = {0};
+    nj_u1 generated[NJ_JIT_MAX_CODE_BYTES];
+    nj_jit_block block;
+    nj_method m = method(code, sizeof(code), 2);
+    nj_vm vm = {0};
+    nj_frame fr;
+    test_frame initial, actual, expected;
+#if NJ_JIT_STATS
+    nj_jit_stats before, after;
+#endif
+    if (LAP > CHAIN_WINDOW) return;
+    test_name = "runtime chain through short forward then backward goto";
+    code[0] = 0x84; code[2] = 1;              /* iinc 0, 1 */
+    code[LOAD_PC] = 0x1a;                     /* iload_0 */
+    code[LOAD_PC + 1] = 0x1b;                 /* iload_1 */
+    code[BRANCH_PC] = 0xa1;                   /* if_icmplt GOTO_PC */
+    code[BRANCH_PC + 2] = GOTO_PC - BRANCH_PC;
+    code[RETURN_PC - 1] = 0x1a;               /* iload_0 */
+    code[RETURN_PC] = 0xac;                   /* ireturn */
+    code[GOTO_PC] = 0xa7;                     /* goto 0 */
+    code[GOTO_PC + 1] = (nj_u1)((0u - GOTO_PC) >> 8);
+    code[GOTO_PC + 2] = (nj_u1)(0u - GOTO_PC);
+
+    CHECK(nj_rv32_compile_chain(NULL, &m, 0, generated, sizeof(generated), &block));
+    CHECK(block.insns == LAP && block.next_pc == RETURN_PC);
+    CHECK(block.nexits == 2 && block.exits[1].pc_off == GOTO_PC);
+    CHECK(block.link_exit == 2 && block.exits[1].sp_delta == 0);
+    vm.port = &chain_port;
+    CHECK(nj_jit_enable(&vm) == NJ_OK);
+
+    init_frame(&initial);
+    initial.locals[0].i = 0;
+    initial.locals[1].i = 4;
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    warm_chain_site(&vm, &fr, TAKEN);
+    actual = initial;
+    CHECK(chain_call(&vm, &fr, 4 * LAP) == TAKEN); /* publish the self link */
+    CHECK(fr.pc == GOTO_PC && fr.sp == fr.stack);
+    CHECK(actual.locals[0].i == 1);
+
+    /* One less bytecode cannot admit both the goto and its successor. */
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    CHECK(chain_call(&vm, &fr, 2 * LAP - 1) == TAKEN);
+    CHECK(fr.pc == GOTO_PC && fr.sp == fr.stack);
+    expected = initial;
+    expected.locals[0].i = 1;
+    expected.stack[BASE].i = 1;
+    expected.stack[BASE + 1].i = 4;
+    compare_frames(test_name, &actual, &expected);
+
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    CHECK(chain_call(&vm, &fr, 2 * LAP) == LAP + TAKEN);
+    CHECK(fr.pc == GOTO_PC && fr.sp == fr.stack);
+    expected.locals[0].i = 2;
+    expected.stack[BASE].i = 2;
+    compare_frames(test_name, &actual, &expected);
+
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+#if NJ_JIT_STATS
+    CHECK(nj_jit_get_stats(&vm, &before));
+#endif
+    CHECK(chain_call(&vm, &fr, UINT32_MAX) == 4 * LAP);
+    CHECK(fr.pc == RETURN_PC && fr.sp == fr.stack + 1);
+    expected.locals[0].i = 4;
+    expected.stack[BASE].i = 4;
+    compare_frames(test_name, &actual, &expected);
+#if NJ_JIT_STATS
+    CHECK(nj_jit_get_stats(&vm, &after));
+    CHECK(after.executed_blocks == before.executed_blocks + 4);
+    CHECK(after.linked_blocks == before.linked_blocks + 3);
+    CHECK(after.bytecodes == before.bytecodes + 4 * LAP);
+#endif
+    nj_jit_disable(&vm);
+}
+
 static void test_runtime_chain(int conditional)
 {
     enum {
@@ -2216,14 +2305,12 @@ static void test_runtime_chain(int conditional)
 }
 
 #if NJ_JIT_MAX_FAULTS >= 2
-static void test_runtime_chain_faults(void)
+static void test_runtime_chain_faults(int through_goto)
 {
     enum {
         TAIL = NJ_JIT_MIN_BLOCK_INSNS > 6 ? NJ_JIT_MIN_BLOCK_INSNS : 6,
-        FIRST_GUARD = CHAIN_WINDOW + 2,
-        SECOND_GUARD = FIRST_GUARD + 8,
-        END_PC = FIRST_GUARD + 6 + TAIL,
-        LAP = CHAIN_WINDOW + TAIL
+        PREFIX_END = CHAIN_WINDOW + 2,
+        MAX_END_PC = PREFIX_END + 3 + 6 + TAIL
     };
     static const nj_u1 tail[] = {
         0xb4, 0, 1,       /* getfield, from the predecessor's operand stack */
@@ -2233,9 +2320,13 @@ static void test_runtime_chain_faults(void)
         0xb4, 0, 1,       /* getfield */
         0x3e              /* istore_3 */
     };
-    nj_u1 code[END_PC + 1] = {0};
+    const unsigned first_guard = PREFIX_END + (through_goto ? 3u : 0u);
+    const unsigned second_guard = first_guard + 8u;
+    const unsigned end_pc = first_guard + 6u + TAIL;
+    const unsigned lap = CHAIN_WINDOW + TAIL + (unsigned)through_goto;
+    nj_u1 code[MAX_END_PC + 1] = {0};
     field_fixture fx;
-    nj_method m = method(code, sizeof(code), 4);
+    nj_method m = method(code, end_pc + 1, 4);
     nj_frame fr;
     test_frame initial, actual, expected;
     nj_jit_ticket ticket;
@@ -2245,10 +2336,14 @@ static void test_runtime_chain_faults(void)
 
     test_name = "runtime chain guard fallthrough";
     code[0] = 0x84; code[1] = 0x02; code[2] = 2;  /* iinc 2, 2 */
-    memcpy(code + FIRST_GUARD, tail, sizeof(tail));
-    code[END_PC] = 0xb1;
+    if (through_goto) {                       /* goto first_guard */
+        code[PREFIX_END] = 0xa7;
+        code[PREFIX_END + 2] = 3;
+    }
+    memcpy(code + first_guard, tail, sizeof(tail));
+    code[end_pc] = 0xb1;
     if (NJ_JIT_CACHE_WAYS == 1 &&
-        chain_cache_set(&m, 0) == chain_cache_set(&m, FIRST_GUARD)) return;
+        chain_cache_set(&m, 0) == chain_cache_set(&m, first_guard)) return;
     field_fixture_init(&fx, NJ_PT_INT, 1, field_offset());
     memcpy(fx.object + field_offset(), &value, sizeof(value));
     m.owner = &fx.owner;
@@ -2262,21 +2357,21 @@ static void test_runtime_chain_faults(void)
     initial.stack[BASE].r = initial.locals[0].r;
     actual = initial;
     fr = chain_frame(&m, &actual);
-    fr.pc = FIRST_GUARD;
+    fr.pc = first_guard;
     fr.sp++;
     warm_chain_site(&fx.vm, &fr, TAIL);
     fr.pc = 0;
     warm_chain_site(&fx.vm, &fr, CHAIN_WINDOW);
 
     actual = initial;
-    CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW);
-    CHECK(fr.pc == FIRST_GUARD && fr.sp == fr.stack + 1);
+    CHECK(chain_call(&fx.vm, &fr, lap) == CHAIN_WINDOW);
+    CHECK(fr.pc == PREFIX_END && fr.sp == fr.stack + 1);
     actual = initial;
     fr = chain_frame(&m, &actual);
     fr.sp++;
     CHECK(nj_jit_get_stats(&fx.vm, &before));
-    CHECK(chain_call(&fx.vm, &fr, LAP) == LAP);
-    CHECK(fr.pc == END_PC && fr.sp == fr.stack);
+    CHECK(chain_call(&fx.vm, &fr, lap) == lap);
+    CHECK(fr.pc == end_pc && fr.sp == fr.stack);
     expected = initial;
     expected.locals[2].i = 13;
     expected.locals[3].i = value;
@@ -2292,8 +2387,8 @@ static void test_runtime_chain_faults(void)
     actual = initial;
     fr = chain_frame(&m, &actual);
     CHECK(nj_jit_get_stats(&fx.vm, &before));
-    CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW);
-    CHECK(fr.pc == FIRST_GUARD && fr.sp == fr.stack);
+    CHECK(chain_call(&fx.vm, &fr, lap) == CHAIN_WINDOW);
+    CHECK(fr.pc == PREFIX_END && fr.sp == fr.stack);
     expected = initial;
     expected.locals[2].i = 12;
     compare_frames(test_name, &actual, &expected);
@@ -2314,25 +2409,28 @@ static void test_runtime_chain_faults(void)
         fr = chain_frame(&m, &actual);
         fr.sp++;
         CHECK(nj_jit_get_stats(&fx.vm, &before));
-        CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW + (i == 0 ? 4 : 0));
-        CHECK(fr.pc == (i == 0 ? SECOND_GUARD : FIRST_GUARD));
+        CHECK(chain_call(&fx.vm, &fr, lap) == CHAIN_WINDOW +
+              (unsigned)through_goto + (i == 0 ? 4u : 0u));
+        CHECK(fr.pc == (i == 0 ? second_guard : first_guard));
         CHECK(fr.sp == fr.stack + 1);
         compare_frames(test_name, &actual, &expected);
         CHECK(nj_jit_get_stats(&fx.vm, &after));
 #if NJ_JIT_STATS
         CHECK(after.linked_blocks == before.linked_blocks + 1);
         CHECK(after.faults == before.faults + 1);
+        CHECK(after.bytecodes == before.bytecodes + CHAIN_WINDOW +
+              (unsigned)through_goto + (i == 0 ? 4u : 0u));
 #endif
     }
 
     test_name = "runtime chain target refusal leaves the source callable";
-    CHECK(!nj_jit_probe(&fx.vm, &fr, FIRST_GUARD, fr.sp, LAP, &ticket));
+    CHECK(!nj_jit_probe(&fx.vm, &fr, first_guard, fr.sp, lap, &ticket));
     actual = initial;
     fr = chain_frame(&m, &actual);
     fr.sp++;
     CHECK(nj_jit_get_stats(&fx.vm, &before));
-    CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW);
-    CHECK(fr.pc == FIRST_GUARD && fr.sp == fr.stack + 1);
+    CHECK(chain_call(&fx.vm, &fr, lap) == CHAIN_WINDOW);
+    CHECK(fr.pc == PREFIX_END && fr.sp == fr.stack + 1);
     expected = initial;
     expected.locals[2].i = 12;
     expected.stack[BASE].r = initial.locals[0].r;
@@ -4132,10 +4230,12 @@ int main(int argc, char **argv)
     test_runtime_fault_abi();
 #if NJ_JIT_RV32_CHAIN_ACTIVE && NJ_JIT_CACHE_ENTRIES >= 2 && \
     NJ_JIT_MAX_BLOCK_INSNS >= 8 && NJ_JIT_MAX_EXITS >= 2
+    test_runtime_chain_forward_goto();
     test_runtime_chain(0);
     test_runtime_chain(1);
 #if NJ_JIT_MAX_FAULTS >= 2
-    test_runtime_chain_faults();
+    test_runtime_chain_faults(0);
+    test_runtime_chain_faults(1);
 #endif
 #endif
 #endif
