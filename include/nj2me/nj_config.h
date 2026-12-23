@@ -869,6 +869,14 @@
 #  define NJ_M3G_FAST_PATHS 1
 #endif
 
+/* Opt in to lower texture quality independently of the CPU's FPU. */
+#ifndef NJ_M3G_FAST_TEXTURES
+#  define NJ_M3G_FAST_TEXTURES 0
+#endif
+#if NJ_M3G_FAST_TEXTURES != 0 && NJ_M3G_FAST_TEXTURES != 1
+#  error "NJ_M3G_FAST_TEXTURES must be 0 or 1"
+#endif
+
 /* Select from the C compiler's target, independently of the Java JIT ISA.
  * Ports without a reliable compiler feature macro can set this explicitly. */
 #ifndef NJ_M3G_FIXED_SPANS

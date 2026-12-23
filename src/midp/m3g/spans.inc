@@ -17,6 +17,9 @@ typedef struct {
 } m3g_span;
 
 #if NJ_M3G_FAST_PATHS
+#if NJ_M3G_FAST_TEXTURES
+#include "fast_texture.inc"
+#endif
 #if NJ_M3G_FIXED_SPANS
 #include "fixed.h"
 
@@ -133,6 +136,21 @@ __attribute__((always_inline))
 #endif
 static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2, int fixed_row)
 {
+#if NJ_M3G_FAST_TEXTURES
+    /* A constant row or nonnegative power-of-two projection already
+     * has a cheaper exact integer path. The initial sign is a cost hint,
+     * never a requirement on the rest of the span. */
+    int approximate = !p->sw->athresh;
+#if NJ_M3G_FIXED_SPANS
+    if (pow2 && (fixed_row ||
+        !(((m3g_bits(p->ph) ^ m3g_bits(p->pg)) |
+           (m3g_bits(p->pk) ^ m3g_bits(p->pg))) >> 31))) approximate = 0;
+#endif
+    if (approximate) {
+        int fast = sw_span_fast_texture(p, 1);
+        if (fast >= 0) return (nj_u4)fast;
+    }
+#endif
     const m3g_sw *sw = p->sw;
     const nj_u1 *tex = sw->tex;
     int w = sw->tex_w, h = sw->tex_h;
@@ -779,6 +797,10 @@ __attribute__((always_inline))
 #endif
 static inline nj_u4 sw_span_gouraud_linear(const m3g_span *p, int format)
 {
+#if NJ_M3G_FAST_TEXTURES
+    int fast = sw_span_fast_texture(p, 0);
+    if (fast >= 0) return (nj_u4)fast;
+#endif
     int px;
     nj_u4 drawn = 0u;
     m3g_sw *sw = p->sw;

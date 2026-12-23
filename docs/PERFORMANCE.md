@@ -539,6 +539,23 @@ When comparing against a hardware build that contracts multiply-adds, use
 require floating-point support from the toolchain. Java arithmetic, the
 depth buffer and the port API do not change.
 
+### Optional lower-quality textures
+
+Set `NJ_M3G_FAST_TEXTURES=1` with `NJ_M3G_FAST_PATHS=1` to trade texture
+quality for speed. This is off by default, including on soft-float CPUs.
+Long RGB565 REPLACE/REPEAT spans and smooth-shaded RGBA CLAMP/MODULATE
+spans on RGB565 or ARGB8888 can project once every eight pixels and use
+Q16 nearest sampling between projections. The second case replaces
+bilinear filtering and approximates vertex colour ramps. Expect aliasing,
+sharper alpha edges and some movement of texture seams. Sprites, fog,
+alpha-tested cutouts and unsupported material states retain their normal
+paths. Depth testing, writes, coverage and blending still run per pixel.
+The integer renderer keeps cheap constant-row and initially nonnegative
+power-of-two repeats on its precise sampler.
+
+Run `ctest --test-dir build -R '^test_m3g'` in each configuration. Keep
+separate reference captures for the two quality levels.
+
 ### Paired full-call measurements
 
 The old M3GDemo's 4,000 submissions repeat one triangle at the same depth;

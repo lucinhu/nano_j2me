@@ -146,6 +146,9 @@ static void check_channel(float value, float inverse)
 
 static void check_colors(void)
 {
+    /* Rounding the product before adding 0.5 gives 1; a fused operation
+     * rounds below 1. The soft-float path uses the two scalar operations. */
+    check_channel(0x1.2e15d2p-2f, 0x1.b1e408p+0f);
     for (int i = 0; i < 160; ++i) {
         float inverse = m3g_float(0x3f800000u | (sample() & 0x7fffffu));
         inverse = ldexpf(inverse, i % 151 - 75);
