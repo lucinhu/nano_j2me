@@ -4957,7 +4957,7 @@ nj_u4 nj_m3g_raster_mesh(nj_vm *vm, struct nj_gfx *g, nj_ref mesh,
 static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                             nj_ref *meshes, float *mats, nj_u4 n,
                             const nj_ref *slights, const float *slmats,
-                            nj_s4 snlights);
+                            nj_s4 snlights, int half);
 
 /* Mesh nodes a render draws from a stack array before growing to host memory:
  * most scenes fit, and this keeps the common case allocation-free. */
@@ -4975,6 +4975,7 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
     m3g_scene_list lights = {slights, slmats, 16u, 0u};
     const char *root_name = nj_ref_class_name(root);
     int world = root_name && strcmp(root_name, NJ_C_WORLD) == 0;
+    int half = 0;
     nj_u4 n;
     nj_s4 vw, vh;
 
@@ -5014,6 +5015,15 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
         ca[0].r = bg;
         st = nj_call(vm, self, NJ_C_G3D, "clear", "(L" NJ_C_BG ";)V", ca, NULL);
         if (st != NJ_OK) return st;
+        half = vm->port && vm->port->m3g_half_resolution &&
+               vm->render_quality.scale <= 1 && vm->render_quality.ssaa <= 1 &&
+               !vm->render_quality.fsr2 &&
+#if NJ_ENABLE_GFX_ACCEL
+               !vm->port->gfx_triangles && !vm->port->gfx_raster && !vm->m3g_journal &&
+#endif
+               (!bg || (nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_cclear", "Z")) &&
+                        nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_dclear", "Z")) &&
+                        !nj_rget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_img", "L" NJ_C_IMAGE2D ";"))));
     }
 
     /* render(World) shares the mesh walk below. render(Node, Transform)
@@ -5099,7 +5109,7 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
         {
             (void)m3g_world_draw(vm, self, root, meshv, matv, n,
                                 world ? slights : NULL, world ? slmats : NULL,
-                                world ? (nj_s4)lights.count : 0);
+                                world ? (nj_s4)lights.count : 0, half);
         }
         if (heap != NULL) {
             nj_host_free(vm, heap);
@@ -11191,6 +11201,7 @@ M3G_F_GET(m3g_g3d_getDepthRangeFar, NJ_C_G3D, "_nj_drfar")
 #include "m3g/geometry.inc"
 #include "m3g/accelerator.inc"
 #include "m3g/draw.inc"
+#include "m3g/half_world.inc"
 
 static nj_u4 m3g_render_jr(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib,
                            nj_ref app, nj_ref xf)
@@ -11658,9 +11669,10 @@ static int m3g_can_reuse_mesh(const m3g_jr *r)
 static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                             nj_ref *meshes, float *mats, nj_u4 n,
                             const nj_ref *slights, const float *slmats,
-                            nj_s4 snlights)
+                            nj_s4 snlights, int half)
 {
     nj_u4 i, drawn = 0u;
+    m3g_half_pass pass = {0};
     m3g_frame frame;                /* the Graphics3D half, per pass */
     m3g_jr r;
     nj_ref last_vb = NULL, last_ib = NULL, last_app = NULL;
@@ -11674,6 +11686,9 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
         int plain = cn && strcmp(cn, NJ_C_MESH) == 0;
         if (!plain) last_vb = NULL;
         if (cn && (strcmp(cn, NJ_C_SPRITE3D) == 0 || strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
+            /* Sprite sizes are logical pixels. Finish before switching
+             * renderers, and never restart on top of a partial pass. */
+            if (half) { m3g_half_finish(&pass); half = 0; }
             drawn += jr_sprite(vm, self, meshes[i], root,
                                mats + (nj_size)i * 16u, &frame);
             continue;
@@ -11706,6 +11721,10 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                 if (subs && !nj_midp_vector_try_at(vm, subs, k, &app)) {
                     nj_value arg, rr;
                     last_vb = NULL;
+                    if (pass.pixels) {
+                        m3g_half_finish(&pass);
+                        half = 0;
+                    }
                     frame.valid = 0;
                     arg.i = k;
                     rr.r = 0;
@@ -11730,6 +11749,10 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                         r.posed_nrm = posed_nrm;
                         r.posed_n = posed_n;
                     }
+                    if (half && !m3g_half_setup(&pass, &r)) {
+                        m3g_half_finish(&pass);
+                        half = 0;
+                    }
                     if (plain && m3g_can_reuse_mesh(&r)) {
                         last_vb = vb;
                         last_ib = ib;
@@ -11745,6 +11768,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                m3g_skin_pose), so there is nothing to free here. */
         }
     }
+    if (pass.pixels) m3g_half_finish(&pass);
     return drawn;
 }
 

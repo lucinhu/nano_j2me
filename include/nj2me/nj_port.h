@@ -953,6 +953,12 @@ typedef struct nj_port {
     void (*hd_present_view)(void *ud, int x, int y, int w, int h, int win_w, int win_h);
     void (*hd_mirror_drop)(void *ud, nj_surface *target);
     void *hd_mirror_drop_ud;
+
+    /* Opt in to lower resolution for software Graphics3D.render(World).
+     * Eligible mesh passes shade one sample per 2x2 block, resolving colour
+     * and depth before returning. Other draws keep their logical resolution.
+     * Zero preserves the original raster. Set before creating the VM. */
+    int m3g_half_resolution;
 } nj_port;
 
 /* ------------------------------------------------------------------ */
