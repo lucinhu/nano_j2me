@@ -282,6 +282,8 @@ static nj_field *fld(nj_vm *vm, const char *cls, const char *name,
 #define BAIS "java/io/ByteArrayInputStream"
 #define RS   "nano_j2me/ResourceStream"
 
+enum { BAIS_READ_METHOD = 2 }; /* read()I in bais_methods */
+
 NJFN(bais_init)
 {
     /* ByteArrayInputStream(byte[] buf) - ONE argument slot.  The null check
@@ -1075,21 +1077,87 @@ static nj_s4 dis_one(nj_vm *vm, nj_ref in)
     return c;
 }
 
+/* Only bypass read() for the exact builtin class with its original native
+ * already bound. A cold or replaced binding still goes through the VM. */
+static nj_status dis_bais_fixed(nj_vm *vm, nj_ref in, int len, nj_u8 *result)
+{
+    const nj_field *fp, *fb, *fc;
+    nj_ref buf;
+    nj_s4 pos, count, take;
+    nj_u8 value = 0u;
+
+    fp = nj_hot_field(vm, NJ_HF_BAIS_POS, BAIS, "pos", "I");
+    if (!nj_midp_bound_native(vm, in, fp, BAIS_READ_METHOD, bais_read)) {
+        return NJ_ERR_UNSUPPORTED;
+    }
+    fb = nj_hot_field(vm, NJ_HF_BAIS_BUF, BAIS, "buf", "[B");
+    fc = nj_hot_field(vm, NJ_HF_BAIS_COUNT, BAIS, "count", "I");
+    if (!fb || !fc) {
+        return NJ_ERR_UNSUPPORTED;
+    }
+    buf = nj_field_read_ref_fast(vm, in, fb);
+    pos = nj_field_read_int_fast(vm, in, fp);
+    count = nj_field_read_int_fast(vm, in, fc);
+    if (pos < 0 || (buf && (!nj_heap_owns_object_fast(vm, buf) ||
+        buf->kind != NJ_OBJ_ARRAY || buf->aflags != NJ_ARRAY_T_BYTE ||
+        buf->length > 0x7fffffffu))) {
+        return NJ_ERR_UNSUPPORTED;
+    }
+    if (!buf || pos >= count || (nj_u4)pos >= buf->length) {
+        return nj_throw(vm, "java/io/EOFException", NULL);
+    }
+    if (count > (nj_s4)buf->length) count = (nj_s4)buf->length;
+    take = count - pos;
+    if (take > len) take = len;
+
+    /* Like repeated read() calls, consume the available prefix before EOF. */
+    for (nj_s4 i = 0; i < take; ++i) {
+        value = (value << 8) | (nj_u8)buf->u.bytes[pos + i];
+    }
+    nj_field_write_int_fast(vm, in, fp, pos + take);
+    if (take < len) {
+        return nj_throw(vm, "java/io/EOFException", NULL);
+    }
+    *result = value;
+    return NJ_OK;
+}
+
+static nj_status dis_fixed(nj_vm *vm, nj_ref self, int len, nj_u8 *result)
+{
+    nj_ref in = dis_in(vm, self);
+    nj_status st = dis_bais_fixed(vm, in, len, result);
+    nj_u8 value = 0u;
+
+    if (st != NJ_ERR_UNSUPPORTED) {
+        return st;
+    }
+    for (int i = 0; i < len; ++i) {
+        nj_s4 c;
+        /* A Java read() override may replace the wrapper's underlying stream. */
+        if (i != 0) in = dis_in(vm, self);
+        c = dis_one(vm, in);
+        if (c < 0) return NJ_ERR;
+        value = (value << 8) | (nj_u8)c;
+    }
+    *result = value;
+    return NJ_OK;
+}
+
 NJFN(dis_read_byte)
 {
-    nj_ref in = dis_in(vm, NJ_THIS(args));
-    int c = dis_one(vm, in);
-    if (c < 0) return NJ_ERR;
+    nj_u8 value;
+    nj_s4 c;
+    if (dis_fixed(vm, NJ_THIS(args), 1, &value) != NJ_OK) return NJ_ERR;
+    c = (nj_s4)value;
     ret->i = c >= 128 ? c - 256 : c;
     return NJ_OK;
 }
 
 NJFN(dis_read_unsigned_byte)
 {
-    nj_ref in = dis_in(vm, NJ_THIS(args));
-    int c = dis_one(vm, in);
-    if (c < 0) return NJ_ERR;
-    ret->i = c;
+    nj_u8 value;
+    if (dis_fixed(vm, NJ_THIS(args), 1, &value) != NJ_OK) return NJ_ERR;
+    ret->i = (nj_s4)value;
     return NJ_OK;
 }
 
@@ -1295,61 +1363,33 @@ NJFN(dis_skip_bytes)
 
 NJFN(dis_read_short)
 {
-    nj_s4 a = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-    nj_s4 b;
-    if (a < 0) {
-        return NJ_ERR;
-    }
-    b = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-    if (b < 0) {
-        return NJ_ERR;
-    }
-    ret->i = (nj_s4)(nj_s2)((a << 8) | b);
+    nj_u8 value;
+    if (dis_fixed(vm, NJ_THIS(args), 2, &value) != NJ_OK) return NJ_ERR;
+    ret->i = (nj_s4)(nj_s2)value;
     return NJ_OK;
 }
 
 NJFN(dis_read_unsigned_short)
 {
-    nj_s4 a = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-    nj_s4 b;
-    if (a < 0) {
-        return NJ_ERR;
-    }
-    b = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-    if (b < 0) {
-        return NJ_ERR;
-    }
-    ret->i = (a << 8) | b;
+    nj_u8 value;
+    if (dis_fixed(vm, NJ_THIS(args), 2, &value) != NJ_OK) return NJ_ERR;
+    ret->i = (nj_s4)value;
     return NJ_OK;
 }
 
 NJFN(dis_read_int)
 {
-    nj_u4 v = 0u;
-    int i;
-    for (i = 0; i < 4; i++) {
-        nj_s4 c = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-        if (c < 0) {
-            return NJ_ERR;
-        }
-        v = (v << 8) | (nj_u4)c;
-    }
-    ret->i = (nj_s4)v;
+    nj_u8 value;
+    if (dis_fixed(vm, NJ_THIS(args), 4, &value) != NJ_OK) return NJ_ERR;
+    ret->i = (nj_s4)value;
     return NJ_OK;
 }
 
 NJFN(dis_read_long)
 {
-    nj_u8 v = 0u;
-    int i;
-    for (i = 0; i < 8; i++) {
-        nj_s4 c = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-        if (c < 0) {
-            return NJ_ERR;
-        }
-        v = (v << 8) | (nj_u8)c;
-    }
-    ret->j = (nj_s8)v;
+    nj_u8 value;
+    if (dis_fixed(vm, NJ_THIS(args), 8, &value) != NJ_OK) return NJ_ERR;
+    ret->j = (nj_s8)value;
     return NJ_OK;
 }
 
@@ -1362,45 +1402,27 @@ NJFN(dis_read_long)
  */
 NJFN(dis_read_float)
 {
-    nj_u4 v = 0u;
-    float f;
-    int i;
-    for (i = 0; i < 4; i++) {
-        nj_s4 c = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-        if (c < 0) {
-            return NJ_ERR;
-        }
-        v = (v << 8) | (nj_u4)c;
-    }
-    memcpy(&f, &v, sizeof(f));
-    ret->f = f;
+    nj_u8 value;
+    nj_u4 bits;
+    if (dis_fixed(vm, NJ_THIS(args), 4, &value) != NJ_OK) return NJ_ERR;
+    bits = (nj_u4)value;
+    memcpy(&ret->f, &bits, sizeof(bits));
     return NJ_OK;
 }
 
 NJFN(dis_read_double)
 {
-    nj_u8 v = 0u;
-    double d;
-    int i;
-    for (i = 0; i < 8; i++) {
-        nj_s4 c = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-        if (c < 0) {
-            return NJ_ERR;
-        }
-        v = (v << 8) | (nj_u8)c;
-    }
-    memcpy(&d, &v, sizeof(d));
-    ret->d = d;
+    nj_u8 value;
+    if (dis_fixed(vm, NJ_THIS(args), 8, &value) != NJ_OK) return NJ_ERR;
+    memcpy(&ret->d, &value, sizeof(value));
     return NJ_OK;
 }
 
 NJFN(dis_read_boolean)
 {
-    nj_s4 c = dis_one(vm, dis_in(vm, NJ_THIS(args)));
-    if (c < 0) {
-        return NJ_ERR;
-    }
-    ret->i = c ? 1 : 0;
+    nj_u8 value;
+    if (dis_fixed(vm, NJ_THIS(args), 1, &value) != NJ_OK) return NJ_ERR;
+    ret->i = value != 0u;
     return NJ_OK;
 }
 
@@ -1820,7 +1842,7 @@ static const nj_builtin_field bais_fields[] = {
 static const nj_builtin_method bais_methods[] = {
     M("<init>",         "([B)V", 0),
     M("<init>",         "([BII)V", 0),
-    M("read",           "()I", 0),
+    M("read",           "()I", 0), /* BAIS_READ_METHOD */
     M("read",           "([BII)I", 0),
     M("available",      "()I", 0),
     M("skip",           "(J)J", 0),

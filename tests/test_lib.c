@@ -272,6 +272,127 @@ static nj_ref dis_over(nj_vm *vm, nj_ref in)
                      "DataInputStream(InputStream)");
 }
 
+static void test_fixed_data_input(nj_vm *vm)
+{
+    static const nj_u1 bytes[] = {
+        0x99, 0x80, 0xab, 0xcd, 0x89, 0xab, 0xcd, 0xef, 0x51, 0x62, 0x73, 0x84
+    };
+    nj_u4 roots = nj_root_mark(vm);
+    nj_ref data = nj_root(vm, nj_byte_array_new(vm, sizeof(bytes)));
+    nj_value a[3], result;
+    nj_ref in, stream;
+    nj_u8 native_calls;
+
+    OK(data != NULL);
+    if (!data) goto done;
+    memcpy(nj_array_data(data), bytes, sizeof(bytes));
+    a[0] = vref(data);
+    a[1] = vint(1);
+    a[2] = vint(10);
+    in = nj_root(vm, construct(vm, BAIS, "([BII)V", a, "bounded fixed input"));
+    if (!in) goto done;
+    stream = nj_root(vm, dis_over(vm, in));
+    OK(stream != NULL);
+    if (!stream) goto done;
+
+    /* Bind the underlying read() once before checking the native-call count. */
+    OK(nj_call_int(vm, in, BAIS, "read", "()I", NULL) == 0x80);
+    OK(nj_call(vm, in, BAIS, "reset", "()V", NULL, NULL) == NJ_OK);
+    native_calls = vm->native_calls;
+    OK(nj_call_int(vm, stream, DIS, "readByte", "()B", NULL) == -128);
+    OK(nj_call_int(vm, stream, DIS, "readShort", "()S", NULL) == -21555);
+    OK((nj_u4)nj_call_int(vm, stream, DIS, "readInt", "()I", NULL) == 0x89abcdefu);
+    OK(vm->native_calls == native_calls + 3u);
+    OK(nj_call_int(vm, in, BAIS, "available", "()I", NULL) == 3);
+
+    a[0] = vint(16);
+    OK(nj_call(vm, stream, DIS, "mark", "(I)V", a, NULL) == NJ_OK);
+    OK(nj_call(vm, stream, DIS, "readInt", "()I", NULL, &result) != NJ_OK);
+    OK(vm->exception && strcmp(nj_ref_class_name(vm->exception), "java/io/EOFException") == 0);
+    nj_clear_exception(vm);
+    OK(nj_call_int(vm, in, BAIS, "available", "()I", NULL) == 0);
+    OK(nj_call_int(vm, in, BAIS, "read", "()I", NULL) == -1); /* Outside window. */
+    OK(nj_call(vm, stream, DIS, "reset", "()V", NULL, NULL) == NJ_OK);
+    OK(nj_call_int(vm, stream, DIS, "readUnsignedShort", "()I", NULL) == 0x5162);
+    OK(nj_call_int(vm, stream, DIS, "readUnsignedByte", "()I", NULL) == 0x73);
+    clean(vm, "fixed DataInputStream reads");
+done:
+    nj_root_release(vm, roots);
+}
+
+static int fixed_input_reads, fixed_input_error_at;
+
+static nj_status fixed_input_override(nj_vm *vm, nj_thread *th,
+                                      nj_value *args, nj_value *ret)
+{
+    (void)th;
+    (void)args;
+    if (++fixed_input_reads == fixed_input_error_at) {
+        return nj_throw(vm, "java/io/IOException", "custom input failure");
+    }
+    ret->i = 0x40 + fixed_input_reads;
+    return NJ_OK;
+}
+
+static void test_fixed_data_input_overrides(nj_vm *vm)
+{
+    static const nj_builtin_method methods[] = { {"read", "()I", NJ_ACC_PUBLIC} };
+    static const nj_builtin_class subclass = {
+        "FixedInputOverride", BAIS, NJ_ACC_PUBLIC, NULL, 0u, methods, 1u
+    };
+    static const nj_u1 bytes[] = {0x12, 0x34, 0x56, 0x78};
+    nj_u4 roots = nj_root_mark(vm);
+    nj_class *cls = nj_class_create_builtin(vm, &subclass);
+    nj_ref data, in, stream;
+    nj_value a[1];
+    nj_method *builtin_read;
+    nj_native_fn original;
+
+    OK(cls != NULL && nj_class_link(vm, cls) == NJ_OK);
+    if (!cls) return;
+    cls->methods[0].native = fixed_input_override;
+    data = nj_root(vm, nj_byte_array_new(vm, sizeof(bytes)));
+    in = nj_root(vm, nj_object_new(vm, subclass.name));
+    OK(data != NULL && in != NULL);
+    if (!data || !in) goto done;
+    memcpy(nj_array_data(data), bytes, sizeof(bytes));
+    a[0] = vref(data);
+    OK(nj_call_special(vm, in, BAIS, "<init>", "([B)V", a, NULL) == NJ_OK);
+    stream = nj_root(vm, dis_over(vm, in));
+    OK(stream != NULL);
+    if (!stream) goto done;
+
+    fixed_input_reads = fixed_input_error_at = 0;
+    OK(nj_call_int(vm, stream, DIS, "readShort", "()S", NULL) == 0x4142);
+    OK(fixed_input_reads == 2);
+    fixed_input_reads = 0;
+    fixed_input_error_at = 3;
+    OK(nj_call(vm, stream, DIS, "readInt", "()I", NULL, NULL) != NJ_OK);
+    OK(vm->exception && strcmp(nj_ref_class_name(vm->exception), "java/io/IOException") == 0);
+    nj_clear_exception(vm);
+    OK(fixed_input_reads == 3);
+    OK(nj_call_int(vm, in, BAIS, "available", "()I", NULL) == (nj_s4)sizeof(bytes));
+
+    /* The exact class can also have a different native binding. */
+    in = nj_root(vm, bais_over(vm, bytes, sizeof(bytes)));
+    if (!in) goto done;
+    stream = nj_root(vm, dis_over(vm, in));
+    OK(stream != NULL);
+    builtin_read = nj_method_lookup(in->cls, "read", "()I");
+    OK(builtin_read != NULL);
+    if (!stream || !builtin_read) goto done;
+    original = builtin_read->native;
+    fixed_input_reads = fixed_input_error_at = 0;
+    builtin_read->native = fixed_input_override;
+    OK(nj_call_int(vm, stream, DIS, "readUnsignedShort", "()I", NULL) == 0x4142);
+    builtin_read->native = original;
+    OK(fixed_input_reads == 2);
+    OK(nj_call_int(vm, stream, DIS, "readUnsignedShort", "()I", NULL) == 0x1234);
+    clean(vm, "overridden fixed DataInputStream reads");
+done:
+    nj_root_release(vm, roots);
+}
+
 /* A missing JAR resource can be wrapped in DataInputStream.  Primitive
  * reads must report the null stream, not try a static InputStream.read(). */
 static void test_null_data_input(nj_vm *vm)
@@ -5808,6 +5929,8 @@ int main(void)
     /* Last, because it allocates into the shared VM and a heap-pressure
      * test above expects the heap to be where it left it. */
     test_bais_range(vm);
+    test_fixed_data_input(vm);
+    test_fixed_data_input_overrides(vm);
     test_write_utf_length(vm);
     /* Keep the allocating radix matrix after all prior heap-pressure cases. */
     test_integer_radix(vm);

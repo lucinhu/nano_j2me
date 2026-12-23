@@ -665,4 +665,22 @@ int nj_midp_gfx_triangle(nj_vm *vm, nj_ref g_obj,
 int nj_midp_gfx_load(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *scratch);
 int nj_midp_gfx_load_nofont(nj_vm *vm, nj_ref g_obj, nj_gfx *g, nj_surface *scratch);
 
+/* Bypass the bridge only after it has resolved the original built-in
+ * native. Retain vm_invoke's stack checks and normal dispatch for cold
+ * bindings, subclasses, pending errors and replacements. */
+static inline int nj_midp_bound_native(nj_vm *vm, nj_ref obj, const nj_field *field,
+                                       nj_u2 slot, nj_native_fn fn)
+{
+    nj_thread *th = vm->cur;
+    if (!field || vm->exception || !th || th->nframes <= 0 ||
+        th->nframes >= NJ_MAX_FRAMES || !nj_heap_owns_object_fast(vm, obj) ||
+        obj->kind != NJ_OBJ_PLAIN || obj->cls != field->owner ||
+        obj->cls->state != NJ_CLASS_READY || slot >= obj->cls->method_count)
+        return 0;
+    const nj_method *m = obj->cls->methods + slot;
+    return !m->code && m->native == fn &&
+           th->stack_end - th->frames[th->nframes - 1].sp >=
+               m->max_locals + m->max_stack + 8;
+}
+
 #endif /* NJ_MIDP_H */
