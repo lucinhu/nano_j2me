@@ -18,28 +18,29 @@ static void m3g_half_finish(m3g_half_pass *p)
         nj_u1 *next = dst + p->stride;
         const nj_s4 *z = p->depth + (nj_size)y * p->pitch;
         nj_s4 *out = p->depth + (nj_size)(2 * y) * p->pitch;
+        nj_s4 *next_z = out + p->pitch;
         if (p->rgb565) {
             for (int x = p->width - 1; x >= 0; --x) {
                 nj_u2 c;
-                memcpy(&c, src + 2*x, sizeof(c));
+                memcpy(&c, src + 2 * x, sizeof(c));
                 nj_u4 pair = (nj_u4)c | ((nj_u4)c << 16);
-                memcpy(dst + 4*x, &pair, sizeof(pair));
-                memcpy(next + 4*x, &pair, sizeof(pair));
+                memcpy(dst + 4 * x, &pair, sizeof(pair));
+                memcpy(next + 4 * x, &pair, sizeof(pair));
             }
         } else {
             for (int x = p->width - 1; x >= 0; --x) {
                 nj_u4 c;
-                memcpy(&c, src + 4*x, sizeof(c));
-                memcpy(dst + 8*x, &c, sizeof(c));
-                memcpy(dst + 8*x + 4, &c, sizeof(c));
-                memcpy(next + 8*x, &c, sizeof(c));
-                memcpy(next + 8*x + 4, &c, sizeof(c));
+                memcpy(&c, src + 4 * x, sizeof(c));
+                memcpy(dst + 8 * x, &c, sizeof(c));
+                memcpy(dst + 8 * x + 4, &c, sizeof(c));
+                memcpy(next + 8 * x, &c, sizeof(c));
+                memcpy(next + 8 * x + 4, &c, sizeof(c));
             }
         }
         for (int x = p->width - 1; x >= 0; --x) {
             nj_s4 key = z[x];
-            out[2*x] = out[2*x+1] = key;
-            out[p->pitch+2*x] = out[p->pitch+2*x+1] = key;
+            out[2 * x] = out[2 * x + 1] = key;
+            next_z[2 * x] = next_z[2 * x + 1] = key;
         }
     }
     p->pixels = NULL;

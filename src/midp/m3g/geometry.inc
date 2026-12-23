@@ -1828,10 +1828,8 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
         /* Immediate draws can interleave with 2D drawing and need not
          * clear their target. Reduce texture work inside covered spans
          * only, without borrowing any part of the framebuffer. */
-        r.sw.sample_pairs = vm->port && vm->port->m3g_half_resolution &&
-            r.sw.surf && r.sw.tex && vm->render_quality.scale <= 1 &&
-            vm->render_quality.ssaa <= 1 && !vm->render_quality.fsr2 &&
-            !sw_texture_aliases_target(&r.sw);
+        r.sw.sample_pairs = m3g_half_enabled(vm) && r.sw.surf && r.sw.tex &&
+                            !sw_texture_aliases_target(&r.sw);
     }
     *out = r;
     /*

@@ -4959,6 +4959,28 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                             const nj_ref *slights, const float *slmats,
                             nj_s4 snlights, int half);
 
+/* World downsampling and paired texture samples share the port opt-in.
+ * Leave the sample grid alone when a higher-quality mode is active. */
+static inline int m3g_half_enabled(const nj_vm *vm)
+{
+    return vm->port && vm->port->m3g_half_resolution &&
+           vm->render_quality.scale <= 1 && vm->render_quality.ssaa <= 1 &&
+           !vm->render_quality.fsr2;
+}
+
+static int m3g_can_reduce_world(nj_vm *vm, nj_ref bg)
+{
+    if (!m3g_half_enabled(vm)) return 0;
+#if NJ_ENABLE_GFX_ACCEL
+    if (vm->port->gfx_triangles || vm->port->gfx_raster || vm->m3g_journal)
+        return 0;
+#endif
+    /* The in-place pass needs a uniform initial colour and depth. */
+    return !bg || (nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_cclear", "Z")) &&
+                   nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_dclear", "Z")) &&
+                   !nj_rget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_img", "L" NJ_C_IMAGE2D ";")));
+}
+
 /* Mesh nodes a render draws from a stack array before growing to host memory:
  * most scenes fit, and this keeps the common case allocation-free. */
 #define M3G_SCENE_MESHES_STACK 64u
@@ -5015,15 +5037,7 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
         ca[0].r = bg;
         st = nj_call(vm, self, NJ_C_G3D, "clear", "(L" NJ_C_BG ";)V", ca, NULL);
         if (st != NJ_OK) return st;
-        half = vm->port && vm->port->m3g_half_resolution &&
-               vm->render_quality.scale <= 1 && vm->render_quality.ssaa <= 1 &&
-               !vm->render_quality.fsr2 &&
-#if NJ_ENABLE_GFX_ACCEL
-               !vm->port->gfx_triangles && !vm->port->gfx_raster && !vm->m3g_journal &&
-#endif
-               (!bg || (nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_cclear", "Z")) &&
-                        nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_dclear", "Z")) &&
-                        !nj_rget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_img", "L" NJ_C_IMAGE2D ";"))));
+        half = m3g_can_reduce_world(vm, bg);
     }
 
     /* render(World) shares the mesh walk below. render(Node, Transform)

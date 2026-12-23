@@ -608,6 +608,28 @@ power-of-two repeats on its precise sampler.
 Run `ctest --test-dir build -R '^test_m3g'` in each configuration. Keep
 separate reference captures for the two quality levels.
 
+### Optional reduced-resolution software rendering
+
+Set `port.m3g_half_resolution = 1` on an initialized `nj_port` before
+calling `nj_vm_create()`. Zero keeps the original sampling grid. Rebuild
+the VM and its callers together when updating from a version without this
+field. This switch is independent of `NJ_M3G_FAST_DEPTH` and
+`NJ_M3G_FAST_TEXTURES`. Scaling above 1x, supersampling and FSR2 disable
+both reductions below. LCDUI drawing stays at its normal resolution.
+
+* A software `render(World)` can shade one sample per 2×2 block after a
+  solid colour and depth clear. The viewport must cover the entire RGB565
+  or ARGB8888 target, with even dimensions of at least 64×64. Image
+  backgrounds and hardware raster callbacks disable this pass. The renderer
+  expands colour and depth in place before drawing sprites or returning to
+  the caller. Thin geometry may disappear and diagonal edges look coarser.
+* With `NJ_M3G_FAST_PATHS=1`, depth-disabled RGB565 draws can reuse an
+  opaque texel across two adjacent covered pixels. This applies to flat,
+  nearest-filtered RGBA textures with CLAMP on both axes, REPLACE and ALPHA
+  blending, no fog or alpha threshold, and spans of at least eight pixels.
+  Transparent edges may shift by one pixel. The renderer skips this
+  optimization when drawing into an already reduced viewport.
+
 ### Paired full-call measurements
 
 The old M3GDemo's 4,000 submissions repeat one triangle at the same depth;
