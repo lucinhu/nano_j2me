@@ -6,8 +6,10 @@
  *     nj_u4 block(nj_value *incoming_sp, nj_value *locals, nj_u4 budget)
  * and uses only a0/a1/a2/a3 (the argument registers; a1 is untouched, a0
  * carries the result word, a2 the loop admission limit and a3 the completed-
- * bytecode counter), a4/a5 as scratch, t2/t3/t4/t5 and ft0/ft1.
- * It never changes the native stack, a callee-saved register, or a Java frame.
+ * bytecode counter), a4/a5 and t2/t3 as scratch, t4/t5 and ft0/ft1.
+ * Register-mapped loops also use t0/t1, a6/a7 and t6. The historical
+ * RV_T0/RV_T1 identifiers below name a4/a5, not physical x5/x6.
+ * It never changes the native stack, a callee-saved register, or frame metadata.
  *
  * It returns
  *     (completed << NJ_JIT_EXIT_SHIFT) | exit_index
@@ -17,9 +19,9 @@
  * (null receiver, array type/length, zero divisor) branches to a per-fault exit
  * that returns
  *     NJ_JIT_FAULT_BIT | (fault_index << 24) | completed
- * before touching any memory, so the C caller can rewind pc/sp and let the
- * interpreter re-execute exactly that instruction and raise the Java exception
- * with the interpreter's own PC. A loop keeps a bytecode counter and verifies
+ * before the faulting operation has side effects. The C caller can restore
+ * pc/sp and let the interpreter execute that instruction again, raising the
+ * Java exception at the original PC. A loop keeps a bytecode counter and verifies
  * `budget - completed >= window size` before every iteration, so native code
  * always returns after at most `budget` bytecodes. See nj_jit_internal.h for
  * the contract.
@@ -66,7 +68,9 @@ enum {
     RV_FIX_FAULT = 0u,   /* target is a fault-exit index          */
     RV_FIX_EXIT = 1u,    /* target is a block-exit index          */
     RV_FIX_LABEL = 2u,   /* target is an instruction (label) index */
-    RV_FIX_SKIP = 3u     /* patched immediately to a local offset */
+    RV_FIX_SKIP = 3u,    /* patched immediately to a local offset */
+    RV_FIX_RETURN,       /* shared register writeback and return */
+    RV_FIX_REJECT        /* untouched frame, zero completed */
 };
 #define RV_MAX_FIXUPS 192u
 #define RV_MAX_LABELS ((unsigned)NJ_JIT_MAX_BLOCK_INSNS + 1u)
@@ -79,7 +83,19 @@ typedef struct rv_fixup {
     nj_u2 target;     /* fault index, exit index or instruction index */
 } rv_fixup;
 
+/* A fixed assignment holds across every edge, including the back edge.
+ * Only the low word is mapped. High halves always use their frame address. */
+enum { RV_LOOP_REGS = 7, RV_LOOP_STACK = 4 };
+typedef struct rv_pins {
+    unsigned stack_count, count;
+    nj_u1 local[RV_LOOP_REGS];
+    unsigned local_end;
+} rv_pins;
+
+static const nj_u1 rv_pin_reg[RV_LOOP_REGS] = {5, 6, 16, 17, 31, RV_T4, RV_T5};
+
 typedef struct rv_writer {
+    rv_pins pins;
     nj_u1 *buf;
     nj_size used;
     nj_size capacity;
@@ -391,8 +407,42 @@ static void rv_li(rv_writer *w, unsigned rd, nj_s4 value)
     if (low != 0) rv_addi(w, rd, rd, low);
 }
 
+static unsigned rv_pinned(const rv_writer *w, unsigned base, int offset)
+{
+    const rv_pins *p = &w->pins;
+    unsigned i, slot;
+    if (!p->count || offset < 0 || offset % RV_SLOT_BYTES) return 0u;
+    slot = (unsigned)offset / RV_SLOT_BYTES;
+    if (base == RV_SP_ARG)
+        return slot < p->stack_count ? rv_pin_reg[slot] : 0u;
+    if (base == RV_LOCALS_ARG)
+        for (i = p->stack_count; i < p->count; ++i)
+            if (p->local[i] == slot) return rv_pin_reg[i];
+    return 0u;
+}
+
+static void rv_move(rv_writer *w, unsigned rd, unsigned src)
+{
+    if (rd == src) return;
+#if NJ_JIT_RV32_C
+    if (src && rd) {
+        rv_u16(w, (nj_u2)(0x8002u | (rd << 7) | (src << 2))); /* c.mv */
+#if NJ_JIT_RV32_REG_CACHE
+        rv_record_i(w, 0u, rd, src, 0);
+#endif
+        return;
+    }
+#endif
+    rv_addi(w, rd, src, 0);
+}
+
 static void rv_load(rv_writer *w, unsigned rd, unsigned base, int offset)
 {
+    unsigned pin = rv_pinned(w, base, offset);
+    if (pin) {
+        rv_move(w, rd, pin);
+        return;
+    }
 #if NJ_JIT_RV32_REG_CACHE
     unsigned other = rd == RV_T0 ? RV_T1 : RV_T0;
     rv_cached *c;
@@ -439,7 +489,27 @@ static void rv_store_op(rv_writer *w, unsigned opcode, unsigned funct3,
 
 static void rv_store(rv_writer *w, unsigned rs, unsigned base, int offset)
 {
-    rv_store_op(w, 0x23u, 2u, rs, base, offset); /* sw */
+    unsigned pin = rv_pinned(w, base, offset);
+    if (pin) rv_move(w, pin, rs);
+    else rv_store_op(w, 0x23u, 2u, rs, base, offset); /* sw */
+}
+
+/* Select a pinned word directly as an instruction input. A scratch copy
+ * would add a move to every load/operate/store pair inside the loop. */
+static unsigned rv_input(rv_writer *w, unsigned scratch, unsigned base, int offset)
+{
+    unsigned pin = rv_pinned(w, base, offset);
+    if (pin) return pin;
+    rv_load(w, scratch, base, offset);
+    return scratch;
+}
+
+static void rv_transfer(rv_writer *w, unsigned scratch, unsigned dst, int to,
+                        unsigned src, int from)
+{
+    unsigned pin = rv_pinned(w, dst, to);
+    if (pin) rv_load(w, pin, src, from);
+    else rv_store(w, rv_input(w, scratch, src, from), dst, to);
 }
 
 /* Zero-extended/sign-extended loads used for field and array payloads. The
@@ -863,44 +933,28 @@ static int rv_decode(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_bytecode *b)
 
 /* ---- emission -------------------------------------------------------- */
 
-/* Object/array base pointer kept in t0 while a payload is accessed. */
-static void rv_load_base(rv_writer *w, unsigned slot)
-{
-    rv_load(w, RV_T0, RV_SP_ARG, slot);
-#if NJ_JIT_RV32_REG_CACHE
-    rv_forget_memory(w); /* t0 is about to be reused as a dynamic base */
-#endif
-}
-
+/* Guard before replacing a pinned receiver. Wide fields need the original
+ * base for a second load, so keep it in scratch until both halves are read. */
 static void rv_field_load(rv_writer *w, const nj_field *f, int top,
                           unsigned fault)
 {
-    unsigned base = RV_T0;
-    rv_load_base(w, top - RV_SLOT_BYTES);
-    rv_guard_zero(w, base, fault);
-    switch (f->ptype) {
-    case NJ_PT_BOOLEAN:
-    case NJ_PT_BYTE:
-        rv_load_mem(w, RV_T1, 0u, base, (int)f->offset); /* lb */
-        break;
-    case NJ_PT_CHAR:
-        rv_load_mem(w, RV_T1, 5u, base, (int)f->offset); /* lhu */
-        break;
-    case NJ_PT_SHORT:
-        rv_load_mem(w, RV_T1, 1u, base, (int)f->offset); /* lh */
-        break;
-    default:
-        rv_load_mem(w, RV_T1, 2u, base, (int)f->offset); /* lw */
-        break;
+    int slot = top - RV_SLOT_BYTES;
+    unsigned base = RV_T0, rd = RV_T1, f3 = 2u;
+    if (f->width == 2u) rv_load(w, base, RV_SP_ARG, slot);
+    else {
+        base = rv_input(w, RV_T0, RV_SP_ARG, slot);
+        if (base != RV_T0) rd = base;
     }
+    rv_guard_zero(w, base, fault);
+    if (f->ptype == NJ_PT_BOOLEAN || f->ptype == NJ_PT_BYTE) f3 = 0u;
+    else if (f->ptype == NJ_PT_CHAR) f3 = 5u;
+    else if (f->ptype == NJ_PT_SHORT) f3 = 1u;
+    rv_load_mem(w, rd, f3, base, (int)f->offset);
+    if (rd == RV_T1) rv_store(w, rd, RV_SP_ARG, slot);
     if (f->width == 2u) {
-        /* nj_value.j fills the first slot; the second slot only zeroes .bits. */
-        rv_store(w, RV_T1, RV_SP_ARG, top - RV_SLOT_BYTES);
         rv_load_mem(w, RV_T1, 2u, base, (int)f->offset + 4);
         rv_store(w, RV_T1, RV_SP_ARG, top - 4);
         rv_store(w, RV_ZERO, RV_SP_ARG, top);
-    } else {
-        rv_store(w, RV_T1, RV_SP_ARG, top - RV_SLOT_BYTES);
     }
 }
 
@@ -938,15 +992,16 @@ static void rv_static_addr(rv_writer *w, nj_vm *vm, const nj_field *f)
 static void rv_array_addr(rv_writer *w, int array_slot, int index_slot,
                           unsigned shift, int lo, int hi, unsigned fault)
 {
-    rv_load_base(w, array_slot);
-    rv_guard_zero(w, RV_T0, fault);
-    rv_load(w, RV_T1, RV_SP_ARG, index_slot);
-    rv_load_mem(w, RV_T2, 0u, RV_T0, RV_OBJ_KIND);        /* lbu kind */
+    unsigned base = rv_input(w, RV_T0, RV_SP_ARG, array_slot);
+    unsigned index;
+    rv_guard_zero(w, base, fault);
+    index = rv_input(w, RV_T1, RV_SP_ARG, index_slot);
+    rv_load_mem(w, RV_T2, 0u, base, RV_OBJ_KIND);       /* lb kind */
     rv_addi(w, RV_T2, RV_T2, -(int)NJ_OBJ_ARRAY);
     rv_guard_nonzero(w, RV_T2, fault);
-    rv_load_mem(w, RV_T2, 2u, RV_T0, RV_OBJ_LENGTH);      /* lw length */
-    rv_guard_geu(w, RV_T1, RV_T2, fault);
-    rv_load_mem(w, RV_T2, 5u, RV_T0, RV_OBJ_AFLAGS);      /* lhu aflags */
+    rv_load_mem(w, RV_T2, 2u, base, RV_OBJ_LENGTH);
+    rv_guard_geu(w, index, RV_T2, fault);
+    rv_load_mem(w, RV_T2, 5u, base, RV_OBJ_AFLAGS);
     rv_addi(w, RV_T2, RV_T2, -lo);
     if (lo == hi) {
         rv_guard_nonzero(w, RV_T2, fault);
@@ -954,9 +1009,12 @@ static void rv_array_addr(rv_writer *w, int array_slot, int index_slot,
         rv_li(w, RV_T3, hi - lo + 1);
         rv_guard_geu(w, RV_T2, RV_T3, fault);
     }
-    rv_load_mem(w, RV_T0, 2u, RV_T0, RV_OBJ_DATA);        /* lw data */
-    if (shift != 0u) rv_i(w, 0x13u, 1u, RV_T1, RV_T1, (int)shift);
-    rv_r(w, 0x33u, 0u, 0u, RV_T0, RV_T0, RV_T1);          /* &element */
+    rv_load_mem(w, RV_T0, 2u, base, RV_OBJ_DATA);
+    if (shift != 0u) {
+        rv_i(w, 0x13u, 1u, RV_T1, index, (int)shift);
+        index = RV_T1; /* preserve the Java index, even in a popped slot */
+    }
+    rv_r(w, 0x33u, 0u, 0u, RV_T0, RV_T0, index);
 }
 
 static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
@@ -976,8 +1034,7 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
             rv_copy_slot(w, RV_SP_ARG, top, RV_LOCALS_ARG, local);
             rv_store(w, RV_ZERO, RV_SP_ARG, top + RV_SLOT_BYTES);
         } else {
-            rv_load(w, push, RV_LOCALS_ARG, local);
-            rv_store(w, push, RV_SP_ARG, top);
+            rv_transfer(w, push, RV_SP_ARG, top, RV_LOCALS_ARG, local);
         }
         return;
     }
@@ -988,8 +1045,8 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
         } else {
             /* nj_value.bits is nj_u4, so istore/fstore copy only 32 bits,
              * just like reference stores on RV32. Leave the upper half alone. */
-            rv_load(w, RV_T0, RV_SP_ARG, top - RV_SLOT_BYTES);
-            rv_store(w, RV_T0, RV_LOCALS_ARG, local);
+            rv_transfer(w, RV_T0, RV_LOCALS_ARG, local,
+                        RV_SP_ARG, top - RV_SLOT_BYTES);
         }
         return;
     }
@@ -999,8 +1056,9 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
     case 0x01: case 0x02: case 0x03: case 0x04: case 0x05:
     case 0x06: case 0x07: case 0x08: case 0x0b: case 0x0c: case 0x0d:
     case 0x10: case 0x11: case 0x12: case 0x13:
-        rv_li(w, push, (nj_s4)b->immediate);
-        rv_store(w, push, RV_SP_ARG, top);
+        lhs = rv_pinned(w, RV_SP_ARG, top);
+        rv_li(w, lhs ? lhs : push, (nj_s4)b->immediate);
+        if (!lhs) rv_store(w, push, RV_SP_ARG, top);
         return;
     case 0x09: case 0x0a:
         rv_li(w, RV_T0, (nj_s4)b->immediate);
@@ -1033,14 +1091,14 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
         rv_store(w, RV_T1, RV_SP_ARG, top - 4);
         return;
     case 0x84:
-        rv_load(w, RV_T0, RV_LOCALS_ARG, local);
+        lhs = rv_input(w, RV_T0, RV_LOCALS_ARG, local);
         if (rv_imm12(b->immediate)) {
-            rv_addi(w, RV_T0, RV_T0, b->immediate);
+            rv_addi(w, lhs, lhs, b->immediate);
         } else {
             rv_li(w, RV_T1, (nj_s4)b->immediate);
-            rv_r(w, 0x33u, 0u, 0u, RV_T0, RV_T0, RV_T1);
+            rv_r(w, 0x33u, 0u, 0u, lhs, lhs, RV_T1);
         }
-        rv_store(w, RV_T0, RV_LOCALS_ARG, local);
+        if (lhs == RV_T0) rv_store(w, lhs, RV_LOCALS_ARG, local);
         return;
     case 0x74:
         rv_load(w, RV_T0, RV_SP_ARG, top - 8);
@@ -1119,15 +1177,15 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
         default: break;
         }
         rv_array_addr(w, top - 24, top - 16, shift, lo, hi, fault);
-        rv_load(w, RV_T2, RV_SP_ARG, top - RV_SLOT_BYTES);
-        rv_store_mem(w, f3, RV_T2, RV_T0, 0);
+        rhs = rv_input(w, RV_T2, RV_SP_ARG, top - RV_SLOT_BYTES);
+        rv_store_mem(w, f3, rhs, RV_T0, 0);
         return;
     }
     case 0xbe: { /* arraylength */
-        rv_load_base(w, top - RV_SLOT_BYTES);
-        rv_guard_zero(w, RV_T0, fault);
-        rv_load_mem(w, RV_T1, 2u, RV_T0, RV_OBJ_LENGTH);
-        rv_store(w, RV_T1, RV_SP_ARG, top - RV_SLOT_BYTES);
+        lhs = rv_input(w, RV_T0, RV_SP_ARG, top - RV_SLOT_BYTES);
+        rv_guard_zero(w, lhs, fault);
+        rv_load_mem(w, lhs == RV_T0 ? RV_T1 : lhs, 2u, lhs, RV_OBJ_LENGTH);
+        if (lhs == RV_T0) rv_store(w, RV_T1, RV_SP_ARG, top - RV_SLOT_BYTES);
         return;
     }
     case 0xb2: { /* getstatic -> value */
@@ -1197,19 +1255,19 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
         }
         value_slot = top - (int)f->width * RV_SLOT_BYTES;
         receiver_slot = value_slot - RV_SLOT_BYTES;
-        rv_load_base(w, receiver_slot);
-        rv_guard_zero(w, RV_T0, fault);
+        lhs = rv_input(w, RV_T0, RV_SP_ARG, receiver_slot);
+        rv_guard_zero(w, lhs, fault);
         if (f->width == 2u) {
-            rv_load(w, RV_T1, RV_SP_ARG, value_slot);
-            rv_store_mem(w, 2u, RV_T1, RV_T0, (int)f->offset);
+            rhs = rv_input(w, RV_T1, RV_SP_ARG, value_slot);
+            rv_store_mem(w, 2u, rhs, lhs, (int)f->offset);
             rv_load(w, RV_T1, RV_SP_ARG, value_slot + 4);
-            rv_store_mem(w, 2u, RV_T1, RV_T0, (int)f->offset + 4);
+            rv_store_mem(w, 2u, RV_T1, lhs, (int)f->offset + 4);
         } else {
             unsigned funct3 = 2u; /* sw */
-            rv_load(w, RV_T1, RV_SP_ARG, value_slot);
+            rhs = rv_input(w, RV_T1, RV_SP_ARG, value_slot);
             if (f->ptype == NJ_PT_BOOLEAN || f->ptype == NJ_PT_BYTE) funct3 = 0u;
             else if (f->ptype == NJ_PT_CHAR || f->ptype == NJ_PT_SHORT) funct3 = 1u;
-            rv_store_mem(w, funct3, RV_T1, RV_T0, (int)f->offset);
+            rv_store_mem(w, funct3, rhs, lhs, (int)f->offset);
         }
         return;
     }
@@ -1265,12 +1323,16 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
         rhs = RV_T0;
     }
 #endif
-    rv_load(w, lhs, RV_SP_ARG, top - 16);
-    rv_load(w, rhs, RV_SP_ARG, top - 8);
+    lhs = rv_input(w, lhs, RV_SP_ARG, top - 16);
+    rhs = rv_input(w, rhs, RV_SP_ARG, top - 8);
     /* RV32 shifts mask rs2 to 5 bits. DIV/REM also implement Java's
      * INT_MIN / -1 overflow result; a zero divisor faults before execution. */
-    rv_r(w, 0x33u, funct7, funct3, RV_T0, lhs, rhs);
-    rv_store(w, RV_T0, RV_SP_ARG, top - 16);
+    if (lhs != RV_T0 && lhs != RV_T1) {
+        rv_r(w, 0x33u, funct7, funct3, lhs, lhs, rhs);
+    } else {
+        rv_r(w, 0x33u, funct7, funct3, RV_T0, lhs, rhs);
+        rv_store(w, RV_T0, RV_SP_ARG, top - 16);
+    }
 }
 
 /* ---- block assembly -------------------------------------------------- */
@@ -1506,36 +1568,84 @@ static void rv_emit_branch(rv_writer *w, const rv_scan *s, unsigned insn)
         rv_emit_jump(w, kind, target);
         return;
     }
-    /* Java stack order: value1 was pushed first (the lower slot), value2 is
-     * on top. The case table below compares value1 in RV_T0 against value2 in
-     * RV_T1, so load the deeper slot into RV_T0 first. */
-    if (b->need == 2) {
-        rv_load(w, RV_T0, RV_SP_ARG, top - 2 * RV_SLOT_BYTES);
-        rv_load(w, RV_T1, RV_SP_ARG, top - RV_SLOT_BYTES);
-    } else {
-        rv_load(w, RV_T0, RV_SP_ARG, top - RV_SLOT_BYTES);
-    }
+    /* The lower slot holds the left operand, including for if_icmpgt/le. */
+    unsigned lhs = rv_input(w, RV_T0, RV_SP_ARG, top - b->need * RV_SLOT_BYTES);
+    unsigned rhs = b->need == 2 ?
+        rv_input(w, RV_T1, RV_SP_ARG, top - RV_SLOT_BYTES) : RV_ZERO;
 
     switch (b->op) {
-    case 0x99: f3 = 0u; rs1 = RV_T0; rs2 = RV_ZERO; break; /* ifeq  */
-    case 0x9a: f3 = 1u; rs1 = RV_T0; rs2 = RV_ZERO; break; /* ifne  */
-    case 0x9b: f3 = 4u; rs1 = RV_T0; rs2 = RV_ZERO; break; /* iflt */
-    case 0x9c: f3 = 5u; rs1 = RV_T0; rs2 = RV_ZERO; break; /* ifge  */
-    case 0x9d: f3 = 4u; rs1 = RV_ZERO; rs2 = RV_T0; break; /* ifgt */
-    case 0x9e: f3 = 5u; rs1 = RV_ZERO; rs2 = RV_T0; break; /* ifle */
-    case 0x9f: f3 = 0u; rs1 = RV_T0; rs2 = RV_T1; break; /* if_icmpeq */
-    case 0xa0: f3 = 1u; rs1 = RV_T0; rs2 = RV_T1; break; /* if_icmpne */
-    case 0xa1: f3 = 4u; rs1 = RV_T0; rs2 = RV_T1; break; /* if_icmplt */
-    case 0xa2: f3 = 5u; rs1 = RV_T0; rs2 = RV_T1; break; /* if_icmpge */
-    case 0xa3: f3 = 4u; rs1 = RV_T1; rs2 = RV_T0; break; /* if_icmpgt */
-    case 0xa4: f3 = 5u; rs1 = RV_T1; rs2 = RV_T0; break; /* if_icmple */
-    case 0xa5: f3 = 0u; rs1 = RV_T0; rs2 = RV_T1; break; /* if_acmpeq */
-    case 0xa6: f3 = 1u; rs1 = RV_T0; rs2 = RV_T1; break; /* if_acmpne */
-    case 0xc6: f3 = 0u; rs1 = RV_T0; rs2 = RV_ZERO; break; /* ifnull    */
-    case 0xc7: f3 = 1u; rs1 = RV_T0; rs2 = RV_ZERO; break; /* ifnonnull */
+    case 0x99: f3 = 0u; rs1 = lhs; rs2 = RV_ZERO; break; /* ifeq  */
+    case 0x9a: f3 = 1u; rs1 = lhs; rs2 = RV_ZERO; break; /* ifne  */
+    case 0x9b: f3 = 4u; rs1 = lhs; rs2 = RV_ZERO; break; /* iflt */
+    case 0x9c: f3 = 5u; rs1 = lhs; rs2 = RV_ZERO; break; /* ifge  */
+    case 0x9d: f3 = 4u; rs1 = RV_ZERO; rs2 = lhs; break; /* ifgt */
+    case 0x9e: f3 = 5u; rs1 = RV_ZERO; rs2 = lhs; break; /* ifle */
+    case 0x9f: f3 = 0u; rs1 = lhs; rs2 = rhs; break; /* if_icmpeq */
+    case 0xa0: f3 = 1u; rs1 = lhs; rs2 = rhs; break; /* if_icmpne */
+    case 0xa1: f3 = 4u; rs1 = lhs; rs2 = rhs; break; /* if_icmplt */
+    case 0xa2: f3 = 5u; rs1 = lhs; rs2 = rhs; break; /* if_icmpge */
+    case 0xa3: f3 = 4u; rs1 = rhs; rs2 = lhs; break; /* if_icmpgt */
+    case 0xa4: f3 = 5u; rs1 = rhs; rs2 = lhs; break; /* if_icmple */
+    case 0xa5: f3 = 0u; rs1 = lhs; rs2 = rhs; break; /* if_acmpeq */
+    case 0xa6: f3 = 1u; rs1 = lhs; rs2 = rhs; break; /* if_acmpne */
+    case 0xc6: f3 = 0u; rs1 = lhs; rs2 = RV_ZERO; break; /* ifnull    */
+    case 0xc7: f3 = 1u; rs1 = lhs; rs2 = RV_ZERO; break; /* ifnonnull */
     default: w->failed = 1; return;
     }
     rv_branch(w, f3, rs1, rs2, kind, target);
+}
+
+#if NJ_JIT_RV32_LOOP_REGS
+/* Local offsets are checked by rv_decode and fit a signed 12-bit displacement.
+ * One iinc counts as a load and a store. Prefer slots used repeatedly, with
+ * stable tie-breaking so that the emitted code is deterministic. */
+static void rv_plan_pins(rv_pins *p, const rv_scan *s)
+{
+    nj_u2 uses[2048 / RV_SLOT_BYTES] = {0};
+    unsigned i, last = 0u;
+    if (!s->loop || s->min_stack != 0 || !s->max_growth) return;
+    for (i = 0; i < s->n; ++i) {
+        const rv_bytecode *b = &s->ins[i];
+        unsigned op = b->op;
+        /* These use direct FP loads/stores, bypassing rv_load/rv_store. */
+        if ((op >= 0x62u && op <= 0x6fu && (op & 2u)) ||
+            op == 0x76u || op == 0x77u) return;
+        if ((op >= 0x15u && op <= 0x19u) ||
+            (op >= 0x36u && op <= 0x3au) || op == 0x84u) {
+            unsigned end = b->local + (b->need == 2 || b->change == 2 ? 2u : 1u);
+            if (end > last) last = end;
+            uses[b->local] += op == 0x84u ? 2u : 1u;
+        }
+    }
+    p->local_end = last * RV_SLOT_BYTES;
+    p->stack_count = s->max_growth < RV_LOOP_STACK ?
+                     (unsigned)s->max_growth : RV_LOOP_STACK;
+    p->count = p->stack_count;
+    while (p->count < RV_LOOP_REGS) {
+        unsigned best = 0u;
+        for (i = 1u; i < last; ++i)
+            if (uses[i] > uses[best]) best = i;
+        if (!uses[best]) break;
+        p->local[p->count++] = (nj_u1)best;
+        uses[best] = 0;
+    }
+}
+#endif
+
+/* Seed even conditionally written words, including dead stack slots. Every
+ * exit then spills the same mapping without per-edge liveness information.
+ * Raw memory operations here deliberately bypass the pin lookup. */
+static void rv_sync_pins(rv_writer *w, int spill)
+{
+    const rv_pins *p = &w->pins;
+    unsigned i;
+    for (i = 0; i < p->count; ++i) {
+        int stack = i < p->stack_count;
+        unsigned base = stack ? RV_SP_ARG : RV_LOCALS_ARG;
+        int off = (int)(stack ? i : p->local[i]) * RV_SLOT_BYTES;
+        if (spill) rv_store_op(w, 0x23u, 2u, rv_pin_reg[i], base, off);
+        else rv_i(w, 0x03u, 2u, rv_pin_reg[i], base, off);
+    }
 }
 
 static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
@@ -1545,8 +1655,10 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
     nj_size label_at[NJ_JIT_MAX_BLOCK_INSNS];
     nj_size exit_at[NJ_JIT_MAX_EXITS];
     nj_size fault_at[NJ_JIT_MAX_FAULTS];
-    nj_size reserve;
+    nj_size reserve, writeback = 0, reject = 0;
     unsigned i;
+    int pinned = w->pins.count != 0;
+    unsigned result = pinned ? RV_T2 : RV_SP_ARG;
 
     for (i = 0u; i < (unsigned)NJ_JIT_MAX_BLOCK_INSNS; ++i) {
         label_at[i] = RV_NO_LABEL;
@@ -1569,8 +1681,23 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
          * completed bytecodes without touching the frame. The body does not
          * use a2, so each iteration needs only an unsigned comparison. */
         rv_li(w, RV_T4, (nj_s4)s->n);
-        rv_branch(w, 6u, RV_A2, RV_T4, RV_FIX_EXIT, s->budget_exit);
+        rv_branch(w, 6u, RV_A2, RV_T4,
+                  pinned ? RV_FIX_REJECT : RV_FIX_EXIT, s->budget_exit);
         rv_addi(w, RV_A2, RV_A2, -(int)s->n);
+        if (pinned) {
+            if (w->pins.local_end) {
+                /* VM frames are disjoint. For a direct ABI call where locals
+                 * overlap the operand window, hand off before touching either.
+                 * Unsigned (sp - locals + span - 1) < local_end + span - 1
+                 * covers overlaps in both address orders, excluding adjacency. */
+                int bias = s->max_growth * RV_SLOT_BYTES - 1;
+                rv_r(w, 0x33u, 0x20u, 0u, RV_T0, RV_SP_ARG, RV_LOCALS_ARG);
+                rv_addi(w, RV_T0, RV_T0, bias);
+                rv_li(w, RV_T1, (nj_s4)w->pins.local_end + bias);
+                rv_branch(w, 6u, RV_T0, RV_T1, RV_FIX_REJECT, 0u);
+            }
+            rv_sync_pins(w, 0);
+        }
     }
 
     for (i = 0u; i < s->n; ++i) {
@@ -1602,33 +1729,45 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
 
     w->capacity = capacity;
     rv_flush_count(w);
-    /* Exit stubs: a0 = (completed << 4) | exit_index. */
+    /* Keep a0 as the frame base until the shared writeback. */
+    /* Success result = (completed << 4) | exit_index. */
     for (i = 0u; i < (unsigned)block->nexits; ++i) {
         exit_at[i] = w->used;
         if (w->counter) {
-            rv_i(w, 0x13u, 1u, RV_SP_ARG, RV_A3, (int)NJ_JIT_EXIT_SHIFT);
+            rv_i(w, 0x13u, 1u, result, RV_A3, (int)NJ_JIT_EXIT_SHIFT);
             if (i != 0u) {
-                rv_i(w, 0x13u, 6u, RV_SP_ARG, RV_SP_ARG, (int)i); /* ori */
+                rv_i(w, 0x13u, 6u, result, result, (int)i); /* ori */
             }
         } else {
             rv_li(w, RV_SP_ARG,
                   (nj_s4)(((nj_u4)block->insns << NJ_JIT_EXIT_SHIFT) |
                           (nj_u4)i));
         }
-        rv_ret(w);
+        if (pinned) rv_emit_jump(w, RV_FIX_RETURN, 0u);
+        else rv_ret(w);
     }
-    /* Fault stubs: a0 = fault word carrying the live completed count. */
+    /* The fault word includes the live completed count. */
     for (i = 0u; i < (unsigned)block->nfaults; ++i) {
         fault_at[i] = w->used;
         if (w->counter) {
-            rv_li(w, RV_T5,
-                  (nj_s4)(NJ_JIT_FAULT_BIT |
-                          ((nj_u4)i << NJ_JIT_FAULT_INDEX_SHIFT)));
-            rv_r(w, 0x33u, 0u, 6u, RV_SP_ARG, RV_T5, RV_A3);
+            unsigned tag = pinned ? RV_T2 : RV_T5;
+            rv_li(w, tag, (nj_s4)(NJ_JIT_FAULT_BIT |
+                                  ((nj_u4)i << NJ_JIT_FAULT_INDEX_SHIFT)));
+            rv_r(w, 0x33u, 0u, 6u, result, tag, RV_A3);
         } else {
             rv_li(w, RV_SP_ARG,
                   (nj_s4)rv_fault_word(i, (nj_u4)s->fault_completed[i]));
         }
+        if (pinned) rv_emit_jump(w, RV_FIX_RETURN, 0u);
+        else rv_ret(w);
+    }
+    if (pinned) {
+        writeback = w->used;
+        rv_sync_pins(w, 1);
+        rv_move(w, RV_SP_ARG, result);
+        rv_ret(w);
+        reject = w->used;
+        rv_li(w, RV_SP_ARG, (nj_s4)s->budget_exit);
         rv_ret(w);
     }
     if (w->failed) return 0;
@@ -1637,7 +1776,11 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
         const rv_fixup *f = &w->fixups[i];
         nj_size target;
         if (f->kind == RV_FIX_SKIP) continue; /* patched during emission */
-        if (f->kind == RV_FIX_FAULT) {
+        if (f->kind == RV_FIX_RETURN) {
+            target = writeback;
+        } else if (f->kind == RV_FIX_REJECT) {
+            target = reject;
+        } else if (f->kind == RV_FIX_FAULT) {
             if (f->target >= block->nfaults) return 0;
             target = fault_at[f->target];
         } else if (f->kind == RV_FIX_EXIT) {
@@ -1651,6 +1794,10 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
         } else {
             return 0;
         }
+        /* B-immediates are signed 13-bit byte offsets, even when the
+         * configured code buffer exceeds 4 KiB. Never truncate a far edge. */
+        if (target > f->at ? target - f->at > 4094u :
+                             f->at - target > 4096u) return 0;
         rv_patch_branch(w->buf, f, target);
     }
     return 1;
@@ -1670,11 +1817,16 @@ int nj_rv32_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
     if (!rv_scan_build(vm, m, pc, &scan)) return 0;
     memset(&w, 0, sizeof(w));
     w.buf = buf;
-    w.used = 0u;
-    w.capacity = capacity;
-    w.failed = 0;
-    w.nfixups = 0u;
-    if (!rv_emit_block(vm, &w, &scan, capacity)) return 0;
+#if NJ_JIT_RV32_LOOP_REGS
+    if (scan.loop) rv_plan_pins(&w.pins, &scan);
+#endif
+    if (!rv_emit_block(vm, &w, &scan, capacity)) {
+        /* A larger prologue or an extra exit must not cost us a block. */
+        if (!w.pins.count) return 0;
+        memset(&w, 0, sizeof(w));
+        w.buf = buf;
+        if (!rv_emit_block(vm, &w, &scan, capacity)) return 0;
+    }
     if (w.used > capacity || w.failed) return 0;
     scan.block.size = w.used;
     *out = scan.block;

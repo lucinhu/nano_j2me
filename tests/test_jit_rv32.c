@@ -148,6 +148,15 @@ static nj_u4 word(const nj_u1 *p)
            (nj_u4)p[2] << 16 | (nj_u4)p[3] << 24;
 }
 
+static nj_s4 branch_delta(nj_u4 insn)
+{
+    nj_u4 bits = (((insn >> 31) & 1u) << 12) |
+                 (((insn >> 7) & 1u) << 11) |
+                 (((insn >> 25) & 0x3fu) << 5) |
+                 (((insn >> 8) & 0xfu) << 1);
+    return (bits & 0x1000u) ? (nj_s4)(bits | 0xffffe000u) : (nj_s4)bits;
+}
+
 /* Inspect every emitted instruction, not just the first arithmetic opcode.
  * This also catches accidental extension use in prologues or epilogues. */
 static void inspect(const nj_u1 *code, size_t length)
@@ -194,14 +203,7 @@ static void inspect(const nj_u1 *code, size_t length)
         }
         CHECK(op != 0x6fu); /* no calls */
         if (op == 0x63u) {
-            /* Fault guards are forward branches to an in-block exit stub. */
-            nj_u4 bits = ((((insn >> 31) & 1u) << 12) |
-                          (((insn >> 7) & 1u) << 11) |
-                          (((insn >> 25) & 0x3fu) << 5) |
-                          (((insn >> 8) & 0xfu) << 1));
-            /* Sign-extend without signed left shifts (UB under UBSan). */
-            nj_s4 imm = (bits & 0x1000u) ? (nj_s4)(bits | 0xffffe000u)
-                                         : (nj_s4)bits;
+            nj_s4 imm = branch_delta(insn);
             CHECK(imm != 0);
             CHECK((nj_size)((nj_s4)p + imm) < length);
         }
@@ -2614,8 +2616,7 @@ static nj_u4 branch_run(const char *name, const nj_u1 *code, size_t length,
 }
 
 /* Focused interpreter for loops over int locals, int arrays and one int
- * instance field. It models exactly the bytecodes the loop tests emit and
- * stops before stop_pc (used to model a guard fault). */
+ * instance field. A nonzero window models admission at the loop header. */
 typedef struct loop_env {
     nj_s4 *ints;
     unsigned ints_len;
@@ -2623,20 +2624,26 @@ typedef struct loop_env {
     unsigned field_off;
 } loop_env;
 
-static int loop_oracle(const nj_u1 *code, size_t length, test_frame *frame,
-                       int sp, const loop_env *env, size_t stop_pc,
-                       unsigned *count)
+typedef struct loop_result {
+    size_t pc;
+    int sp;
+    unsigned completed;
+    int fault;
+} loop_result;
+
+static loop_result loop_oracle(const nj_u1 *code, size_t length,
+                               test_frame *frame, int sp, const loop_env *env,
+                               unsigned window, nj_u4 budget)
 {
     size_t pc = 0;
-    unsigned steps = 0;
-    *count = 0;
+    unsigned count = 0;
     while (pc < length) {
-        unsigned op;
-        if (pc == stop_pc) break;
-        op = code[pc++];
-        if (++steps > 1000000u) { CHECK(!"loop oracle step limit"); break; }
+        unsigned op = code[pc];
+        if (pc == 0 && window != 0u && budget - count < window) break;
         if (op == 0xacu) break;
-        ++*count;
+        if (count >= 1000000u) { CHECK(!"loop oracle step limit"); break; }
+        ++pc;
+        ++count;
         switch (op) {
         case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x08:
             frame->stack[sp++].i = (int)op - 3;
@@ -2669,6 +2676,10 @@ static int loop_oracle(const nj_u1 *code, size_t length, test_frame *frame,
                 frame->locals[index].bits = frame->stack[--sp].bits;
             break;
         }
+        case 0x59:
+            frame->stack[sp] = frame->stack[sp - 1];
+            ++sp;
+            break;
         case 0x84: {
             unsigned index = code[pc++];
             int increment = (int8_t)code[pc++];
@@ -2684,10 +2695,8 @@ static int loop_oracle(const nj_u1 *code, size_t length, test_frame *frame,
         case 0x2e: {
             int index = frame->stack[sp - 1].i;
             if (!env || !env->ints || index < 0 ||
-                (unsigned)index >= env->ints_len) {
-                --*count;
-                return (int)*count; /* the JIT guard faults here */
-            }
+                (unsigned)index >= env->ints_len)
+                return (loop_result){pc - 1u, sp, count - 1u, 1};
             frame->stack[sp - 2].i = env->ints[index];
             --sp;
             break;
@@ -2695,10 +2704,8 @@ static int loop_oracle(const nj_u1 *code, size_t length, test_frame *frame,
         case 0x4f: {
             int index = frame->stack[sp - 2].i;
             if (!env || !env->ints || index < 0 ||
-                (unsigned)index >= env->ints_len) {
-                --*count;
-                return (int)*count; /* the JIT guard faults here */
-            }
+                (unsigned)index >= env->ints_len)
+                return (loop_result){pc - 1u, sp, count - 1u, 1};
             env->ints[index] = frame->stack[sp - 1].i;
             sp -= 3;
             break;
@@ -2759,17 +2766,17 @@ static int loop_oracle(const nj_u1 *code, size_t length, test_frame *frame,
         }
         default:
             CHECK(!"loop oracle missing opcode");
-            return sp;
+            break;
         }
     }
-    return sp;
+    return (loop_result){pc, sp, count, 0};
 }
 
 static nj_u4 loop_run(const char *name, const nj_u1 *code, size_t length,
                       unsigned local_count, const test_frame *initial,
                       nj_class *owner, nj_s4 *ints, unsigned ints_len,
-                      nj_u1 *field_obj, unsigned field_off, size_t stop_pc,
-                      nj_u4 budget, nj_jit_block *out, test_frame *expected,
+                      nj_u1 *field_obj, unsigned field_off, nj_u4 budget,
+                      nj_jit_block *out, test_frame *expected,
                       unsigned *count)
 {
     nj_u1 generated[NJ_JIT_MAX_CODE_BYTES];
@@ -2803,7 +2810,7 @@ static nj_u4 loop_run(const char *name, const nj_u1 *code, size_t length,
             env.field_off = 0u;
         }
         *expected = *initial;
-        (void)loop_oracle(code, length, expected, BASE, &env, stop_pc, count);
+        *count = loop_oracle(code, length, expected, BASE, &env, 0, 0).completed;
         free(copy_ints);
     }
     (void)budget;
@@ -3076,6 +3083,41 @@ static void test_branches(void)
     (void)word;
 }
 
+/* The sum loop fits entirely in registers. Count memory ops only between
+ * the back-edge target and the branch, excluding entry and exit costs. */
+static void check_sum_loop(const nj_u1 *buf, nj_size size)
+{
+    nj_size p, start = 0, end = 0;
+    unsigned memory = 0;
+    for (p = 0; p < size; p += (buf[p] & 3u) == 3u ? 4u : 2u) {
+        if ((buf[p] & 0x7fu) == 0x63u && branch_delta(word(buf + p)) < 0) {
+            start = (nj_size)((nj_s4)p + branch_delta(word(buf + p)));
+            end = p;
+            break;
+        }
+    }
+    CHECK(start < end && end < size);
+    for (p = start; p < end;) {
+        if ((buf[p] & 3u) == 3u) {
+            unsigned op = buf[p] & 0x7fu;
+            if (op == 0x03u || op == 0x23u) ++memory;
+            p += 4;
+        } else {
+            unsigned op = (buf[p] | (unsigned)buf[p + 1] << 8) & 0xe003u;
+            if (op == 0x4000u || op == 0xc000u) ++memory;
+            p += 2;
+        }
+    }
+    printf("LOOP RV32 loop_regs=%d bytes=%lu body_bytes=%lu body_mem_ops=%u\n",
+           NJ_JIT_RV32_LOOP_REGS, (unsigned long)size,
+           (unsigned long)(end + 4 - start), memory);
+#if NJ_JIT_RV32_LOOP_REGS
+    CHECK(memory == 0u);
+#else
+    CHECK(memory > 0u);
+#endif
+}
+
 static void test_loops(void)
 {
 #if NJ_JIT_MAX_EXITS >= 2
@@ -3104,7 +3146,7 @@ static void test_loops(void)
             jit_vm = &ax.vm;
             word = loop_run("fault counter after forward branch", code,
                             sizeof(code), 4, &initial, NULL, ax.ints, ARRAY_LEN,
-                            NULL, 0, SIZE_MAX, 32, &block, &expected, &count);
+                            NULL, 0, 32, &block, &expected, &count);
             jit_vm = NULL;
             CHECK(count == 4u + path);
 #if EXECUTE_RV32
@@ -3129,7 +3171,7 @@ static void test_loops(void)
         initial.locals[1].i = 2000;
         initial.locals[2].i = 0;
         word = loop_run("loop sum 1..n", code, sizeof(code), 3, &initial,
-                        NULL, NULL, 0, NULL, 0, SIZE_MAX, 100000, &block,
+                        NULL, NULL, 0, NULL, 0, 100000, &block,
                         &expected, &count);
         CHECK(block.loop == 1);
         CHECK(block.nexits >= 2u);
@@ -3165,6 +3207,34 @@ static void test_loops(void)
         CHECK(compile_checked(&m, 0, generated, sizeof(generated), &block) == 1);
         CHECK(block.loop == 1);
         inspect(generated, block.size);
+        check_sum_loop(generated, block.size);
+#if NJ_JIT_RV32_LOOP_REGS
+        {
+            /* A constrained buffer must still get the smaller write-through
+             * version. Check that retrying emission resets branches and pins. */
+            nj_u1 small[NJ_JIT_MAX_CODE_BYTES];
+            nj_jit_block fallback;
+            size_t cap = block.size - 1u;
+            memset(small, 0xa5, sizeof(small));
+            CHECK(compile_method(&m, 0, small, cap, &fallback));
+            CHECK(fallback.size <= cap && small[cap] == 0xa5);
+            same_metadata(&block, &fallback);
+            inspect(small, fallback.size);
+#if EXECUTE_RV32
+            {
+                test_frame actual;
+                init_frame(&actual);
+                actual.locals[0].i = 0;
+                actual.locals[1].i = 20;
+                actual.locals[2].i = 0;
+                word = invoke(small, fallback.size, &actual.stack[BASE],
+                              actual.locals, 160);
+                CHECK(result_completed(word) == 160u && result_exit(word) == 0u);
+                CHECK(actual.locals[0].i == 20 && actual.locals[2].i == 210);
+            }
+#endif
+        }
+#endif
         ++compiled;
         for (k = 1; k < block.nexits; ++k)
             if (block.exits[k].pc_off == 0u && block.exits[k].sp_delta == 0)
@@ -3177,6 +3247,29 @@ static void test_loops(void)
 #if EXECUTE_RV32
         {
             test_frame actual = initial;
+#if NJ_JIT_RV32_LOOP_REGS
+            /* The raw ABI also permits artificial test frames. Exact and
+             * partial overlaps must bail out before reading/writing slots.
+             * Adjacent ranges in either order are safe and must execute. */
+            for (int offset = -3; offset <= 2; ++offset) {
+                test_frame before = initial;
+                nj_value *locals = before.stack + BASE + offset;
+                locals[0].i = 0;
+                locals[1].i = 2;
+                locals[2].i = 0;
+                actual = before;
+                locals = actual.stack + BASE + offset;
+                word = invoke(generated, block.size, actual.stack + BASE, locals, 16);
+                if (offset > -3 && offset < 2) {
+                    CHECK(word == budget_exit);
+                    compare_frames(test_name, &actual, &before);
+                } else {
+                    CHECK(result_completed(word) == 16u && result_exit(word) == 0u);
+                    CHECK(locals[0].i == 2 && locals[2].i == 3);
+                }
+            }
+            actual = initial;
+#endif
             for (k = 0; k < 5; ++k) {
                 word = invoke(generated, block.size, &actual.stack[BASE],
                               actual.locals, 8);
@@ -3224,6 +3317,35 @@ static void test_loops(void)
 #endif
     }
 
+    /* Last encodable local and a signed wide increment outside imm12. */
+    {
+        static const nj_u1 code[] = {
+            0xc4, 0x84, 0, 255, 0x80, 0x00, /* wide iinc 255, -32768 */
+            0x84, 0, 1, 0x1a, 0x1b,
+            0xa1, 0xff, 0xf5, 0xac
+        };
+        nj_u1 generated[NJ_JIT_MAX_CODE_BYTES];
+        nj_method m = method(code, sizeof(code), 256);
+        test_name = "loop at the local displacement limit";
+        CHECK(compile_checked(&m, 0, generated, sizeof(generated), &block));
+        CHECK(block.loop && block.insns == 5u);
+        inspect(generated, block.size);
+#if EXECUTE_RV32
+        init_frame(&initial);
+        initial.locals[0].i = 0;
+        initial.locals[1].i = 5;
+        initial.locals[255].bits = 7u;
+        expected = initial;
+        expected.locals[0].i = 5;
+        expected.locals[255].bits = 7u - 5u * 32768u;
+        expected.stack[BASE].i = expected.stack[BASE + 1].i = 5;
+        word = invoke(generated, block.size, &initial.stack[BASE],
+                      initial.locals, 25u);
+        CHECK(result_completed(word) == 25u && result_exit(word) == 0u);
+        compare_frames(test_name, &initial, &expected);
+#endif
+    }
+
     /* A guard inside the loop faults on the ninth iteration: the fault word
      * carries the completed count, and the exit metadata rewinds pc/sp to the
      * guarded instruction with the operand stack still holding its inputs. */
@@ -3245,7 +3367,7 @@ static void test_loops(void)
         jit_vm = &ax.vm;
         word = loop_run("guarded array load faults in loop", code,
                         sizeof(code), 4, &initial, NULL, ax.ints, ARRAY_LEN,
-                        NULL, 0, SIZE_MAX, 100000, &block, &expected, &count);
+                        NULL, 0, 100000, &block, &expected, &count);
         jit_vm = NULL;
         CHECK(block.loop == 1);
         CHECK(block.nfaults == 1u);
@@ -3285,7 +3407,7 @@ static void test_loops(void)
         initial.locals[3].r = (nj_ref)&ax.arr;
         jit_vm = &ax.vm;
         word = loop_run("array mutation loop", code, sizeof(code), 5, &initial,
-                        NULL, ax.ints, ARRAY_LEN, NULL, 0, SIZE_MAX, 100000,
+                        NULL, ax.ints, ARRAY_LEN, NULL, 0, 100000,
                         &block, &expected, &count);
         jit_vm = NULL;
         CHECK(block.loop == 1 && block.nfaults == 2u);
@@ -3326,7 +3448,7 @@ static void test_loops(void)
         initial.locals[2].r = (nj_ref)(void *)fx.object;
         jit_vm = &fx.vm;
         word = loop_run("field mutation loop", code, sizeof(code), 3, &initial,
-                        &fx.owner, NULL, 0, fx.object, offset, SIZE_MAX,
+                        &fx.owner, NULL, 0, fx.object, offset,
                         100000, &block, &expected, &count);
         jit_vm = NULL;
         CHECK(block.loop == 1 && block.nfaults == 2u);
@@ -3345,6 +3467,111 @@ static void test_loops(void)
     }
 #endif
     (void)word;
+#endif
+}
+
+static void test_loop_frame_materialization(void)
+{
+#if NJ_JIT_MAX_EXITS >= 2 && NJ_JIT_MAX_BLOCK_INSNS >= 27
+    enum {
+        WINDOW = 27, GUARD_PC = 30, END_PC = 44,
+        EARLY_EXIT_PC = END_PC + (NJ_JIT_MAX_EXITS >= 3)
+    };
+    static const nj_u1 code[] = {
+        0x1c, 0x1a, 0x06,             /*  0: carry local 2 across the branch */
+        0xa2, 0x00, 0x10,             /*  3: if i >= 3, skip to pc 19 */
+        0x15, 0x04, 0x15, 0x05, 0x1a, /*  6: push locals 4, 5, and i */
+        0x60, 0x60, 0x60,             /* 11: add to the carried value */
+        0x59, 0x3d, 0x84, 0x04, 0x02, /* 14: dup; store local 2; increment local 4 */
+        0x84, 0x05, 0x01,             /* 19: increment local 5 before any exit */
+        0x1a, 0x15, 0x06,             /* 22: compare i to the early exit index */
+        0x9f, 0x00, EARLY_EXIT_PC - 25,
+        0x2d, 0x1a, 0x2e,             /* 28: load array[i], guard at pc 30 */
+        0x60, 0x36, 0x05,             /* 31: add to the carried value; update local 5 */
+        0x84, 0x00, 0x01,             /* 34: increment i */
+        0x1a, 0x1b, 0xa1, 0xff, 0xd9, /* 37: continue if i < limit */
+        0x15, 0x05, 0xac, 0xac        /* 42: normal and early return sites */
+    };
+    static const struct {
+        const char *name;
+        int start, limit, early_exit;
+        nj_u4 budget;
+        size_t pc;
+        int sp_delta;
+        unsigned completed;
+    } cases[] = {
+        {"loop frame before first admission", 0, 10, -1, 26, 0, 0, 0},
+        {"loop frame after one iteration", 0, 10, -1, 27, 0, 0, 26},
+        {"loop frame before shorter path admission", 0, 10, -1, 104, 0, 0, 78},
+        {"loop frame after merging shorter path", 0, 10, -1, 105, 0, 0, 95},
+        {"loop frame only takes shorter path", 3, 10, -1, 27, 0, 0, 17},
+        {"loop frame before faulting iteration", 0, 10, -1, 189, 0, 0, 163},
+        {"loop frame at guarded load fault", 0, 10, -1, 190, GUARD_PC, 3, 173},
+        {"loop frame at early branch exit", 0, 10, 5, 200, EARLY_EXIT_PC, 1, 120},
+        {"loop frame at normal exit", 0, 6, -1, UINT32_MAX, END_PC, 1, 130}
+    };
+    nj_u1 generated[NJ_JIT_MAX_CODE_BYTES];
+    nj_method m = method(code, sizeof(code), 7);
+    nj_jit_block block;
+    array_fixture ax;
+    loop_env env;
+    size_t k;
+
+    test_name = "loop frame materialization";
+    array_fixture_init(&ax, NJ_OBJ_ARRAY, NJ_ARRAY_T_INT);
+    env = (loop_env){ax.ints, ARRAY_LEN, NULL, 0};
+    jit_vm = &ax.vm;
+    CHECK(compile_checked(&m, 0, generated, sizeof(generated), &block));
+    jit_vm = NULL;
+    CHECK(block.loop == 1 && block.insns == WINDOW && block.next_pc == END_PC);
+    CHECK(block.max_growth == 4 && block.min_stack == 0);
+    CHECK(block.nfaults == 1 && block.nexits == 2 + (EARLY_EXIT_PC != END_PC));
+    inspect(generated, block.size);
+    ++compiled;
+
+    for (k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k) {
+        test_frame initial, expected;
+        loop_result result;
+        test_name = cases[k].name;
+        init_frame(&initial);
+        initial.locals[0].i = (nj_s4)cases[k].start;
+        initial.locals[1].i = (nj_s4)cases[k].limit;
+        initial.locals[2].i = 3;
+        initial.locals[3].r = (nj_ref)&ax.arr;
+        initial.locals[4].i = 17;
+        initial.locals[5].i = 23;
+        initial.locals[6].i = (nj_s4)cases[k].early_exit;
+        expected = initial;
+        result = loop_oracle(code, sizeof(code), &expected, BASE, &env,
+                             WINDOW, cases[k].budget);
+        CHECK(result.pc == cases[k].pc && result.sp == BASE + cases[k].sp_delta);
+        CHECK(result.completed == cases[k].completed && result.completed <= cases[k].budget);
+        CHECK(result.fault == (cases[k].pc == GUARD_PC));
+#if EXECUTE_RV32
+        {
+            test_frame actual = initial;
+            nj_u4 ret = invoke(generated, block.size, &actual.stack[BASE],
+                               actual.locals, cases[k].budget);
+            unsigned index;
+            CHECK(result_completed(ret) == result.completed);
+            CHECK(result_is_fault(ret) == result.fault);
+            if (result.fault) {
+                index = result_fault_index(ret);
+                CHECK(index < block.nfaults);
+                CHECK(block.faults[index].pc_off == result.pc);
+                CHECK(block.faults[index].sp_delta == result.sp - BASE);
+            } else {
+                index = result_exit(ret);
+                CHECK(index < block.nexits);
+                CHECK(block.exits[index].pc_off == (int)result.pc);
+                CHECK(block.exits[index].sp_delta == result.sp - BASE);
+            }
+            /* The short path leaves the deepest slot alone, and dup copies
+             * its source's high word to a slot later overwritten by ints. */
+            compare_frames(test_name, &actual, &expected);
+        }
+#endif
+    }
 #endif
 }
 
@@ -3374,6 +3601,7 @@ int main(int argc, char **argv)
     test_rounding();
     test_branches();
     test_loops();
+    test_loop_frame_materialization();
     test_numeric_constants(); test_analysis(); test_write_through(); test_constant_chain();
     test_name = "extension coverage";
     CHECK(!NJ_JIT_RV32_M || seen_m);

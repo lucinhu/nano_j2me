@@ -761,7 +761,11 @@
 #ifndef NJ_JIT_RV32_REG_CACHE
 #  define NJ_JIT_RV32_REG_CACHE 1
 #endif
-#if (NJ_JIT_STATS != 0 && NJ_JIT_STATS != 1) || \
+#ifndef NJ_JIT_RV32_LOOP_REGS
+#  define NJ_JIT_RV32_LOOP_REGS NJ_JIT_RV32_REG_CACHE
+#endif
+#if (NJ_JIT_RV32_LOOP_REGS != 0 && NJ_JIT_RV32_LOOP_REGS != 1) || \
+    (NJ_JIT_STATS != 0 && NJ_JIT_STATS != 1) || \
     (NJ_JIT_DETAILED_STATS != 0 && NJ_JIT_DETAILED_STATS != 1) || \
     (NJ_JIT_RV32_REG_CACHE != 0 && NJ_JIT_RV32_REG_CACHE != 1)
 #  error "JIT feature macros must be 0 or 1"

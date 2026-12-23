@@ -115,6 +115,8 @@ reject_config nonboolean 'JIT feature macros must be 0 or 1' \
     -DNJ_ENABLE_JIT=1 -DNJ_JIT_RV32_M=2
 reject_config nonboolean-cache 'JIT feature macros must be 0 or 1' \
     -DNJ_ENABLE_JIT=1 -DNJ_JIT_RV32_REG_CACHE=2
+reject_config nonboolean-loop-regs 'JIT feature macros must be 0 or 1' \
+    -DNJ_ENABLE_JIT=1 -DNJ_JIT_RV32_LOOP_REGS=2
 reject_config engine-disabled 'NJ_ENABLE_JIT requires NJ_ENABLE_ENGINE=1' \
     -DNJ_ENABLE_JIT=1 -DNJ_ENABLE_ENGINE=0
 REJECT_RANGE='JIT cache/compilation limits are out of range'
@@ -173,6 +175,8 @@ ROWS=(
     'no-d 1 1 1 0 1 1 1 32 4096 4 64 2 8'
     'no-c 1 1 1 1 0 1 1 32 4096 4 64 2 8'
     'no-long 1 1 1 1 1 0 1 32 4096 4 64 2 8'
+    'loop-only 1 1 1 1 1 1 0 32 4096 4 64 2 8'
+    'no-loop-regs 1 1 1 1 1 1 1 32 4096 4 64 2 8'
     'no-cache 1 1 1 1 1 1 0 32 4096 4 64 2 8'
     'small-map 1 1 1 1 1 1 1 1 256 16 1 1 1'
     'big-map 1 1 1 1 1 1 1 256 65534 16 256 4 16383'
@@ -192,6 +196,8 @@ DEFS_FOR_ROW() {
               -DNJ_JIT_MAX_FAULTS="$faults" -DNJ_JIT_MAX_EXITS=4
               -DNJ_JIT_CACHE_ENTRIES="$centries" -DNJ_JIT_CACHE_WAYS="$ways"
               -DNJ_JIT_HOT_THRESHOLD="$hot")
+    if [[ "$name" == loop-only ]]; then ROW_DEFS+=(-DNJ_JIT_RV32_LOOP_REGS=1); fi
+    if [[ "$name" == no-loop-regs ]]; then ROW_DEFS+=(-DNJ_JIT_RV32_LOOP_REGS=0); fi
     if [[ "$name" == stats-off ]]; then ROW_DEFS+=(-DNJ_JIT_STATS=0); fi
     if [[ "$name" == detailed ]]; then ROW_DEFS+=(-DNJ_JIT_DETAILED_STATS=1); fi
     # Keep the matrix one row per line: capacity extremes are also pair-tested

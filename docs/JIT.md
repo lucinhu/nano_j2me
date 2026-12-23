@@ -9,8 +9,9 @@ thread's Java frames and return the same observable effects as the interpreter.
 The tree includes opt-in **RV32, ARM64, System V x86-64 and little-endian MIPS32 baseline JITs**:
 portable machine-code encoders sharing a bounded per-VM hot-block cache and
 interpreter dispatch integration. They are disabled by default. RV32 has bounded temporary
-register reuse and integer constant propagation within each leaf block; there is
-no method-level optimizer, general register allocator, or persistent code cache. The original engine
+register reuse, integer constant propagation and fixed frame-slot assignments
+across loop iterations. There is no method-level optimizer, general register
+allocator, or persistent code cache. The original engine
 contract and future method-level designs below remain useful background; the
 implemented block compilers are described first.
 
@@ -35,7 +36,7 @@ There is no runtime CPU probing; explicit extension settings must match the CPU.
 | `NJ_JIT_RV32_A` | `__riscv_atomic` | Reserved capability; no AMOs needed by the current cooperative VM |
 | `NJ_JIT_RV32_F` | `__riscv_flen >= 32` | Float add/subtract/multiply/divide/negate |
 | `NJ_JIT_RV32_D` | F enabled and `__riscv_flen >= 64` | Double add/subtract/multiply/divide/negate |
-| `NJ_JIT_RV32_C` | `__riscv_compressed` | Compressed immediate loads/adds and return |
+| `NJ_JIT_RV32_C` | `__riscv_compressed` | Compressed word loads/stores, immediates, register moves and return |
 
 Macros accept `0` or `1`. CMake also accepts `AUTO` (default), meaning leave the
 macro undefined so the header derives it from the compiler target. D requires F;
@@ -119,12 +120,38 @@ any bytecode outside the selected backend's lowering stay in the interpreter.
 A block ends immediately before an unsupported operation; the next interpreter
 dispatch can enter another compiled block.
 
-`NJ_JIT_RV32_REG_CACHE=1` (default) tracks T0/T1 values across bytecodes, reuses
-redundant loads and folds supported integer operations with known operands.
-Stores are still emitted: all slot bytes, including dead stack-slot contents,
-retain interpreter semantics. Overlapping stores invalidate cached mappings;
-failed emission rolls back the entire writer state. Set the macro to `0` for
-an A/B comparison. ARM64 currently retains its original per-operation loads.
+#### RV32 loop register mapping
+
+`NJ_JIT_RV32_REG_CACHE=1` tracks two scratch registers across bytecodes and
+folds integer operations with known inputs. The ordinary emitter writes
+through to the frame. `NJ_JIT_RV32_LOOP_REGS` enables a separate optimization
+for bounded loops. Its default (`AUTO` in CMake) follows the scratch cache.
+Set it to `0` to compare with write-through loops while retaining that cache,
+or to `1` to use it independently.
+
+The loop emitter assigns up to seven caller-saved registers (x5, x6, x16,
+x17, x31, x29 and x30). Up to four hold the low words of the first operand
+slots above the incoming SP. The remaining registers hold locals ranked by
+static load/store count, counting `iinc` twice. Branches, arithmetic, fields
+and array indexing can consume these registers directly. The assignments
+remain fixed at joins and back edges. Scratch-register facts still expire
+at joins. High words and any unmapped slots stay in memory.
+
+An initial budget check and a stack/locals overlap check precede all frame
+access. An overlapping direct ABI call returns the budget exit with zero
+completed instructions, so dispatch can interpret from the original PC.
+The VM normally places the operand stack immediately after the locals.
+On admission, the prologue loads all assigned words, including slots written
+only on one branch. A shared epilogue writes them back on normal, taken,
+budget and guard exits. This preserves even popped slots and the precise
+faulting instruction's operands. No call, allocation or GC can occur while
+the register copy is authoritative.
+
+Loops that consume incoming operands, never grow the stack or use direct
+floating-point arithmetic keep the ordinary emitter. If the register-mapped
+version exceeds the code or fixup budget, the compiler retries the same
+decoded block with the original strategy. Out-of-range branch displacements
+are rejected. The block ABI, VM code pool and per-VM metadata are unchanged.
 
 ### ARM64 / AArch64
 
@@ -441,8 +468,12 @@ cases and floating rounding. Numeric constant-pool cases cover raw int/float
 bits, invalid/truncated offsets and unsupported object constants. Analysis and
 emission metadata are compared, including capacity rollback and local aliases.
 The matrix covers RV32I, all extensions, no M, no A, no F/D, no D, no C, no LONG,
-and register caching disabled, plus rejected invalid configurations. It executes
-the actual generated buffer under QEMU, rather than simulating encoder output.
+and all four combinations of the scratch cache and loop mapping. It also
+rejects invalid configurations. The sum-loop test inspects memory instructions
+inside the back edge, checks overlap and capacity fallback, and exercises the
+last encodable local. The loop oracle compares full frames, PC, SP and counts
+for both sides of forward branches, partial budgets and a later guard fault.
+QEMU executes the emitted machine code.
 
 `tests/test_jit_arm64.c` checks the same block contract, plus full 64-bit reference
 copies, large local offsets, exact slot-byte preservation, BTI entry encoding,
