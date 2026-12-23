@@ -45,6 +45,7 @@ typedef struct nj_jit_stats {
     nj_u8 block_lengths[5];
     int stats_enabled;
     int detailed_stats_enabled;
+    nj_u8 linked_blocks; /* subset of executed_blocks entered via a native tail jump */
 } nj_jit_stats;
 
 typedef enum nj_jit_mode {

@@ -1483,7 +1483,7 @@ static inline int interp_try_jit(
             vm->insns += (nj_u8)*insns_p;
             *insns_p = 0u;
         }
-        n = nj_jit_execute(vm, fr, &pc, &sp, quantum, &ticket);
+        n = nj_jit_execute_chain(vm, fr, &pc, &sp, quantum, &ticket);
         if (!n) {
             *probe_mask_p = nj_jit_method_probe_mask(vm, m);
             break;

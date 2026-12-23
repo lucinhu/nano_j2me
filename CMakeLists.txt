@@ -214,6 +214,7 @@ set(NJ_JIT_MIN_METHOD_BYTECODES 10 CACHE STRING "Skip JIT probing for methods sh
 set(NJ_JIT_STATS 1 CACHE STRING "Collect batched JIT execution counters")
 set(NJ_JIT_DETAILED_STATS 0 CACHE STRING "Collect probe reasons and execution-weighted block lengths")
 set(NJ_JIT_RV32_REG_CACHE 1 CACHE STRING "Reuse RV32 temporary register values within leaf blocks")
+set(NJ_JIT_RV32_CHAIN 1 CACHE STRING "Tail-link RV32 blocks across split bytecode loops")
 set(NJ_JIT_RV32_LOOP_REGS "AUTO" CACHE STRING "RV32 loop register mapping: AUTO follows REG_CACHE, or 0/1")
 set_property(CACHE NJ_JIT_RV32_LOOP_REGS PROPERTY STRINGS AUTO 0 1)
 if(NOT NJ_JIT_RV32_LOOP_REGS MATCHES "^(AUTO|0|1)$")
@@ -408,6 +409,7 @@ target_compile_definitions(nj2me PUBLIC
   NJ_JIT_STATS=${NJ_JIT_STATS}
   NJ_JIT_DETAILED_STATS=${NJ_JIT_DETAILED_STATS}
   NJ_JIT_RV32_REG_CACHE=${NJ_JIT_RV32_REG_CACHE}
+  NJ_JIT_RV32_CHAIN=${NJ_JIT_RV32_CHAIN}
   NJ_JIT_HOT_THRESHOLD=${NJ_JIT_HOT_THRESHOLD}
   NJ_JIT_MAX_BLOCK_INSNS=${NJ_JIT_MAX_BLOCK_INSNS}
   NJ_JIT_MAX_CODE_BYTES=${NJ_JIT_MAX_CODE_BYTES}

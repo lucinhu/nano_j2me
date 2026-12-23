@@ -11,7 +11,7 @@
  *
  * A block is a straight-line window plus, optionally, taken branches and
  * bounded back edges (loops). It always leaves through one of block->exits:
- * exits[0] is the end of the window, other exits are taken forward branches
+ * exits[0] is the end of the window, other exits are taken branches
  * that leave it and the quantum-budget check on a loop back edge. A successful
  * run returns
  *
@@ -53,17 +53,46 @@ typedef struct nj_jit_exit {
 
 typedef struct nj_jit_block {
     nj_u4 next_pc;      /* pc after the straight-line window (exits[0])     */
-    nj_u4 insns;        /* bytecodes in the window; a lower bound per run   */
-    int stack_delta;    /* exits[0].sp_delta                               */
+    /* The window is capped at 128 instructions. Its stack delta already
+     * fits in exits[0]. Packing both pays for the RV32 successor pointer. */
+    nj_u2 insns;
+    nj_s2 stack_delta;  /* exits[0].sp_delta                               */
     int min_stack;
     int max_growth;
     nj_size size;
     nj_u1 nfaults;
     nj_u1 nexits;
     nj_u1 loop;         /* 1 when the block revisits a back edge           */
+    nj_u1 link_exit;    /* preferred native successor: exit index + 1, or 0 */
     nj_jit_fault faults[NJ_JIT_MAX_FAULTS];
     nj_jit_exit exits[NJ_JIT_MAX_EXITS];
 } nj_jit_block;
+
+typedef struct nj_jit_entry {
+    const nj_method *method;
+    nj_u4 pc;
+    void *code;
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+    struct nj_jit_entry *link; /* data only, cleared before target retirement */
+#endif
+    nj_jit_block block;
+} nj_jit_entry;
+
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+/* Private fourth argument of runtime-emitted RV32 blocks. A tail jump
+ * publishes the next entry state here. The final block returns the usual
+ * result word relative to that state, including on a guard failure. */
+typedef struct nj_jit_chain {
+    nj_jit_entry *entry;
+    nj_value *sp;
+    nj_u4 budget;
+    nj_u4 hops;
+    nj_value *stack, *limit;
+} nj_jit_chain;
+typedef nj_u4 (*nj_jit_chain_fn)(nj_value *, nj_value *, nj_u4, nj_jit_chain *);
+int nj_rv32_compile_chain(nj_vm *, const nj_method *, nj_u4, nj_u1 *,
+                          nj_size, nj_jit_block *);
+#endif
 
 /* Native block entry. Arguments are the interpreter's operand stack pointer,
  * the frame locals pointer and the remaining scheduling budget (in Java
@@ -230,7 +259,6 @@ static inline int nj_jit_probe_boundary(nj_u1 op)
     return nj_jit_op_flags[op] >> 1;
 }
 
-struct nj_jit_entry;
 typedef struct nj_jit_ticket {
     struct nj_jit_entry *entry;
     nj_u2 *cell;    /* this site's probe-map cell; valid until execute returns */
@@ -248,6 +276,12 @@ int nj_jit_probe(nj_vm *vm, const nj_frame *fr, nj_u4 pc, nj_value *sp,
                  nj_u4 budget, nj_jit_ticket *ticket);
 nj_u4 nj_jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
                      nj_u4 budget, const nj_jit_ticket *ticket);
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+nj_u4 nj_jit_execute_chain(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
+                           nj_u4 budget, const nj_jit_ticket *ticket);
+#else
+#  define nj_jit_execute_chain nj_jit_execute
+#endif
 /* Convenience for internal callers that have already published frame state.
  * Returns bytecodes executed, updating pc/sp only on success. */
 nj_u4 nj_jit_try_block(nj_vm *vm, nj_frame *fr, nj_u4 *pc,

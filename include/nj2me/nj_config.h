@@ -764,7 +764,14 @@
 #ifndef NJ_JIT_RV32_LOOP_REGS
 #  define NJ_JIT_RV32_LOOP_REGS NJ_JIT_RV32_REG_CACHE
 #endif
+#ifndef NJ_JIT_RV32_CHAIN
+#  define NJ_JIT_RV32_CHAIN 1
+#endif
+/* Detailed profiling needs to see every block boundary in C. */
+#define NJ_JIT_RV32_CHAIN_ACTIVE \
+    (NJ_JIT_HOST_RV32 && NJ_JIT_RV32_CHAIN && !NJ_JIT_DETAILED_STATS)
 #if (NJ_JIT_RV32_LOOP_REGS != 0 && NJ_JIT_RV32_LOOP_REGS != 1) || \
+    (NJ_JIT_RV32_CHAIN != 0 && NJ_JIT_RV32_CHAIN != 1) || \
     (NJ_JIT_STATS != 0 && NJ_JIT_STATS != 1) || \
     (NJ_JIT_DETAILED_STATS != 0 && NJ_JIT_DETAILED_STATS != 1) || \
     (NJ_JIT_RV32_REG_CACHE != 0 && NJ_JIT_RV32_REG_CACHE != 1)

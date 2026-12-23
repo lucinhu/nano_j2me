@@ -8,13 +8,15 @@
  * carries the result word, a2 the loop admission limit and a3 the completed-
  * bytecode counter), a4/a5 and t2/t3 as scratch, t4/t5 and ft0/ft1.
  * Register-mapped loops also use t0/t1, a6/a7 and t6. The historical
- * RV_T0/RV_T1 identifiers below name a4/a5, not physical x5/x6.
+ * RV_T0/RV_T1 identifiers below name a4/a5, not physical x5/x6. The runtime
+ * may also pass a fourth argument in a3. Only non-loop blocks with a split
+ * exit save it in a6 for a possible tail jump.
  * It never changes the native stack, a callee-saved register, or frame metadata.
  *
  * It returns
  *     (completed << NJ_JIT_EXIT_SHIFT) | exit_index
  * where exit_index selects block->exits[]: 0 is the end of the straight-line
- * window, other exits are taken forward branches that leave the window and the
+ * window, other exits are taken branches that leave the window and the
  * quantum-budget check at the top of a loop. A guard that can fail at run time
  * (null receiver, array type/length, zero divisor) branches to a per-fault exit
  * that returns
@@ -31,6 +33,7 @@
  * writable file-scope state is needed.
  */
 #include "nj_jit_internal.h"
+#include <stddef.h>
 
 #if NJ_ENABLE_JIT
 
@@ -39,7 +42,7 @@ enum {
      * a4/a5 are caller-saved and unused by this three-argument leaf ABI. */
     RV_ZERO = 0, RV_RA = 1, RV_T0 = 14, RV_T1 = 15, RV_T2 = 7,
     RV_SP_ARG = 10, RV_LOCALS_ARG = 11, RV_A2 = 12, RV_A3 = 13,
-    RV_T3 = 28, RV_T4 = 29, RV_T5 = 30,
+    RV_A6 = 16, RV_T3 = 28, RV_T4 = 29, RV_T5 = 30,
     RV_FT0 = 0, RV_FT1 = 1,
     RV_SLOT_BYTES = 8,
     /* Header offsets of nj_object; field payloads follow the header. */
@@ -1373,6 +1376,22 @@ enum {
     RV_NO_FAULT = 0xffu
 };
 
+/* A quantum can resume in the middle of a short, register-mapped loop.
+ * Compiling a tail jump there would duplicate the loop's existing back
+ * edge. Count the prefix up to the first limit, without another rv_scan. */
+static int rv_split_loop(nj_vm *vm, const nj_method *m, nj_u4 target,
+                         nj_u4 start, unsigned insns, unsigned faults)
+{
+    while (target < start) {
+        rv_bytecode b;
+        if (!rv_decode(vm, m, target, &b)) return 0;
+        target += b.length;
+        if (++insns >= NJ_JIT_MAX_BLOCK_INSNS) return 1; /* plus the branch */
+        if (b.guarding && ++faults > NJ_JIT_MAX_FAULTS) return 1;
+    }
+    return 0;
+}
+
 static int rv_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_scan *s)
 {
     nj_u4 pos = pc;
@@ -1415,7 +1434,19 @@ static int rv_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_scan *s)
         s->delta[n] = depth;
         if (b.branch != 0) {
             if (njumps >= NJ_JIT_MAX_BLOCK_INSNS) return 0;
-            if (b.target < pos) {
+            if (NJ_JIT_RV32_CHAIN && NJ_JIT_MAX_EXITS >= 2 &&
+                b.target < s->start) {
+                /* The loop spans several windows. Leave through a signed
+                 * external exit; never jump into the middle of this block.
+                 * If earlier branches may exhaust the table, preserve the
+                 * old compilable prefix ending just before this branch. */
+                unsigned reserved = 1u + (unsigned)loop;
+                for (i = 0; i < njumps; ++i)
+                    if (s->jump_target[i] >= pos + b.length) ++reserved;
+                if (reserved >= NJ_JIT_MAX_EXITS ||
+                    !rv_split_loop(vm, m, b.target, s->start, n, nfaults)) break;
+                s->jump_back[njumps] = 0u;
+            } else if (b.target < pos) {
                 /* Only a loop back to the entry with an empty operand stack is
                  * bounded by the block's own budget check. */
                 if (b.target != s->start || delta != 0) {
@@ -1447,6 +1478,7 @@ static int rv_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_scan *s)
         depth = delta;
         min_stack = required;
         max_growth = growth;
+        if (b.branch && b.target < s->start) break;
         if (b.op == 0x6cu || b.op == 0x70u) break;
     }
     if (n == 0u) return 0;
@@ -1472,7 +1504,7 @@ static int rv_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_scan *s)
             s->label[0] = 1u;
             continue;
         }
-        if (s->jump_target[i] >= s->end) {
+        if (s->jump_target[i] < s->start || s->jump_target[i] >= s->end) {
             int exit = nj_jit_record_exit(&s->block, s->start,
                                           s->jump_target[i], s->jump_delta[i]);
             if (exit < 0) return 0;
@@ -1648,6 +1680,70 @@ static void rv_sync_pins(rv_writer *w, int spill)
     }
 }
 
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+/* Select one edge per split window. An ordinary loop already checks its
+ * own budget and can use a6 for a pinned slot. Avoid adding a stub at
+ * returns, calls, unsupported opcodes and unrelated forward branches. */
+static nj_u1 rv_link_exit(const rv_scan *s, const nj_method *m)
+{
+    unsigned i;
+    if (s->loop) return 0;
+    for (i = 1; i < s->block.nexits; ++i) {
+        if (s->block.exits[i].pc_off < 0) return (nj_u1)(i + 1u);
+    }
+    if (s->end >= m->code_len || !nj_jit_opcode_candidate(m->code[s->end]))
+        return 0;
+    return s->n == NJ_JIT_MAX_BLOCK_INSNS ||
+           s->block.nfaults == NJ_JIT_MAX_FAULTS;
+}
+
+/* a0/a1/a2 already hold the frame bases and budget. A failed check takes
+ * the ordinary return stub, which needs only the completed count in a3.
+ * Keep ra intact across arbitrarily many hops. No C calls, native stack
+ * growth, executable rewrites or instruction-cache flushes on a link. */
+static void rv_emit_link(rv_writer *w, const nj_jit_block *b, unsigned exit)
+{
+    unsigned first = w->nfixups, i;
+    int delta = b->exits[exit].sp_delta * RV_SLOT_BYTES;
+    rv_forget_values(w);
+    rv_move(w, RV_T0, RV_A6);
+    rv_branch(w, 0u, RV_T0, RV_ZERO, RV_FIX_SKIP, 0u);
+    rv_i(w, 0x03u, 2u, RV_T1, RV_T0, offsetof(nj_jit_chain, entry));
+    rv_i(w, 0x03u, 2u, RV_T1, RV_T1, offsetof(nj_jit_entry, link));
+    rv_branch(w, 0u, RV_T1, RV_ZERO, RV_FIX_SKIP, 0u);
+    if (w->counter) rv_r(w, 0x33u, 0x20u, 0u, RV_A2, RV_A2, RV_A3);
+    else rv_addi(w, RV_A2, RV_A2, -(int)b->insns);
+    rv_i(w, 0x03u, 5u, RV_T2, RV_T1, offsetof(nj_jit_entry, block.insns)); /* lhu */
+    rv_branch(w, 6u, RV_A2, RV_T2, RV_FIX_SKIP, 0u);
+    if (delta) rv_addi(w, RV_SP_ARG, RV_SP_ARG, delta);
+    /* The current window guarantees the adjusted sp is within the frame.
+     * Check both available slot counts against the next window's needs. */
+    rv_i(w, 0x03u, 2u, RV_T2, RV_T0, offsetof(nj_jit_chain, stack));
+    rv_r(w, 0x33u, 0x20u, 0u, RV_T2, RV_SP_ARG, RV_T2);
+    rv_i(w, 0x13u, 5u, RV_T2, RV_T2, 3);
+    rv_i(w, 0x03u, 2u, RV_T3, RV_T1, offsetof(nj_jit_entry, block.min_stack));
+    rv_branch(w, 6u, RV_T2, RV_T3, RV_FIX_SKIP, 0u);
+    rv_i(w, 0x03u, 2u, RV_T2, RV_T0, offsetof(nj_jit_chain, limit));
+    rv_r(w, 0x33u, 0x20u, 0u, RV_T2, RV_T2, RV_SP_ARG);
+    rv_i(w, 0x13u, 5u, RV_T2, RV_T2, 3);
+    rv_i(w, 0x03u, 2u, RV_T3, RV_T1, offsetof(nj_jit_entry, block.max_growth));
+    rv_branch(w, 6u, RV_T2, RV_T3, RV_FIX_SKIP, 0u);
+    rv_store(w, RV_T1, RV_T0, offsetof(nj_jit_chain, entry));
+    rv_store(w, RV_SP_ARG, RV_T0, offsetof(nj_jit_chain, sp));
+    rv_store(w, RV_A2, RV_T0, offsetof(nj_jit_chain, budget));
+    rv_i(w, 0x03u, 2u, RV_A3, RV_T0, offsetof(nj_jit_chain, hops));
+    rv_addi(w, RV_A3, RV_A3, 1);
+    rv_store(w, RV_A3, RV_T0, offsetof(nj_jit_chain, hops));
+    rv_move(w, RV_A3, RV_T0);
+    rv_i(w, 0x03u, 2u, RV_T1, RV_T1, offsetof(nj_jit_entry, code));
+    rv_i(w, 0x67u, 0u, RV_ZERO, RV_T1, 0); /* jalr zero, target, 0 */
+    if (w->failed) return;
+    for (i = first; i < w->nfixups; ++i)
+        rv_patch_branch(w->buf, &w->fixups[i], w->used);
+    rv_forget_values(w);
+}
+#endif
+
 static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
                          nj_size capacity)
 {
@@ -1670,6 +1766,9 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
     if (w->used > capacity - reserve) return 0;
     w->capacity = capacity - reserve;
 
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+    if (block->link_exit) rv_move(w, RV_A6, RV_A3);
+#endif
     if (s->njumps != 0u) {
         w->counter = 1;
         rv_li(w, RV_A3, 0); /* completed = 0 */
@@ -1733,6 +1832,9 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
     /* Success result = (completed << 4) | exit_index. */
     for (i = 0u; i < (unsigned)block->nexits; ++i) {
         exit_at[i] = w->used;
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+        if (block->link_exit == i + 1u) rv_emit_link(w, block, i);
+#endif
         if (w->counter) {
             rv_i(w, 0x13u, 1u, result, RV_A3, (int)NJ_JIT_EXIT_SHIFT);
             if (i != 0u) {
@@ -1803,8 +1905,8 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
     return 1;
 }
 
-int nj_rv32_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
-                    nj_size capacity, nj_jit_block *out)
+static int rv_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
+                      nj_size capacity, nj_jit_block *out, int chain)
 {
     rv_scan scan;
     rv_writer w;
@@ -1815,6 +1917,11 @@ int nj_rv32_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
         return 0;
     if (capacity > NJ_JIT_MAX_CODE_BYTES) capacity = NJ_JIT_MAX_CODE_BYTES;
     if (!rv_scan_build(vm, m, pc, &scan)) return 0;
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+    if (chain) scan.block.link_exit = rv_link_exit(&scan, m);
+#else
+    (void)chain;
+#endif
     memset(&w, 0, sizeof(w));
     w.buf = buf;
 #if NJ_JIT_RV32_LOOP_REGS
@@ -1822,7 +1929,8 @@ int nj_rv32_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
 #endif
     if (!rv_emit_block(vm, &w, &scan, capacity)) {
         /* A larger prologue or an extra exit must not cost us a block. */
-        if (!w.pins.count) return 0;
+        if (!w.pins.count && !scan.block.link_exit) return 0;
+        scan.block.link_exit = 0;
         memset(&w, 0, sizeof(w));
         w.buf = buf;
         if (!rv_emit_block(vm, &w, &scan, capacity)) return 0;
@@ -1832,4 +1940,18 @@ int nj_rv32_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
     *out = scan.block;
     return 1;
 }
+
+int nj_rv32_compile(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
+                    nj_size capacity, nj_jit_block *out)
+{
+    return rv_compile(vm, m, pc, buf, capacity, out, 0);
+}
+
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+int nj_rv32_compile_chain(nj_vm *vm, const nj_method *m, nj_u4 pc, nj_u1 *buf,
+                          nj_size capacity, nj_jit_block *out)
+{
+    return rv_compile(vm, m, pc, buf, capacity, out, 1);
+}
+#endif
 #endif /* NJ_ENABLE_JIT */

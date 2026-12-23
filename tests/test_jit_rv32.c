@@ -1954,6 +1954,398 @@ static void test_runtime_fault_abi(void)
 #endif
     nj_jit_disable(&fx.vm);
 }
+
+#if NJ_JIT_RV32_CHAIN_ACTIVE && NJ_JIT_CACHE_ENTRIES >= 2 && \
+    NJ_JIT_MAX_BLOCK_INSNS >= 8 && NJ_JIT_MAX_EXITS >= 2
+enum {
+    CHAIN_WINDOW = NJ_JIT_MAX_BLOCK_INSNS,
+    CHAIN_NEXT_PC = CHAIN_WINDOW + 3
+};
+
+static const nj_port chain_port = {
+    .code_alloc = jit_code_alloc,
+    .code_commit = jit_code_commit,
+    .code_free = jit_code_free
+};
+
+static nj_frame chain_frame(nj_method *m, test_frame *values)
+{
+    nj_frame fr = {0};
+    fr.m = m;
+    fr.locals = values->locals;
+    fr.stack = values->stack + BASE;
+    fr.sp = fr.stack;
+    fr.stack_limit = values->stack + STACK_SLOTS;
+    return fr;
+}
+
+static nj_u4 chain_call(nj_vm *vm, nj_frame *fr, nj_u4 budget)
+{
+    nj_jit_ticket ticket;
+    nj_u4 pc = fr->pc, completed;
+    nj_value *sp = fr->sp;
+    if (!nj_jit_probe(vm, fr, pc, sp, budget, &ticket)) return 0;
+    completed = nj_jit_execute_chain(vm, fr, &pc, &sp, budget, &ticket);
+    fr->pc = pc;
+    fr->sp = sp;
+    return completed;
+}
+
+/* Warm one site without following its exits. A recently evicted site can
+ * spend up to 4096 extra probes waiting for readmission. */
+static void warm_chain_site(nj_vm *vm, nj_frame *fr, nj_u4 expected)
+{
+    unsigned i;
+    for (i = 0; i <= NJ_JIT_HOT_THRESHOLD + 4096u; ++i) {
+        nj_u4 pc = fr->pc;
+        nj_value *sp = fr->sp;
+        nj_u4 completed = nj_jit_try_block(vm, fr, &pc, &sp, CHAIN_WINDOW);
+        if (completed) {
+            CHECK(completed == expected);
+            return;
+        }
+    }
+    CHECK(!"could not compile chain site");
+}
+
+static nj_u4 chain_cache_set(const nj_method *m, nj_u4 pc)
+{
+    nj_u4 hash = (nj_u4)(((uintptr_t)m >> 3) ^ (pc * 2654435761u));
+    return hash % (NJ_JIT_CACHE_ENTRIES / NJ_JIT_CACHE_WAYS);
+}
+
+static void test_runtime_chain(int conditional)
+{
+    enum {
+        TAIL = NJ_JIT_MIN_BLOCK_INSNS > 6 ? NJ_JIT_MIN_BLOCK_INSNS : 6,
+        END_PC = CHAIN_NEXT_PC + TAIL + 5,
+        CAPACITY = END_PC + 4 * NJ_JIT_CACHE_ENTRIES,
+        LAP = CHAIN_WINDOW + TAIL
+    };
+    nj_u1 code[CAPACITY];
+    nj_method m;
+    nj_vm vm = {0};
+    nj_frame fr;
+    test_frame initial, actual, expected;
+    nj_jit_stats before, after;
+    nj_u4 pc, target_set, replacement[NJ_JIT_CACHE_WAYS];
+    unsigned i, replace_count = 0;
+
+    test_name = conditional ? "runtime chain through a conditional back edge" :
+                              "runtime chain with a nonempty successor stack";
+    memset(code, 0, END_PC);
+    memset(code + END_PC, 0xff, CAPACITY - END_PC);
+    code[0] = 0x84; code[2] = 1;                 /* iinc 0, 1 */
+    code[CHAIN_NEXT_PC - 2] = 0x15;               /* iload 1 */
+    code[CHAIN_NEXT_PC - 1] = 1;
+    code[CHAIN_NEXT_PC] = 0x59;                   /* dup */
+    code[CHAIN_NEXT_PC + 1] = 0x3d;               /* istore_2 */
+    code[CHAIN_NEXT_PC + 2] = 0x57;               /* pop */
+    code[CHAIN_NEXT_PC + 3] = 0x84;               /* iinc 1, 1 */
+    code[CHAIN_NEXT_PC + 4] = 1;
+    code[CHAIN_NEXT_PC + 5] = 1;
+    pc = END_PC - 4;
+    if (conditional) code[pc - 1] = 0x1b;         /* iload_1 */
+    code[pc] = conditional ? 0x9d : 0xa7;         /* ifgt or goto 0 */
+    code[pc + 1] = (nj_u1)((0u - pc) >> 8);
+    code[pc + 2] = (nj_u1)(0u - pc);
+    code[pc + 3] = 0xb1;                          /* return */
+    m = method(code, END_PC, 3);
+
+    if (!conditional) {
+        nj_jit_block full, compact;
+        nj_u1 buf[NJ_JIT_MAX_CODE_BYTES];
+        nj_size cap;
+        test_name = "retry a split window without space for its tail stub";
+        CHECK(nj_rv32_compile_chain(NULL, &m, 0, buf, sizeof(buf), &full));
+        CHECK(full.link_exit == 1 && full.size > 1);
+        cap = full.size - 1;
+        memset(buf, 0xa5, sizeof(buf));
+        CHECK(nj_rv32_compile_chain(NULL, &m, 0, buf, cap, &compact));
+        CHECK(compact.link_exit == 0 && compact.size <= cap && buf[cap] == 0xa5);
+        same_metadata(&full, &compact);
+        test_name = "runtime chain with a nonempty successor stack";
+    }
+
+    /* Keep filler sites in the target's set so eviction never relies on
+     * where the method itself happened to be allocated. */
+    target_set = chain_cache_set(&m, CHAIN_NEXT_PC);
+    if (!conditional && CAPACITY <= NJ_JIT_METHOD_ARENA_BYTES / 2u) {
+        for (pc = END_PC; pc + NJ_JIT_MIN_BLOCK_INSNS < CAPACITY &&
+                         replace_count < NJ_JIT_CACHE_WAYS; ++pc) {
+            if (chain_cache_set(&m, pc) != target_set) continue;
+            memset(code + pc, 0, NJ_JIT_MIN_BLOCK_INSNS);
+            replacement[replace_count++] = pc;
+            pc += NJ_JIT_MIN_BLOCK_INSNS;
+        }
+        m.code_len = CAPACITY;
+    }
+    if (NJ_JIT_CACHE_WAYS == 1 && chain_cache_set(&m, 0) == target_set) return;
+    vm.port = &chain_port;
+    CHECK(nj_jit_enable(&vm) == NJ_OK);
+    init_frame(&initial);
+    initial.locals[0].i = 0;
+    initial.locals[1].i = 10;
+    initial.locals[2].i = -1;
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    fr.pc = CHAIN_NEXT_PC;
+    fr.sp++;
+    fr.stack[0].i = 10;
+    warm_chain_site(&vm, &fr, TAIL);
+    fr.pc = 0;
+    fr.sp = fr.stack;
+    warm_chain_site(&vm, &fr, CHAIN_WINDOW);
+
+    actual = initial;
+    CHECK(chain_call(&vm, &fr, LAP) == CHAIN_WINDOW);
+    CHECK(fr.pc == CHAIN_NEXT_PC && fr.sp == fr.stack + 1);
+    CHECK(chain_call(&vm, &fr, LAP) == TAIL);
+    CHECK(fr.pc == 0 && fr.sp == fr.stack);
+
+    actual = initial;
+    CHECK(nj_jit_get_stats(&vm, &before));
+    CHECK(chain_call(&vm, &fr, 2 * LAP + CHAIN_WINDOW) == 2 * LAP + CHAIN_WINDOW);
+    CHECK(fr.pc == CHAIN_NEXT_PC && fr.sp == fr.stack + 1);
+    expected = initial;
+    expected.locals[0].i = 3;
+    expected.locals[1].i = 12;
+    expected.locals[2].i = 11;
+    expected.stack[BASE].i = 12;
+    expected.stack[BASE + 1] = initial.stack[BASE];
+    expected.stack[BASE + 1].i = 11;
+    compare_frames(test_name, &actual, &expected);
+    CHECK(nj_jit_get_stats(&vm, &after));
+#if NJ_JIT_STATS
+    CHECK(after.linked_blocks == before.linked_blocks + 4);
+    CHECK(after.bytecodes == before.bytecodes + 2 * LAP + CHAIN_WINDOW);
+#endif
+
+    if (conditional) {
+        test_name = "runtime chain fallthrough of an untaken back edge";
+        actual = initial;
+        actual.locals[1].i = -1;
+        fr = chain_frame(&m, &actual);
+        CHECK(nj_jit_get_stats(&vm, &before));
+        CHECK(chain_call(&vm, &fr, 2 * LAP) == LAP);
+        CHECK(fr.pc == END_PC - 1 && fr.sp == fr.stack);
+        CHECK(actual.locals[0].i == 1 && actual.locals[1].i == 0);
+        CHECK(actual.locals[2].i == -1);
+        CHECK(nj_jit_get_stats(&vm, &after));
+#if NJ_JIT_STATS
+        CHECK(after.linked_blocks == before.linked_blocks + 1);
+#endif
+        nj_jit_disable(&vm);
+        return;
+    }
+
+    test_name = "runtime chain successor admission";
+    for (i = 0; i < 2; ++i) {
+        actual = initial;
+        fr = chain_frame(&m, &actual);
+        if (i == 1) fr.stack_limit = fr.stack + 1;
+        CHECK(nj_jit_get_stats(&vm, &before));
+        CHECK(chain_call(&vm, &fr, i == 0 ? LAP - 1 : LAP) == CHAIN_WINDOW);
+        CHECK(fr.pc == CHAIN_NEXT_PC && fr.sp == fr.stack + 1);
+        expected = initial;
+        expected.locals[0].i = 1;
+        expected.stack[BASE].i = 10;
+        compare_frames(test_name, &actual, &expected);
+        CHECK(nj_jit_get_stats(&vm, &after));
+#if NJ_JIT_STATS
+        CHECK(after.linked_blocks == before.linked_blocks);
+#endif
+    }
+
+    test_name = "runtime chain probe-only and single-block APIs";
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    CHECK(nj_jit_set_mode(&vm, NJ_JIT_MODE_PROBE_ONLY) == NJ_OK);
+    CHECK(nj_jit_get_stats(&vm, &before));
+    CHECK(chain_call(&vm, &fr, 2 * LAP) == 0);
+    CHECK(fr.pc == 0 && fr.sp == fr.stack);
+    compare_frames(test_name, &actual, &initial);
+    CHECK(nj_jit_get_stats(&vm, &after));
+    CHECK(after.compiled_blocks == before.compiled_blocks);
+#if NJ_JIT_STATS
+    CHECK(after.linked_blocks == before.linked_blocks);
+    CHECK(after.executed_blocks == before.executed_blocks);
+#endif
+    CHECK(nj_jit_set_mode(&vm, NJ_JIT_MODE_EXECUTE) == NJ_OK);
+    CHECK(nj_jit_try_block(&vm, &fr, &fr.pc, &fr.sp, 2 * LAP) == CHAIN_WINDOW);
+    CHECK(fr.pc == CHAIN_NEXT_PC && fr.sp == fr.stack + 1);
+
+    test_name = "runtime chain target eviction";
+    for (i = 0; i < replace_count; ++i) {
+        nj_jit_ticket ticket;
+        fr.pc = replacement[i];
+        fr.sp = fr.stack;
+        warm_chain_site(&vm, &fr, NJ_JIT_MIN_BLOCK_INSNS);
+        if (nj_jit_probe(&vm, &fr, CHAIN_NEXT_PC, fr.stack + 1, LAP, &ticket)) continue;
+        actual = initial;
+        fr = chain_frame(&m, &actual);
+        CHECK(nj_jit_get_stats(&vm, &before));
+        CHECK(before.code_evictions != 0);
+        CHECK(chain_call(&vm, &fr, 2 * LAP) == CHAIN_WINDOW);
+        CHECK(fr.pc == CHAIN_NEXT_PC && fr.sp == fr.stack + 1);
+        CHECK(nj_jit_get_stats(&vm, &after));
+#if NJ_JIT_STATS
+        CHECK(after.linked_blocks == before.linked_blocks);
+#endif
+        test_name = "runtime chain relinks a recompiled target";
+        warm_chain_site(&vm, &fr, TAIL);
+        fr = chain_frame(&m, &actual);
+        warm_chain_site(&vm, &fr, CHAIN_WINDOW);
+        actual = initial;
+        CHECK(chain_call(&vm, &fr, LAP) == CHAIN_WINDOW);
+        CHECK(fr.pc == CHAIN_NEXT_PC && fr.sp == fr.stack + 1);
+        actual = initial;
+        fr = chain_frame(&m, &actual);
+        CHECK(nj_jit_get_stats(&vm, &before));
+        CHECK(before.compiled_blocks > after.compiled_blocks);
+        CHECK(chain_call(&vm, &fr, LAP) == LAP);
+        CHECK(fr.pc == 0 && fr.sp == fr.stack);
+        CHECK(nj_jit_get_stats(&vm, &after));
+#if NJ_JIT_STATS
+        CHECK(after.linked_blocks == before.linked_blocks + 1);
+#endif
+        break;
+    }
+    if (replace_count == NJ_JIT_CACHE_WAYS) CHECK(i < replace_count);
+    nj_jit_disable(&vm);
+}
+
+#if NJ_JIT_MAX_FAULTS >= 2
+static void test_runtime_chain_faults(void)
+{
+    enum {
+        TAIL = NJ_JIT_MIN_BLOCK_INSNS > 6 ? NJ_JIT_MIN_BLOCK_INSNS : 6,
+        FIRST_GUARD = CHAIN_WINDOW + 2,
+        SECOND_GUARD = FIRST_GUARD + 8,
+        END_PC = FIRST_GUARD + 6 + TAIL,
+        LAP = CHAIN_WINDOW + TAIL
+    };
+    static const nj_u1 tail[] = {
+        0xb4, 0, 1,       /* getfield, from the predecessor's operand stack */
+        0x57,             /* pop */
+        0x84, 0x02, 1,    /* iinc 2, 1 */
+        0x2b,             /* aload_1 */
+        0xb4, 0, 1,       /* getfield */
+        0x3e              /* istore_3 */
+    };
+    nj_u1 code[END_PC + 1] = {0};
+    field_fixture fx;
+    nj_method m = method(code, sizeof(code), 4);
+    nj_frame fr;
+    test_frame initial, actual, expected;
+    nj_jit_ticket ticket;
+    nj_jit_stats before, after;
+    unsigned i;
+    nj_s4 value = 123;
+
+    test_name = "runtime chain guard fallthrough";
+    code[0] = 0x84; code[1] = 0x02; code[2] = 2;  /* iinc 2, 2 */
+    memcpy(code + FIRST_GUARD, tail, sizeof(tail));
+    code[END_PC] = 0xb1;
+    if (NJ_JIT_CACHE_WAYS == 1 &&
+        chain_cache_set(&m, 0) == chain_cache_set(&m, FIRST_GUARD)) return;
+    field_fixture_init(&fx, NJ_PT_INT, 1, field_offset());
+    memcpy(fx.object + field_offset(), &value, sizeof(value));
+    m.owner = &fx.owner;
+    fx.vm.port = &chain_port;
+    CHECK(nj_jit_enable(&fx.vm) == NJ_OK);
+    init_frame(&initial);
+    initial.locals[0].r = (nj_ref)(void *)fx.object;
+    initial.locals[1].r = initial.locals[0].r;
+    initial.locals[2].i = 10;
+    initial.locals[3].i = -1;
+    initial.stack[BASE].r = initial.locals[0].r;
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    fr.pc = FIRST_GUARD;
+    fr.sp++;
+    warm_chain_site(&fx.vm, &fr, TAIL);
+    fr.pc = 0;
+    warm_chain_site(&fx.vm, &fr, CHAIN_WINDOW);
+
+    actual = initial;
+    CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW);
+    CHECK(fr.pc == FIRST_GUARD && fr.sp == fr.stack + 1);
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    fr.sp++;
+    CHECK(nj_jit_get_stats(&fx.vm, &before));
+    CHECK(chain_call(&fx.vm, &fr, LAP) == LAP);
+    CHECK(fr.pc == END_PC && fr.sp == fr.stack);
+    expected = initial;
+    expected.locals[2].i = 13;
+    expected.locals[3].i = value;
+    expected.stack[BASE].i = value;
+    compare_frames(test_name, &actual, &expected);
+    CHECK(nj_jit_get_stats(&fx.vm, &after));
+#if NJ_JIT_STATS
+    CHECK(after.linked_blocks == before.linked_blocks + 1);
+    CHECK(after.faults == before.faults);
+#endif
+
+    test_name = "runtime chain successor stack underflow guard";
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    CHECK(nj_jit_get_stats(&fx.vm, &before));
+    CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW);
+    CHECK(fr.pc == FIRST_GUARD && fr.sp == fr.stack);
+    expected = initial;
+    expected.locals[2].i = 12;
+    compare_frames(test_name, &actual, &expected);
+    CHECK(nj_jit_get_stats(&fx.vm, &after));
+#if NJ_JIT_STATS
+    CHECK(after.linked_blocks == before.linked_blocks);
+    CHECK(after.faults == before.faults);
+#endif
+
+    for (i = 0; i < 2; ++i) {
+        test_name = i == 0 ? "runtime chain later fault" : "runtime chain zero-progress fault";
+        actual = initial;
+        if (i == 0) actual.locals[1].r = NULL;
+        else actual.stack[BASE].r = NULL;
+        expected = actual;
+        expected.locals[2].i = i == 0 ? 13 : 12;
+        expected.stack[BASE].r = NULL;
+        fr = chain_frame(&m, &actual);
+        fr.sp++;
+        CHECK(nj_jit_get_stats(&fx.vm, &before));
+        CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW + (i == 0 ? 4 : 0));
+        CHECK(fr.pc == (i == 0 ? SECOND_GUARD : FIRST_GUARD));
+        CHECK(fr.sp == fr.stack + 1);
+        compare_frames(test_name, &actual, &expected);
+        CHECK(nj_jit_get_stats(&fx.vm, &after));
+#if NJ_JIT_STATS
+        CHECK(after.linked_blocks == before.linked_blocks + 1);
+        CHECK(after.faults == before.faults + 1);
+#endif
+    }
+
+    test_name = "runtime chain target refusal leaves the source callable";
+    CHECK(!nj_jit_probe(&fx.vm, &fr, FIRST_GUARD, fr.sp, LAP, &ticket));
+    actual = initial;
+    fr = chain_frame(&m, &actual);
+    fr.sp++;
+    CHECK(nj_jit_get_stats(&fx.vm, &before));
+    CHECK(chain_call(&fx.vm, &fr, LAP) == CHAIN_WINDOW);
+    CHECK(fr.pc == FIRST_GUARD && fr.sp == fr.stack + 1);
+    expected = initial;
+    expected.locals[2].i = 12;
+    expected.stack[BASE].r = initial.locals[0].r;
+    compare_frames(test_name, &actual, &expected);
+    CHECK(nj_jit_get_stats(&fx.vm, &after));
+#if NJ_JIT_STATS
+    CHECK(after.linked_blocks == before.linked_blocks);
+    CHECK(after.faults == before.faults);
+#endif
+    nj_jit_disable(&fx.vm);
+}
+#endif
+#endif
 #endif
 
 static void test_integer(void)
@@ -2849,6 +3241,66 @@ static void test_branches(void)
     nj_u4 word = 0;
     unsigned count = 0, i;
 
+#if NJ_JIT_MAX_BLOCK_INSNS >= 8 && NJ_JIT_MAX_EXITS >= 2
+    {
+        /* The same byte span first fits exactly in one window, then exceeds
+         * it when one iinc in the prefix is replaced by three nops. */
+        enum { TAIL = NJ_JIT_MAX_BLOCK_INSNS + 1 };
+        nj_u1 code[TAIL + 3] = {0x84, 0x00, 0x01};
+        nj_method m = method(code, sizeof(code), 1);
+        code[TAIL] = 0xa7;
+        code[TAIL + 1] = (nj_u1)((0u - TAIL) >> 8);
+        code[TAIL + 2] = (nj_u1)(0u - TAIL);
+        test_name = "resume in a loop that still fits one window";
+        CHECK(analyze_method(&m, 3, &block));
+        CHECK(block.next_pc == TAIL && block.nexits == 1);
+        memset(code, 0, 3);
+        test_name = "resume in a split loop of the same byte length";
+        CHECK(analyze_method(&m, 3, &block));
+#if NJ_JIT_RV32_CHAIN
+        CHECK(block.next_pc == sizeof(code) && block.nexits == 2);
+        CHECK(block.exits[1].pc_off == -3);
+#else
+        CHECK(block.next_pc == TAIL && block.nexits == 1);
+#endif
+    }
+#endif
+#if NJ_JIT_RV32_CHAIN && NJ_JIT_MAX_EXITS >= 2 && \
+    NJ_JIT_MAX_BLOCK_INSNS > 3 * (NJ_JIT_MAX_FAULTS + 1)
+    {
+        enum { END = 3 * (NJ_JIT_MAX_FAULTS + 1) };
+        nj_u1 code[END + 3];
+        nj_vm vm = {0};
+        nj_method m = method(code, sizeof(code), 1);
+        for (i = 0; i < END; i += 3) {
+            code[i] = 0x2a; code[i+1] = 0xbe; code[i+2] = 0x57;
+        }
+        code[END] = 0xa7; code[END+1] = 0xff; code[END+2] = (nj_u1)(0u - END);
+        test_name = "back edge split by guard capacity alone";
+        CHECK(nj_rv32_analyze(&vm, &m, END - 3, &block));
+        CHECK(block.nexits == 2 && block.exits[1].pc_off == 3 - END);
+    }
+#endif
+#if NJ_JIT_MAX_EXITS == 4 && NJ_JIT_MAX_BLOCK_INSNS >= 7
+    {
+        /* Three forward exits plus fallthrough fill the table. A new
+         * external back edge must not make this whole prefix cold. */
+        static const nj_u1 code[] = {
+            0x00,
+            0x03, 0x99, 0x00, 0x0e, /* ifeq 16 */
+            0x03, 0x99, 0x00, 0x0b, /* ifeq 17 */
+            0x03, 0x99, 0x00, 0x08, /* ifeq 18 */
+            0xa7, 0xff, 0xf3,       /* goto 0 */
+            0xb1, 0xb1, 0xb1
+        };
+        nj_method m = method(code, sizeof(code), 1);
+        nj_u1 bytes[NJ_JIT_MAX_CODE_BYTES];
+        test_name = "external back edge with full exit table";
+        CHECK(compile_method(&m, 1, bytes, sizeof(bytes), &block));
+        CHECK(block.next_pc == 13 && block.insns == 6 && block.nexits == 4);
+    }
+#endif
+
     /* if<cond>: a taken branch skips a two-bytecode then-block. */
     {
         static const unsigned ops[] = {0x99u, 0x9au, 0x9bu, 0x9cu, 0x9du, 0x9eu};
@@ -3592,6 +4044,14 @@ int main(int argc, char **argv)
     test_faults();
 #if EXECUTE_RV32 && NJ_ENABLE_ENGINE
     test_runtime_fault_abi();
+#if NJ_JIT_RV32_CHAIN_ACTIVE && NJ_JIT_CACHE_ENTRIES >= 2 && \
+    NJ_JIT_MAX_BLOCK_INSNS >= 8 && NJ_JIT_MAX_EXITS >= 2
+    test_runtime_chain(0);
+    test_runtime_chain(1);
+#if NJ_JIT_MAX_FAULTS >= 2
+    test_runtime_chain_faults();
+#endif
+#endif
 #endif
     test_fields_arrays();
     test_static_fields();

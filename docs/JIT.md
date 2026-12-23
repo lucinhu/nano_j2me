@@ -107,10 +107,11 @@ same window becomes an internal label; two paths may join only at the same
 operand depth, otherwise the whole block is declined. A forward target beyond
 the window ends the block through a dedicated exit that records the target PC
 and stack depth. A backward branch is compiled as a loop only when it targets
-the block entry with an empty operand stack. On x86-64 an unconditional backward
-`goto` targeting a PC before the block entry is instead recorded as an ordinary
-signed-offset exit; conditional backward branches and the other backends stop
-the window before the branch. Loop blocks keep a bytecode counter and check the
+the block entry with no net change to the operand depth. x86-64 can also
+record a backward `goto` to a PC before the entry as a signed-offset exit.
+RV32 with `NJ_JIT_RV32_CHAIN=1` does this for conditional and unconditional
+branches. Other unsupported back edges end the window before the branch.
+Loop blocks keep a bytecode counter and check the
 remaining scheduling budget before every iteration, so native execution always
 returns to the interpreter after at most `budget` bytecodes and cannot starve
 other threads or defer the bridge's deadline check.
@@ -152,6 +153,38 @@ floating-point arithmetic keep the ordinary emitter. If the register-mapped
 version exceeds the code or fixup budget, the compiler retries the same
 decoded block with the original strategy. Out-of-range branch displacements
 are rejected. The block ABI, VM code pool and per-VM metadata are unchanged.
+
+#### RV32 tail jumps across split loops
+
+`NJ_JIT_RV32_CHAIN=1` (default) lets a window that ends at the instruction
+or fault limit link its fallthrough to another compiled block. A window
+ending in a branch to an earlier window prefers the taken edge. The scanner
+checks that the whole loop would exceed an instruction or fault limit so
+resuming midway through a short loop keeps the original fast path. Each cache
+entry has one successor pointer. Internal loops retain their own back edge
+and register mapping. If the exit table is full the scanner keeps the old
+prefix. If the tail stub does not fit the emitter retries without it.
+
+The first observed exit to an already compiled, non-refused block in the
+same method installs a data pointer. The cache clears incoming pointers
+before freeing, reusing or refusing a target. Recycling the method's probe
+map leaves code entries and links intact. No published instruction is patched.
+An unsuccessful lookup returns to the ordinary interpreter probe.
+
+The runtime passes a temporary fourth argument in a3 to its generated code.
+Linkable sources preserve it in a6. The stub deducts actual progress, checks
+the successor's full window budget and both operand-stack bounds, then saves
+the successor entry, SP, remaining budget and hop count in the context.
+`jalr zero` preserves the original return address across every hop. A failed
+check uses the normal exit and leaves the context unchanged. On a guard
+fault the runtime restores the final block's PC and SP and charges all
+completed bytecodes. A zero-progress fault refuses only the final block.
+The standalone three-argument emitter and single-block APIs stay available.
+
+With statistics enabled, `linked_blocks` counts the subset of
+`executed_blocks` entered by tail jump. Rebuild clients of `nj_jit_get_stats`
+with the extended `nj_jit_stats` header. Detailed profiling disables native
+tail jumps so the C runtime sees every block for its histogram.
 
 ### ARM64 / AArch64
 
