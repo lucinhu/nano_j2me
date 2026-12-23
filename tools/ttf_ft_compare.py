@@ -25,7 +25,7 @@ Output, one line per glyph:
            cdx=<f> cdy=<f> bbx=<n> bby=<n>
 
     mae    mean absolute coverage difference over the union canvas (0..255)
-    ratio  my ink total / FreeType's ink total
+    ratio  my ink total / FreeType's area at 16x, scaled to the requested size
     mid    pixels with 0 < coverage < 255
     dv     distinct non-zero coverage values
     cdx    centroid x difference in pixels (mine - FreeType)
@@ -40,6 +40,12 @@ Pillow or the font is unavailable, which the test treats as "section skipped".
 import argparse
 import os
 import sys
+
+
+# nj_ttf integrates unhinted outlines. At small sizes FreeType can snap a
+# half-pixel stem to a full pixel. Measure area on a finer grid while keeping
+# the original hinted mask for all pixel and positioning comparisons.
+INK_SCALE = 16
 
 
 def read_pgm(path):
@@ -70,7 +76,7 @@ def read_pgm(path):
     return w, h, [px[y * w:(y + 1) * w] for y in range(h)]
 
 
-def compare(face, ft_asc, cp, px, asc, adv, w, h, rows):
+def compare(face, ink_face, cp, px, asc, adv, w, h, rows):
     ch = chr(cp)
     mask, off = face.getmask2(ch, mode="L")
     fw, fh = mask.size
@@ -82,14 +88,12 @@ def compare(face, ft_asc, cp, px, asc, adv, w, h, rows):
     # our mask, whose column 0 is pen_x and whose row 0 is `asc` above the
     # baseline.
     dx = off[0]
-    dy = off[1] + (asc - ft_asc)
+    dy = off[1] + (asc - face.getmetrics()[0])
 
     W = max(w, dx + fw) + 2
     H = max(h, dy + fh) + 2
 
     tot = 0
-    ink_a = 0
-    ink_b = 0
     mid = 0
     seen = {}
     sa = sb = 0.0
@@ -103,8 +107,6 @@ def compare(face, ft_asc, cp, px, asc, adv, w, h, rows):
             fx = x - dx
             vb = frows[fy][fx] if 0 <= fy < fh and 0 <= fx < fw else 0
             tot += abs(va - vb)
-            ink_a += va
-            ink_b += vb
             if va:
                 seen[va] = seen.get(va, 0) + 1
                 if 0 < va < 255:
@@ -126,7 +128,8 @@ def compare(face, ft_asc, cp, px, asc, adv, w, h, rows):
                 bbb[3] = y if bbb[3] is None else max(bbb[3], y)
 
     mae = tot / float(W * H)
-    ratio = (ink_a / float(ink_b)) if ink_b else 0.0
+    ink_ref = sum(ink_face.getmask(ch, mode="L")) / (INK_SCALE * INK_SCALE)
+    ratio = sa / ink_ref if ink_ref else 0.0
     if sa and sb:
         cdx = cax / sa - cbx / sb
         cdy = cay / sa - cby / sb
@@ -178,12 +181,13 @@ def main():
         path = ln[6]
         if px not in faces:
             try:
-                faces[px] = ImageFont.truetype(font, px)
+                faces[px] = (ImageFont.truetype(font, px),
+                             ImageFont.truetype(font, px * INK_SCALE))
             except Exception as exc:                      # pragma: no cover
                 print("SKIP FreeType cannot open %s at %dpx: %s"
                       % (font, px, exc))
                 return 3
-        face = faces[px]
+        face, ink_face = faces[px]
         try:
             cw, chh, rows = read_pgm(path)
         except Exception as exc:
@@ -193,7 +197,7 @@ def main():
             print("ERROR %s: manifest says %dx%d, PGM is %dx%d"
                   % (path, w, h, cw, chh))
             return 2
-        results.append(compare(face, face.getmetrics()[0], cp, px, asc, adv,
+        results.append(compare(face, ink_face, cp, px, asc, adv,
                                w, h, rows))
 
     if not results:

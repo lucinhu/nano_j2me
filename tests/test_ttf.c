@@ -30,13 +30,11 @@
  * must have pixels strictly between 0 and 255 and at least three distinct
  * coverage values.
  *
- * Sub-pixel features ('l' in the fixture is a stem exactly half a pixel wide
- * at 16 px, 's' a spike an eighth of a pixel wide) are compared structurally
- * but not by ink ratio: FreeType's default subpixel hinting grid-fits even
- * instruction-less fonts, so it reports a full pixel of ink for a half-pixel
- * stem, while nj_ttf.c integrates the exact area.  The fixture's ink totals
- * are asserted against their analytic areas instead - that is the stronger
- * check of the two.
+ * FreeType grid-fits even instruction-less fonts, while nj_ttf integrates
+ * unhinted outlines. The oracle measures ink area at 16 times the requested
+ * size and normalises it back to pixel units. Pixel placement and coverage
+ * errors still use the original size. The fixture also checks analytic
+ * areas, including the narrow spike that can disappear under hinting.
  *
  * Whitespace: a glyph with no outline (space, U+00A0) comes back as w = its
  * advance, h = 1, all rows zero.  A character the cmap does not map at all
@@ -1656,10 +1654,9 @@ static void test_freetype(const char *dir, const char *oracle,
         { 'q', PX16, 1 }, { 'q', PX32, 1 },
         { 'z', PX16, 1 }, { 'z', PX32, 1 },
         { 'O', PX16, 1 }, { 'O', PX32, 1 },
-        { 'l', PX32, 1 },
-        /* Sub-pixel at 16px: FreeType's subpixel hinting grid-fits the stem
-         * to a whole pixel, we integrate the exact area. */
-        { 'l', PX16, 0 },
+        /* The half-pixel stem at 16px catches a return to hinted ink totals. */
+        { 'l', PX16, 1 }, { 'l', PX32, 1 },
+        /* The spike tapers to zero. Its analytic area is checked separately. */
         { 's', PX16, 0 }, { 's', PX32, 0 },
         /* Composite: FreeType places scaled components differently. */
         { 'c', PX16, 0 }, { 'c', PX32, 0 }
