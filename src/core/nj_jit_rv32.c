@@ -97,8 +97,21 @@ typedef struct rv_pins {
 
 static const nj_u1 rv_pin_reg[RV_LOOP_REGS] = {5, 6, 16, 17, 31, RV_T4, RV_T5};
 
+/* Value identities only need to survive along a straight-line path. Zero
+ * denotes an untracked value. Pinned loops check frame-base overlap before
+ * entering, so a local write does not change any operand-stack identity. */
+typedef struct rv_values {
+    nj_u2 locals[2048 / RV_SLOT_BYTES];
+    nj_u2 stack[2 * NJ_JIT_MAX_BLOCK_INSNS];
+    nj_u2 next, nonnull, array, index;
+    unsigned lo, hi;
+    const nj_field *static_field;
+    nj_u2 static_value;
+} rv_values;
+
 typedef struct rv_writer {
     rv_pins pins;
+    rv_values values;
     nj_u1 *buf;
     nj_size used;
     nj_size capacity;
@@ -161,8 +174,7 @@ static int rv_at(rv_writer *w, unsigned reg, unsigned base, int offset)
     return c && c->memory && c->base == base && c->offset == offset;
 }
 
-/* A dynamic base (an object pointer in t0) may alias either ABI base and is
- * redefined freely, so any cached slot mapping is dropped. */
+/* A dynamic write may alias either ABI base. */
 static void rv_forget_memory(rv_writer *w)
 {
     unsigned i;
@@ -521,9 +533,6 @@ static void rv_load_mem(rv_writer *w, unsigned rd, unsigned funct3,
                         unsigned base, int offset)
 {
     rv_i(w, 0x03u, funct3, rd, base, offset);
-#if NJ_JIT_RV32_REG_CACHE
-    rv_forget_memory(w);
-#endif
 }
 
 static void rv_store_mem(rv_writer *w, unsigned funct3, unsigned rs,
@@ -567,17 +576,20 @@ static void rv_branch(rv_writer *w, unsigned funct3, unsigned rs1,
 
 static void rv_guard_zero(rv_writer *w, unsigned rs, unsigned fault)
 {
+    rv_flush_count(w);
     rv_branch(w, 0u, rs, RV_ZERO, RV_FIX_FAULT, fault);  /* beq rs, zero */
 }
 
 static void rv_guard_nonzero(rv_writer *w, unsigned rs, unsigned fault)
 {
+    rv_flush_count(w);
     rv_branch(w, 1u, rs, RV_ZERO, RV_FIX_FAULT, fault);  /* bne rs, zero */
 }
 
 static void rv_guard_geu(rv_writer *w, unsigned rs1, unsigned rs2,
                          unsigned fault)
 {
+    rv_flush_count(w);
     rv_branch(w, 7u, rs1, rs2, RV_FIX_FAULT, fault);     /* bgeu rs1, rs2 */
 }
 
@@ -936,6 +948,65 @@ static int rv_decode(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_bytecode *b)
 
 /* ---- emission -------------------------------------------------------- */
 
+static void rv_reset_values(rv_writer *w)
+{
+    if (w->pins.count) memset(&w->values, 0, sizeof(w->values));
+}
+
+static nj_u2 rv_stack_value(const rv_writer *w, int slot)
+{
+    if (!w->pins.count || slot < 0 ||
+        (unsigned)slot >= 2u * NJ_JIT_MAX_BLOCK_INSNS) return 0;
+    return w->values.stack[slot];
+}
+
+/* Track low-word copies to local and operand slots. Most operations produce
+ * a fresh identity. A dynamic write could alias the frame in a direct native
+ * invocation, so start over after it. No proof is carried across a join. */
+static void rv_track_values(rv_writer *w, const rv_bytecode *b, int depth)
+{
+    rv_values *v = &w->values;
+    unsigned op = b->op;
+    int at = depth - b->need, end = depth + b->change;
+    if (!w->pins.count) return;
+    if (op == 0xb3u || op == 0xb5u || op == 0x4fu ||
+        (op >= 0x54u && op <= 0x56u)) {
+        rv_reset_values(w);
+        return;
+    }
+    if (op >= 0x36u && op <= 0x3au) {
+        v->locals[b->local] = rv_stack_value(w, at);
+        if (b->need == 2) v->locals[b->local + 1u] = 0;
+    } else if (op == 0x84u) {
+        v->locals[b->local] = 0;
+    } else if (op >= 0x15u && op <= 0x19u && b->change == 1) {
+        nj_u2 *value = &v->locals[b->local];
+        if (!*value) *value = ++v->next;
+        v->stack[depth] = *value;
+        return;
+    } else if (op == 0x59u) {
+        v->stack[depth] = rv_stack_value(w, at);
+        return;
+    } else if (op == 0xb2u && b->change == 1) {
+        if (v->static_field != b->field) {
+            v->static_field = b->field;
+            v->static_value = ++v->next;
+        }
+        v->stack[depth] = v->static_value;
+        return;
+    }
+    for (; at < end; ++at) v->stack[at] = ++v->next;
+}
+
+static void rv_guard_receiver(rv_writer *w, unsigned reg, int slot,
+                              unsigned fault)
+{
+    nj_u2 value = rv_stack_value(w, slot / RV_SLOT_BYTES);
+    if (value && (value == w->values.nonnull || value == w->values.array)) return;
+    rv_guard_zero(w, reg, fault);
+    w->values.nonnull = value;
+}
+
 /* Guard before replacing a pinned receiver. Wide fields need the original
  * base for a second load, so keep it in scratch until both halves are read. */
 static void rv_field_load(rv_writer *w, const nj_field *f, int top,
@@ -948,7 +1019,7 @@ static void rv_field_load(rv_writer *w, const nj_field *f, int top,
         base = rv_input(w, RV_T0, RV_SP_ARG, slot);
         if (base != RV_T0) rd = base;
     }
-    rv_guard_zero(w, base, fault);
+    rv_guard_receiver(w, base, slot, fault);
     if (f->ptype == NJ_PT_BOOLEAN || f->ptype == NJ_PT_BYTE) f3 = 0u;
     else if (f->ptype == NJ_PT_CHAR) f3 = 5u;
     else if (f->ptype == NJ_PT_SHORT) f3 = 1u;
@@ -961,6 +1032,17 @@ static void rv_field_load(rv_writer *w, const nj_field *f, int top,
     }
 }
 
+static int rv_absolute_base(rv_writer *w, const void *pointer, int tail)
+{
+    nj_u4 address = (nj_u4)(uintptr_t)pointer;
+    int low = (int)(address & 0xfffu);
+    if (low >= 2048) low -= 4096;
+    if (!rv_imm12(low + tail)) low = 0;
+    /* Fold the signed low bits into the following load or store. */
+    rv_li(w, RV_T0, (nj_s4)(address - (nj_u4)low));
+    return low;
+}
+
 /* The interpreter runs <clinit> on the first static access, which the JIT
  * cannot do; a class that was not READY when this block was built gets a
  * run-time state check that faults back to the interpreter, which initialises
@@ -969,9 +1051,10 @@ static void rv_field_load(rv_writer *w, const nj_field *f, int top,
 static void rv_static_prepare(rv_writer *w, const rv_bytecode *b,
                               unsigned fault)
 {
+    int offset;
     if (!b->static_guard || !b->field || !b->field->owner) return;
-    rv_li(w, RV_T0, (nj_s4)(uintptr_t)b->field->owner);
-    rv_load_mem(w, RV_T1, 0u, RV_T0, (int)offsetof(nj_class, state));
+    offset = rv_absolute_base(w, &b->field->owner->state, 0);
+    rv_load_mem(w, RV_T1, 0u, RV_T0, offset);
     rv_addi(w, RV_T1, RV_T1, -(int)NJ_CLASS_READY);
     rv_guard_nonzero(w, RV_T1, fault);
 }
@@ -979,12 +1062,9 @@ static void rv_static_prepare(rv_writer *w, const rv_bytecode *b,
 /* Static slots live in vm->statics, which the block ABI does not pass in.  The
  * array is allocated once per VM and the code cache dies with that VM, so the
  * absolute address of the slot is a compile-time constant here. */
-static void rv_static_addr(rv_writer *w, nj_vm *vm, const nj_field *f)
+static int rv_static_addr(rv_writer *w, nj_vm *vm, const nj_field *f)
 {
-    rv_li(w, RV_T0, (nj_s4)(uintptr_t)&vm->statics[f->offset]);
-#if NJ_JIT_RV32_REG_CACHE
-    rv_forget_memory(w); /* t0 becomes a dynamic base */
-#endif
+    return rv_absolute_base(w, &vm->statics[f->offset], f->width == 2u ? 4 : 0);
 }
 
 /* Null, array-kind, length and element-kind guards shared by every array
@@ -993,25 +1073,42 @@ static void rv_static_addr(rv_writer *w, nj_vm *vm, const nj_field *f)
  * reference raises NPE before the index is even considered, and the element
  * kind covers booleans and bytes with one range check. */
 static void rv_array_addr(rv_writer *w, int array_slot, int index_slot,
-                          unsigned shift, int lo, int hi, unsigned fault)
+                          unsigned shift, unsigned lo, unsigned hi,
+                          int boolean_result, unsigned fault)
 {
+    rv_values *v = &w->values;
+    nj_u2 array = rv_stack_value(w, array_slot / RV_SLOT_BYTES);
+    nj_u2 subscript = rv_stack_value(w, index_slot / RV_SLOT_BYTES);
+    int same_array = array && array == v->array;
+    int same_type = same_array && lo == v->lo && hi == v->hi;
     unsigned base = rv_input(w, RV_T0, RV_SP_ARG, array_slot);
     unsigned index;
-    rv_guard_zero(w, base, fault);
+    rv_guard_receiver(w, base, array_slot, fault);
     index = rv_input(w, RV_T1, RV_SP_ARG, index_slot);
-    rv_load_mem(w, RV_T2, 0u, base, RV_OBJ_KIND);       /* lb kind */
-    rv_addi(w, RV_T2, RV_T2, -(int)NJ_OBJ_ARRAY);
-    rv_guard_nonzero(w, RV_T2, fault);
-    rv_load_mem(w, RV_T2, 2u, base, RV_OBJ_LENGTH);
-    rv_guard_geu(w, index, RV_T2, fault);
-    rv_load_mem(w, RV_T2, 5u, base, RV_OBJ_AFLAGS);
-    rv_addi(w, RV_T2, RV_T2, -lo);
-    if (lo == hi) {
+    if (!same_array) {
+        rv_load_mem(w, RV_T2, 0u, base, RV_OBJ_KIND);   /* lb kind */
+        rv_addi(w, RV_T2, RV_T2, -(int)NJ_OBJ_ARRAY);
         rv_guard_nonzero(w, RV_T2, fault);
-    } else {
-        rv_li(w, RV_T3, hi - lo + 1);
-        rv_guard_geu(w, RV_T2, RV_T3, fault);
     }
+    if (!same_array || !subscript || subscript != v->index) {
+        rv_load_mem(w, RV_T2, 2u, base, RV_OBJ_LENGTH);
+        rv_guard_geu(w, index, RV_T2, fault);
+    }
+    if (!same_type || boolean_result) {
+        rv_load_mem(w, RV_T2, 5u, base, RV_OBJ_AFLAGS);
+        rv_addi(w, RV_T2, RV_T2, -(int)lo);
+        if (!same_type) {
+            if (lo == hi) rv_guard_nonzero(w, RV_T2, fault);
+            else {
+                rv_li(w, RV_T3, (nj_s4)(hi - lo + 1u));
+                rv_guard_geu(w, RV_T2, RV_T3, fault);
+            }
+        }
+    }
+    v->array = array;
+    v->index = subscript;
+    v->lo = lo;
+    v->hi = hi;
     rv_load_mem(w, RV_T0, 2u, base, RV_OBJ_DATA);
     if (shift != 0u) {
         rv_i(w, 0x13u, 1u, RV_T1, index, (int)shift);
@@ -1137,32 +1234,32 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
     case 0x35: { /* saload */
         unsigned f3 = 2u;      /* lw */
         unsigned shift = 2u;
-        int lo = (int)NJ_ARRAY_T_INT, hi = lo;
+        unsigned lo = NJ_ARRAY_T_INT, hi = lo;
+        int slot = top - 16;
+        unsigned rd = rv_pinned(w, RV_SP_ARG, slot);
         switch (op) {
-        case 0x32: lo = hi = (int)NJ_ARRAY_T_REF; break;
-        case 0x33: lo = (int)NJ_ARRAY_T_BOOLEAN; hi = (int)NJ_ARRAY_T_BYTE;
+        case 0x32: lo = hi = NJ_ARRAY_T_REF; break;
+        case 0x33: lo = NJ_ARRAY_T_BOOLEAN; hi = NJ_ARRAY_T_BYTE;
                    f3 = 0u; shift = 0u; break;           /* lb */
-        case 0x34: lo = hi = (int)NJ_ARRAY_T_CHAR; f3 = 5u; shift = 1u; break;
-        case 0x35: lo = hi = (int)NJ_ARRAY_T_SHORT; f3 = 1u; shift = 1u; break;
+        case 0x34: lo = hi = NJ_ARRAY_T_CHAR; f3 = 5u; shift = 1u; break;
+        case 0x35: lo = hi = NJ_ARRAY_T_SHORT; f3 = 1u; shift = 1u; break;
         default: break;
         }
-        rv_array_addr(w, top - 16, top - RV_SLOT_BYTES, shift, lo, hi, fault);
+        rv_array_addr(w, slot, top - RV_SLOT_BYTES, shift, lo, hi, op == 0x33u, fault);
+        if (!rd) rd = op == 0x33u ? RV_T1 : RV_T2;
+        rv_load_mem(w, rd, f3, RV_T0, 0);
         if (op == 0x33u) {
             unsigned boolean_skip;
             /* The interpreter normalises boolean elements to 0/1, while byte
              * arrays expose the signed byte.  The aflags guard above left
              * RV_T2 = aflags - BOOLEAN, i.e. zero for a boolean array. */
-            rv_load_mem(w, RV_T1, f3, RV_T0, 0);              /* lb */
             boolean_skip = rv_emit_skip_nonzero(w, RV_T2);
-            rv_r(w, 0x33u, 0u, 3u, RV_T1, RV_ZERO, RV_T1);    /* sltu v,0 */
+            rv_r(w, 0x33u, 0u, 3u, rd, RV_ZERO, rd);  /* sltu v,0 */
             if (!w->failed) {
                 rv_patch_branch(w->buf, &w->fixups[boolean_skip], w->used);
             }
-            rv_store(w, RV_T1, RV_SP_ARG, top - 16);
-        } else {
-            rv_load_mem(w, RV_T2, f3, RV_T0, 0);
-            rv_store(w, RV_T2, RV_SP_ARG, top - 16);
         }
+        if (rd == RV_T1 || rd == RV_T2) rv_store(w, rd, RV_SP_ARG, slot);
         return;
     }
     case 0x4f: /* iastore */
@@ -1171,71 +1268,73 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
     case 0x56: { /* sastore: array, index, value (value on top) */
         unsigned f3 = 2u;      /* sw */
         unsigned shift = 2u;
-        int lo = (int)NJ_ARRAY_T_INT, hi = lo;
+        unsigned lo = NJ_ARRAY_T_INT, hi = lo;
         switch (op) {
-        case 0x54: lo = (int)NJ_ARRAY_T_BOOLEAN; hi = (int)NJ_ARRAY_T_BYTE;
+        case 0x54: lo = NJ_ARRAY_T_BOOLEAN; hi = NJ_ARRAY_T_BYTE;
                    f3 = 0u; shift = 0u; break;           /* sb */
-        case 0x55: lo = hi = (int)NJ_ARRAY_T_CHAR; f3 = 1u; shift = 1u; break;
-        case 0x56: lo = hi = (int)NJ_ARRAY_T_SHORT; f3 = 1u; shift = 1u; break;
+        case 0x55: lo = hi = NJ_ARRAY_T_CHAR; f3 = 1u; shift = 1u; break;
+        case 0x56: lo = hi = NJ_ARRAY_T_SHORT; f3 = 1u; shift = 1u; break;
         default: break;
         }
-        rv_array_addr(w, top - 24, top - 16, shift, lo, hi, fault);
+        rv_array_addr(w, top - 24, top - 16, shift, lo, hi, 0, fault);
         rhs = rv_input(w, RV_T2, RV_SP_ARG, top - RV_SLOT_BYTES);
         rv_store_mem(w, f3, rhs, RV_T0, 0);
         return;
     }
     case 0xbe: { /* arraylength */
         lhs = rv_input(w, RV_T0, RV_SP_ARG, top - RV_SLOT_BYTES);
-        rv_guard_zero(w, lhs, fault);
+        rv_guard_receiver(w, lhs, top - RV_SLOT_BYTES, fault);
         rv_load_mem(w, lhs == RV_T0 ? RV_T1 : lhs, 2u, lhs, RV_OBJ_LENGTH);
         if (lhs == RV_T0) rv_store(w, RV_T1, RV_SP_ARG, top - RV_SLOT_BYTES);
         return;
     }
     case 0xb2: { /* getstatic -> value */
         const nj_field *f = b->field;
+        int offset;
         if (!f || !vm) {
             w->failed = 1;
             return;
         }
         rv_static_prepare(w, b, fault);
-        rv_static_addr(w, vm, f);
+        offset = rv_static_addr(w, vm, f);
         if (f->width == 2u) {
-            rv_load_mem(w, RV_T1, 2u, RV_T0, 0);            /* low word  */
+            rv_load_mem(w, RV_T1, 2u, RV_T0, offset);
             rv_store(w, RV_T1, RV_SP_ARG, top);
-            rv_load_mem(w, RV_T1, 2u, RV_T0, 4);            /* high word */
+            rv_load_mem(w, RV_T1, 2u, RV_T0, offset + 4);
             rv_store(w, RV_T1, RV_SP_ARG, top + 4);
             rv_store(w, RV_ZERO, RV_SP_ARG, top + RV_SLOT_BYTES);
         } else {
             unsigned f3 = 2u; /* lw */
+            unsigned rd = rv_pinned(w, RV_SP_ARG, top);
             if (f->ptype == NJ_PT_BOOLEAN || f->ptype == NJ_PT_BYTE) f3 = 0u;
             else if (f->ptype == NJ_PT_CHAR) f3 = 5u;
             else if (f->ptype == NJ_PT_SHORT) f3 = 1u;
-            rv_load_mem(w, RV_T1, f3, RV_T0, 0);
-            rv_store(w, RV_T1, RV_SP_ARG, top);
+            rv_load_mem(w, rd ? rd : RV_T1, f3, RV_T0, offset);
+            if (!rd) rv_store(w, RV_T1, RV_SP_ARG, top);
         }
         return;
     }
     case 0xb3: { /* putstatic */
         const nj_field *f = b->field;
-        int value_slot;
+        int value_slot, offset;
         if (!f || !vm) {
             w->failed = 1;
             return;
         }
         value_slot = top - (int)f->width * RV_SLOT_BYTES;
         rv_static_prepare(w, b, fault);
-        rv_static_addr(w, vm, f);
+        offset = rv_static_addr(w, vm, f);
         if (f->width == 2u) {
             rv_load(w, RV_T1, RV_SP_ARG, value_slot);
-            rv_store_mem(w, 2u, RV_T1, RV_T0, 0);
+            rv_store_mem(w, 2u, RV_T1, RV_T0, offset);
             rv_load(w, RV_T1, RV_SP_ARG, value_slot + 4);
-            rv_store_mem(w, 2u, RV_T1, RV_T0, 4);
+            rv_store_mem(w, 2u, RV_T1, RV_T0, offset + 4);
         } else {
             unsigned f3 = 2u; /* sw */
             if (f->ptype == NJ_PT_BOOLEAN || f->ptype == NJ_PT_BYTE) f3 = 0u;
             else if (f->ptype == NJ_PT_CHAR || f->ptype == NJ_PT_SHORT) f3 = 1u;
             rv_load(w, RV_T1, RV_SP_ARG, value_slot);
-            rv_store_mem(w, f3, RV_T1, RV_T0, 0);
+            rv_store_mem(w, f3, RV_T1, RV_T0, offset);
         }
         return;
     }
@@ -1259,7 +1358,7 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
         value_slot = top - (int)f->width * RV_SLOT_BYTES;
         receiver_slot = value_slot - RV_SLOT_BYTES;
         lhs = rv_input(w, RV_T0, RV_SP_ARG, receiver_slot);
-        rv_guard_zero(w, lhs, fault);
+        rv_guard_receiver(w, lhs, receiver_slot, fault);
         if (f->width == 2u) {
             rhs = rv_input(w, RV_T1, RV_SP_ARG, value_slot);
             rv_store_mem(w, 2u, rhs, lhs, (int)f->offset);
@@ -1808,9 +1907,11 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
             /* completed <= budget - window size admits one whole window. */
             rv_branch(w, 6u, RV_A2, RV_A3, RV_FIX_EXIT, s->budget_exit);
             rv_forget_values(w);
+            rv_reset_values(w);
         } else if (s->label[i]) {
             label_at[i] = w->used;
             rv_forget_values(w);
+            rv_reset_values(w);
         }
         if (s->ins[i].branch != 0) {
             if (w->counter) ++w->pending; /* the branch itself completes */
@@ -1819,8 +1920,8 @@ static int rv_emit_block(nj_vm *vm, rv_writer *w, const rv_scan *s,
         } else {
             unsigned fault = s->fault_of[i] == RV_NO_FAULT ?
                              0u : (unsigned)s->fault_of[i];
-            if (s->ins[i].guarding) rv_flush_count(w);
             rv_emit(vm, w, &s->ins[i], s->delta[i], fault);
+            rv_track_values(w, &s->ins[i], s->delta[i]);
             if (w->counter) ++w->pending;
         }
         if (w->failed) return 0;

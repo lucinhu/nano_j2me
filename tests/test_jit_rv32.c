@@ -3922,6 +3922,92 @@ static void test_loops(void)
 #endif
 }
 
+static void test_loop_guard_reuse(void)
+{
+#if NJ_JIT_MAX_EXITS >= 2 && NJ_JIT_MAX_FAULTS >= 2 && NJ_JIT_MAX_BLOCK_INSNS >= 11
+    static const nj_u1 changed_index[] = {
+        0x2d, 0x1a, 0x2e, 0x3d,       /* Read array[i]. */
+        0x84, 0, 1,                   /* Change i before the next read. */
+        0x2d, 0x1a, 0x2e, 0x3d,
+        0xa7, 0xff, 0xf5, 0xac
+    };
+    static const nj_u1 skipped_guard[] = {
+        0x1c, 0x99, 0, 7,             /* Jump to the second read if local 2 == 0. */
+        0x2d, 0x1a, 0x2e, 0x3d,
+        0x2d, 0x1a, 0x2e, 0x3d,
+        0xa7, 0xff, 0xf4, 0xac
+    };
+    static const struct {
+        const char *name;
+        const nj_u1 *code;
+        size_t length;
+        int index;
+        unsigned completed, fault_pc;
+    } cases[] = {
+        {"array guard checks a changed index", changed_index, sizeof(changed_index),
+         ARRAY_LEN - 1, 7, 9},
+        {"array guard at a join after the first read was skipped", skipped_guard,
+         sizeof(skipped_guard), ARRAY_LEN, 4, 10}
+    };
+    array_fixture ax;
+    size_t i;
+
+    array_fixture_init(&ax, NJ_OBJ_ARRAY, NJ_ARRAY_T_INT);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        nj_jit_block block;
+        test_frame initial, expected;
+        unsigned count;
+        nj_u4 word;
+        init_frame(&initial);
+        initial.locals[0].i = cases[i].index;
+        initial.locals[2].i = 0;
+        initial.locals[3].r = (nj_ref)&ax.arr;
+        jit_vm = &ax.vm;
+        word = loop_run(cases[i].name, cases[i].code, cases[i].length, 4, &initial,
+                        NULL, ax.ints, ARRAY_LEN, NULL, 0, 100, &block, &expected, &count);
+        jit_vm = NULL;
+        CHECK(block.loop && block.nfaults == 2);
+        CHECK(block.faults[1].pc_off == cases[i].fault_pc && block.faults[1].sp_delta == 2);
+        CHECK(count == cases[i].completed);
+#if EXECUTE_RV32
+        CHECK(result_is_fault(word) && result_fault_index(word) == 1);
+        CHECK(result_completed(word) == cases[i].completed);
+#else
+        (void)word;
+#endif
+    }
+
+#if EXECUTE_RV32 && NJ_JIT_MAX_FAULTS >= 3 && NJ_JIT_MAX_BLOCK_INSNS >= 13
+    {
+        static const nj_u1 code[] = {
+            0x2d, 0x03, 0x2e, 0x3d,       /* Read array[0]. */
+            0x2d, 0x03, 0x03, 0x4f,       /* Store zero through an aliased payload. */
+            0x2d, 0x03, 0x2e, 0x3d,
+            0xa7, 0xff, 0xf4, 0xac
+        };
+        nj_u1 generated[NJ_JIT_MAX_CODE_BYTES];
+        nj_method m = method(code, sizeof(code), 4);
+        nj_jit_block block;
+        test_frame actual;
+        nj_u4 result;
+        test_name = "array guard checks header after an aliased store";
+        ax.arr.u.bytes = (nj_u1 *)&ax.arr.length;
+        init_frame(&actual);
+        actual.locals[3].r = (nj_ref)&ax.arr;
+        jit_vm = &ax.vm;
+        CHECK(compile_checked(&m, 0, generated, sizeof(generated), &block));
+        jit_vm = NULL;
+        CHECK(block.loop && block.nfaults == 3);
+        result = invoke(generated, block.size, &actual.stack[BASE], actual.locals, 100);
+        CHECK(result_is_fault(result) && result_completed(result) == 10);
+        CHECK(result_fault_index(result) == 2 && block.faults[2].pc_off == 10);
+        CHECK(ax.arr.length == 0 && actual.locals[2].i == ARRAY_LEN);
+        CHECK(actual.stack[BASE].r == (nj_ref)&ax.arr && actual.stack[BASE + 1].i == 0);
+    }
+#endif
+#endif
+}
+
 static void test_loop_frame_materialization(void)
 {
 #if NJ_JIT_MAX_EXITS >= 2 && NJ_JIT_MAX_BLOCK_INSNS >= 27
@@ -4061,6 +4147,7 @@ int main(int argc, char **argv)
     test_rounding();
     test_branches();
     test_loops();
+    test_loop_guard_reuse();
     test_loop_frame_materialization();
     test_numeric_constants(); test_analysis(); test_write_through(); test_constant_chain();
     test_name = "extension coverage";
