@@ -495,6 +495,15 @@
 #  error "NJ_PARALLEL_SPLIT_PERMILLE must be between 1 and 999"
 #endif
 
+/* For individual large triangles, target this share of visible pixels on
+ * the caller. Zero keeps the row split above. Batches must share one cut. */
+#ifndef NJ_M3G_AREA_SPLIT_PERMILLE
+#  define NJ_M3G_AREA_SPLIT_PERMILLE 0
+#endif
+#if NJ_M3G_AREA_SPLIT_PERMILLE < 0 || NJ_M3G_AREA_SPLIT_PERMILLE > 999
+#  error "NJ_M3G_AREA_SPLIT_PERMILLE must be between 0 and 999"
+#endif
+
 /*
  * Present a full-screen Canvas through its own HD mirror.
  *

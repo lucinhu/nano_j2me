@@ -3,6 +3,7 @@
 #include "../src/midp/m3g/pixels.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
@@ -24,7 +25,7 @@ static nj_u4 blend(nj_u4 src, nj_u4 dst)
 
 static int coord(float s, int n, int *weight)
 {
-    float x = (s < 0 ? 0 : s > 1 ? 1 : s) * (float)n - .5f;
+    float x = (!(s > 0) ? 0 : s > 1 ? 1 : s) * (float)n - .5f;
     int i = (int)x;
     int f = (int)((x - (float)i)*256.0f + .5f);
     *weight = f < 0 ? 0 : f > 256 ? 256 : f;
@@ -45,6 +46,30 @@ static nj_u4 linear(const nj_u1 *tex, int w, int h, float s, float t)
         result |= (nj_u4)(c >> 16) << shifts[i];
     }
     return result;
+}
+
+/* Probe both axes independently. NaNs and positive overflow saturate to
+ * the same RV32F integer, but sample opposite sides of an image. */
+static int check_linear_extremes(const nj_u1 *pixels)
+{
+    const float probes[] = {
+        -NAN, NAN, -INFINITY, INFINITY, -FLT_MAX, FLT_MAX,
+        -0.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 0x1p24f,
+    };
+    for (int w = 1; w <= 3; ++w)
+        for (int h = 1; h <= 3; ++h)
+            for (int offset = 0; offset < 4; ++offset)
+                for (unsigned x = 0; x < sizeof(probes) / sizeof(probes[0]); ++x)
+                    for (unsigned y = 0; y < sizeof(probes) / sizeof(probes[0]); ++y) {
+                        float s = probes[x], t = probes[y];
+                        const nj_u1 *texture = pixels + offset;
+                        if (sw_linear_rgba(texture, w, h, s, t) != linear(texture, w, h, s, t)) {
+                            fprintf(stderr, "extreme RGBA sample %dx%d offset=%d at %a, %a\n",
+                                    w, h, offset, s, t);
+                            return 0;
+                        }
+                    }
+    return 1;
 }
 
 /* Coordinates can come from a perspective divide close to the eye plane.
@@ -97,6 +122,7 @@ int main(void)
     if (!check_repeat()) return 8;
     nj_u1 pixels[64*64*4 + 4];
     for (unsigned i = 0; i < sizeof(pixels); ++i) pixels[i] = (nj_u1)(rnd() >> 24);
+    if (!check_linear_extremes(pixels)) return 9;
     /* At the largest supported coordinate the float still has enough
      * precision for the Q8 rounding bias. Include
      * both neighbours of texel centres and half-weight boundaries. */

@@ -118,8 +118,17 @@ static inline int sw_repeat_pow2_coord(float s, int size)
 static inline nj_u4 sw_clamp_q8(float s, int size)
 {
     float x = s * (float)size - 0.5f;
+    nj_u4 last = (nj_u4)(size - 1) << 8;
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    /* NaN and positive overflow both saturate to UINT32_MAX. Distinguish
+     * them only on that path: NaN samples the first texel, overflow the last. */
+    nj_u4 q = sw_tex_coord(x * 256.0f + 0.5f, UINT32_MAX);
+    if (__builtin_expect(q == UINT32_MAX, 0) && x != x) return 0;
+    return q < last ? q : last;
+#else
     if (x != x) return 0;
-    return sw_tex_coord(x * 256.0f + 0.5f, (nj_u4)(size - 1) << 8);
+    return sw_tex_coord(x * 256.0f + 0.5f, last);
+#endif
 }
 
 /* RGBA bytes in memory, ARGB word at the call site. */

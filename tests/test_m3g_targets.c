@@ -533,6 +533,49 @@ static void cases(int format)
         CHECK((depth(&t)[160 * W + 60] != 0) == (mode & 1));
         CHECK((depth(&t)[160 * W + 180] != 0) == (mode == 1));
     }
+    /* A horizontal span can reuse one texture row only while both
+     * perspective accumulators are invariant. Tilt the same quad across
+     * X for the second draw, and compare both with the ARGB renderer. */
+    if (format == NJ_PIXFMT_RGB565) {
+        static const nj_u1 rgba[16] = {255,0,0,255, 0,255,0,255,
+                                       0,0,255,255, 255,255,0,255};
+        target *both[2] = {&t, &r};
+        for (int i = 0; i < 2; ++i) {
+            target *c = both[i];
+            nj_value a[4];
+            nj_ref img = nj_root(c->vm, nj_object_new(c->vm, C("Image2D")));
+            nj_ref data = nj_root(c->vm, nj_array_new(c->vm, "B", sizeof(rgba)));
+            CHECK(img && data);
+            nj_root(c->vm, c->image);
+            memcpy(nj_array_data(data), rgba, sizeof(rgba));
+            a[0].i = 100; a[1].i = a[2].i = 2; a[3].r = data;
+            CHECK(nj_call_special(c->vm, img, C("Image2D"), "<init>", "(III[B)V", a, NULL) == NJ_OK);
+            a[0].r = img;
+            call(c, c->tex, C("Texture2D"), "setImage", "(L" C("Image2D") ";)V", a);
+        }
+        for (int tilt = 0; tilt < 2; ++tilt) {
+            for (int i = 0; i < 2; ++i) {
+                target *c = both[i];
+                geometry(c, -4, 4);
+                if (tilt) {
+                    nj_s2 *p = (nj_s2 *)nj_array_data(c->positions);
+                    p[5] = p[11] = -6;
+                }
+                fill(c, background);
+                clear(c);
+                render(c);
+            }
+            compare(&t, &r);
+            CHECK(pixel(&t, 60, 80) != pixel(&t, 60, 240));
+            CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
+        }
+        for (int i = 0; i < 2; ++i) {
+            target *c = both[i];
+            nj_value a;
+            a.r = c->image;
+            call(c, c->tex, C("Texture2D"), "setImage", "(L" C("Image2D") ";)V", &a);
+        }
+    }
     /* Flat nearest spans also handle tint, replace/decal, mixed wrap axes,
      * alpha rejection, destination alpha and all compositing modes. Use one
      * triangle over a quantized destination so RGB565 rounding is independent

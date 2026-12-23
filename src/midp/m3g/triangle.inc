@@ -387,11 +387,9 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
              sw->wrap_s != 240 && sw->wrap_t != 240 && !sw->fog &&
              sw->blend == 64 && dtest && (!sw->tex_no_alpha || (flat >> 24) == 255u)) {
         shade = sw_span_repeat565_general;
-#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
         if ((sw->tex_w & (sw->tex_w - 1)) == 0 &&
             (sw->tex_h & (sw->tex_h - 1)) == 0)
             shade = sw_span_repeat565_pow2;
-#endif
     } else if (flat_tex565) shade = sw_span_flat_tex565;
     else if (flat_texargb) shade = sw_span_flat_texargb;
     else if (gouraud_texargb) shade = sw_span_gouraud_texargb;
@@ -578,7 +576,7 @@ typedef struct {
     const float *xy, *inv, *st;
     const double *depth;
     const nj_u4 *rgb, *rgb2;
-    int has_tex, twosided;
+    int has_tex, twosided, cut;
     nj_u4 drawn[2];
 } m3g_triangle_job;
 
@@ -586,7 +584,7 @@ static void sw_triangle_work(void *context, nj_u4 part)
 {
     m3g_triangle_job *job = (m3g_triangle_job *)context;
     job->drawn[part] = sw_tri_band(job->sw, job->xy, job->inv, job->depth,
-        job->st, job->has_tex, job->rgb, job->rgb2, job->twosided, (int)part, -1);
+        job->st, job->has_tex, job->rgb, job->rgb2, job->twosided, (int)part, job->cut);
 }
 
 /* An embedder may expose aliased image storage. Feedback sampling is not
@@ -669,6 +667,41 @@ static int sw_tri_accel(nj_vm *vm, m3g_sw *sw, const float xy[6], const float in
 static inline float sw_coord_min(float a, float b) { return a < b ? a : b; }
 static inline float sw_coord_max(float a, float b) { return a > b ? a : b; }
 
+#if NJ_M3G_AREA_SPLIT_PERMILLE
+/* Estimate visible work once on the submitting core. Midpoint sampling
+ * integrates each straight-sided strip exactly until an edge hits a clip
+ * plane or vertex. A bad estimate changes only who owns a row. */
+static int sw_area_cut(const float xy[6], float lx, float hx, float ly, float hy)
+{
+    enum { strips = 12 };
+    float width[strips], total = 0.0f, step = (hy - ly) / strips;
+    const float *a = xy, *b = xy + 2, *c = xy + 4, *tmp;
+    if (a[1] > b[1]) { tmp = a; a = b; b = tmp; }
+    if (b[1] > c[1]) { tmp = b; b = c; c = tmp; }
+    if (a[1] > b[1]) { tmp = a; a = b; b = tmp; }
+    for (int i = 0; i < strips; ++i) {
+        float y = ly + (i + 0.5f) * step;
+        const float *p = y < b[1] ? a : b, *q = y < b[1] ? b : c;
+        if (q[1] <= p[1]) return -1;
+        float x0 = a[0] + (c[0] - a[0]) * ((y - a[1]) / (c[1] - a[1]));
+        float x1 = p[0] + (q[0] - p[0]) * ((y - p[1]) / (q[1] - p[1]));
+        x0 = sw_coord_max(lx, sw_coord_min(hx, x0));
+        x1 = sw_coord_max(lx, sw_coord_min(hx, x1));
+        width[i] = fabsf(x1 - x0);
+        total += width[i];
+    }
+    float left = total * (NJ_M3G_AREA_SPLIT_PERMILLE / 1000.0f);
+    for (int i = 0; i < strips; ++i) {
+        if (left > 0.0f && left <= width[i]) {
+            float cut = ly + step * (i + left / width[i]) + 0.5f;
+            return cut >= 0.0f && cut < (float)INT32_MAX ? (int)cut : -1;
+        }
+        left -= width[i];
+    }
+    return -1;
+}
+#endif
+
 static nj_u4 sw_tri(nj_vm *vm, m3g_sw *sw, const float xy[6], const float inv[3],
                     const double depth[3], const float st[6], int has_tex,
                     const nj_u4 rgb[3], const nj_u4 rgb2[3], int twosided)
@@ -691,7 +724,10 @@ static nj_u4 sw_tri(nj_vm *vm, m3g_sw *sw, const float xy[6], const float inv[3]
             float hy = sw_coord_min((float)(sw->vy+sw->vh), sw_coord_max(xy[1], sw_coord_max(xy[3], xy[5])));
             if (hy-ly >= 16.0f && (hx-lx)*(hy-ly) >= 8192.0f) {
                 m3g_triangle_job job = {sw, xy, inv, st, depth, rgb, rgb2,
-                                       has_tex, twosided, {0u, 0u}};
+                                       has_tex, twosided, -1, {0u, 0u}};
+#if NJ_M3G_AREA_SPLIT_PERMILLE
+                job.cut = sw_area_cut(xy, lx, hx, ly, hy);
+#endif
                 vm->port->parallel_for(vm->port->ud, sw_triangle_work, &job, 2u);
                 return job.drawn[0] | job.drawn[1];
             }

@@ -95,7 +95,7 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((always_inline))
 #endif
-static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2)
+static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2, int fixed_row)
 {
     const m3g_sw *sw = p->sw;
     const nj_u1 *tex = sw->tex;
@@ -111,13 +111,17 @@ static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2)
     nj_u4 drawn = 0;
     int count = p->xr - p->xl + 1;
 
+    if (fixed_row) {
+        int row = h == 1 ? 0 : sw_repeat_pow2_coord(t / g, h);
+        tex += (nj_size)row * w * 4u;
+    }
     for (int i = 0; i < count; ++i, dst += 2,
          g += dg, s += ds, t += dt) {
         nj_s4 key = constant ? depth : m3g_z_next(&zi, i);
         if (key <= 0 || key < z[i]) continue;
-        float u = s / g, v = t / g;
+        float u = s / g;
         int x = pow2 ? sw_repeat_pow2_coord(u, w) : sw_repeat_coord(u, w);
-        int y = pow2 ? sw_repeat_pow2_coord(v, h) : sw_repeat_coord(v, h);
+        int y = fixed_row ? 0 : pow2 ? sw_repeat_pow2_coord(t / g, h) : sw_repeat_coord(t / g, h);
         const nj_u1 *rgba = tex + ((nj_size)y * w + x) * 4u;
         nj_u4 a = rgba[3];
         if ((int)a < threshold) continue;
@@ -142,15 +146,19 @@ static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2)
 
 static nj_u4 sw_span_repeat565_general(const m3g_span *p)
 {
-    return sw_span_repeat565(p, 0);
+    return sw_span_repeat565(p, 0, 0);
 }
 
-#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
 static nj_u4 sw_span_repeat565_pow2(const m3g_span *p)
 {
-    return sw_span_repeat565(p, 1);
+    /* With an unchanged first addition, the same binary32 recurrence
+     * repeats for the entire span. Test the actual sums: fused setup can
+     * leave a tiny residual derivative even on horizontal geometry. */
+    if (p->sw->tex_h == 1 ||
+        (p->pg + p->dxg == p->pg && p->pk + p->dxk == p->pk))
+        return sw_span_repeat565(p, 1, 1);
+    return sw_span_repeat565(p, 1, 0);
 }
-#endif
 
 static nj_u4 sw_span_flat_tex565(const m3g_span *p)
 {
