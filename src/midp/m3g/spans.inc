@@ -92,7 +92,10 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
 /* Nearest RGBA, REPLACE, wrapping on both axes. Keep the two IEEE
  * divisions: a shared reciprocal changes which tile owns a seam. The
  * alpha test must reject a fragment before it can update depth. */
-static nj_u4 sw_span_repeat565(const m3g_span *p)
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2)
 {
     const m3g_sw *sw = p->sw;
     const nj_u1 *tex = sw->tex;
@@ -112,8 +115,9 @@ static nj_u4 sw_span_repeat565(const m3g_span *p)
          g += dg, s += ds, t += dt) {
         nj_s4 key = constant ? depth : m3g_z_next(&zi, i);
         if (key <= 0 || key < z[i]) continue;
-        int x = sw_repeat_coord(s / g, w);
-        int y = sw_repeat_coord(t / g, h);
+        float u = s / g, v = t / g;
+        int x = pow2 ? sw_repeat_pow2_coord(u, w) : sw_repeat_coord(u, w);
+        int y = pow2 ? sw_repeat_pow2_coord(v, h) : sw_repeat_coord(v, h);
         const nj_u1 *rgba = tex + ((nj_size)y * w + x) * 4u;
         nj_u4 a = rgba[3];
         if ((int)a < threshold) continue;
@@ -135,6 +139,18 @@ static nj_u4 sw_span_repeat565(const m3g_span *p)
     }
     return drawn;
 }
+
+static nj_u4 sw_span_repeat565_general(const m3g_span *p)
+{
+    return sw_span_repeat565(p, 0);
+}
+
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+static nj_u4 sw_span_repeat565_pow2(const m3g_span *p)
+{
+    return sw_span_repeat565(p, 1);
+}
+#endif
 
 static nj_u4 sw_span_flat_tex565(const m3g_span *p)
 {

@@ -2,6 +2,7 @@
 #define NJ_M3G_PIXELS_H
 
 #include "nj2me/nj_types.h"
+#include <string.h>
 
 /* For 0 <= n <= 255*255+127, floor(n/255) = ((n+1)*257)>>16.
  * RV32 GCC otherwise emits a hardware division for every channel. */
@@ -57,24 +58,28 @@ static inline int sw_nearest_coord(float s, int size)
 static inline float sw_repeat_unit(float s)
 {
 #if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
-    /* The F extension can round down directly. Clamp infinities and NaNs
-     * to integral tile boundaries before converting. fmin.s/fmax.s return
-     * the numeric operand when exactly one operand is NaN. */
+    /* Binary32 values in [0, 1) already belong to the first tile. Values
+     * with magnitude >= 2^23, including infinities and NaNs, sample the
+     * tile origin. The left shift drops the sign bit for the latter test. */
+    nj_u4 bits;
     nj_s4 tile;
-    float bounded, f;
-    __asm__("fmin.s %0, %1, %2" : "=f"(bounded) : "f"(s), "f"(8388608.f));
-    __asm__("fmax.s %0, %1, %2" : "=f"(bounded) : "f"(bounded), "f"(-8388608.f));
-    __asm__("fcvt.w.s %0, %1, rdn" : "=r"(tile) : "f"(bounded));
-    f = bounded - (float)tile;
+    memcpy(&bits, &s, sizeof(bits));
+    if (bits < 0x3f800000u) return s;
+    if ((bits << 1) >= (0x4b000000u << 1)) return 0.f;
+    __asm__("fcvt.w.s %0, %1, rdn" : "=r"(tile) : "f"(s));
+    float f = s - (float)tile;
+    /* Subtracting near the end of a negative tile can round to one. */
+    __asm__("fmin.s %0, %1, %2" : "=f"(f) : "f"(f), "f"(0x1.fffffep-1f));
+    return f;
 #else
     if (s >= 0.f && s < 1.f) return s;
     if (!(s > -8388608.f && s < 8388608.f)) return 0.f;
     float f = s - (float)(nj_s4)s;
     if (f < 0.f) f += 1.f;
-#endif
     /* A tiny negative fraction may round to exactly one. Keep the
      * last texel even on large textures, where 0.999 skips columns. */
     return f < 1.f ? f : 0x1.fffffep-1f;
+#endif
 }
 
 static inline float sw_clamp_unit(float s)
@@ -87,6 +92,24 @@ static inline int sw_repeat_coord(float s, int size)
     /* A normalized fraction is strictly below one. With positive int
      * texture dimensions the product rounds below the upper edge. */
     return (int)(sw_repeat_unit(s) * (float)size);
+}
+
+/* For a power-of-two size and nonnegative binary32 s, scaling is exact
+ * and discarding the tile number is equivalent to masking the texel index.
+ * Negative s still needs the rounded fractional part: close to a seam it
+ * can round up to the next texel before scaling. */
+static inline int sw_repeat_pow2_coord(float s, int size)
+{
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    nj_u4 index;
+    float scaled = s * (float)size;
+    __asm__("fcvt.wu.s %0, %1, rtz" : "=r"(index) : "f"(scaled));
+    /* Large textures can saturate the scaled index even when the original
+     * coordinate retains a fraction. Use the fractional path on overflow. */
+    if (index != UINT32_MAX && (index != 0u || !(s < 0.f)))
+        return (int)(index & ((nj_u4)size - 1u));
+#endif
+    return sw_repeat_coord(s, size);
 }
 
 /* Rounded Q8 coordinate relative to the first texel centre. A weight of

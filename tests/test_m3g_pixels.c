@@ -54,16 +54,21 @@ static int check_repeat(void)
     const float probes[] = {
         0.f, 1.f, -1.f, 0.375f, -0.125f, 7.125f, -7.125f,
         -0x1p-32f, 0x1.fffffep-1f, -0x1.fffffep-1f,
+        -0x1.000002p-8f, 131072.5f, 4194304.5f,
         8388607.5f, -8388607.5f, 8388608.f, -8388608.f,
         1e24f, -1e24f, INFINITY, -INFINITY, NAN
     };
     const int sizes[] = {1, 3, 31, 32, 256, 1024, 4096, 32768};
     for (unsigned i = 0; i < sizeof(probes)/sizeof(probes[0]); ++i) {
         double s = probes[i];
-        double f = isfinite(s) ? s - floor(s) : 0.0;
+        float f = isfinite(s) ? (float)(s - floor(s)) : 0.0f;
+        if (f >= 1.f) f = 0x1.fffffep-1f;
         for (unsigned j = 0; j < sizeof(sizes)/sizeof(sizes[0]); ++j) {
             int n = sizes[j];
-            if (sw_repeat_coord(probes[i], n) != (int)(f*n)) return 0;
+            int expected = (int)(f * (float)n);
+            if (sw_repeat_coord(probes[i], n) != expected) return 0;
+            if ((n & (n - 1)) == 0 && sw_repeat_pow2_coord(probes[i], n) != expected)
+                return 0;
         }
     }
     /* Compare the RV32F floor conversion with the portable definition.
@@ -73,12 +78,15 @@ static int check_repeat(void)
     for (unsigned i = 0; i < 200000u; ++i) {
         float s, fraction;
         int size = (int)(i % 32768u) + 1;
+        int pow2_size = 1 << (i % 16u);
         seed = seed * 1664525u + 1013904223u;
         memcpy(&s, &seed, sizeof(s));
         fraction = isfinite(s) ? s - floorf(s) : 0.f;
         if (fraction >= 1.f) fraction = 0x1.fffffep-1f;
         if (sw_repeat_unit(s) != fraction ||
-            sw_repeat_coord(s, size) != (int)(fraction * (float)size)) return 0;
+            sw_repeat_coord(s, size) != (int)(fraction * (float)size) ||
+            sw_repeat_pow2_coord(s, pow2_size) != (int)(fraction * (float)pow2_size))
+            return 0;
     }
     return sw_clamp_unit(NAN) == 0.f && sw_clamp_unit(INFINITY) == 1.f &&
            sw_clamp_unit(-INFINITY) == 0.f;
