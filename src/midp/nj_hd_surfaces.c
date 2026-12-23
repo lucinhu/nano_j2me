@@ -136,6 +136,7 @@ static void hd_quality(nj_vm *vm, int scale, int aa, const char *reason)
         vm->render_quality.scale = scale;
         vm->render_quality.ssaa = aa;
         if (scale == 1) vm->render_quality.fsr2 = 0;
+        vm->game_present.state = NJ_GAME_PRESENT_FULL;
     }
 }
 

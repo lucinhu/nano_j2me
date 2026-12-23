@@ -237,6 +237,10 @@ static inline void nj_midp_gfx_init_ex(nj_vm *vm, nj_gfx *g, nj_surface *surface
 
 static inline void nj_midp_gfx_init(nj_vm *vm, nj_gfx *g, nj_surface *surface)
 {
+    /* A screen blit outside the GameCanvas row copy can change any pixel. */
+    if (vm && surface == &vm->screen && (vm->app_painted & 2u)) {
+        vm->game_present.state = NJ_GAME_PRESENT_FULL;
+    }
     nj_midp_gfx_init_ex(vm, g, surface, 1);
 }
 

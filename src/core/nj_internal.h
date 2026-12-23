@@ -513,6 +513,13 @@ typedef struct nj_cheat_table {
     nj_cheat_patch patch[NJ_CHEAT_MAX_CODES];
 } nj_cheat_table;
 
+enum {
+    NJ_GAME_PRESENT_INVALID, /* no baseline for the current displayable */
+    NJ_GAME_PRESENT_READY,   /* the port has the complete logical screen */
+    NJ_GAME_PRESENT_RECT,    /* only the recorded rectangle may have changed */
+    NJ_GAME_PRESENT_FULL     /* pending writes require a full present */
+};
+
 struct nj_vm {
     nj_heap heap;
 
@@ -866,6 +873,12 @@ struct nj_vm {
     nj_u1         app_painted;
     /* ... and that it painted THIS frame: the frame hook ages the silence. */
     nj_u1         app_painted_frame;
+    /* Host presentation history. No Java references or snapshot state. */
+    struct {
+        nj_u4 producer, gc;
+        int left, top, right, bottom;
+        nj_u1 state;
+    } game_present;
     /*
      * The application's own painting cadence, in frames: the gap it left
      * between its last two paints (1 while that is still unknown).  The runner

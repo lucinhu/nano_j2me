@@ -233,7 +233,12 @@ nj_surface *nj_midp_surface(nj_vm *vm, nj_ref image_obj, nj_surface *scratch)
         return NULL;
     }
     if (!image_obj) {
-        return nj_midp_screen(vm);
+        nj_surface *screen = nj_midp_screen(vm);
+        /* A renderer can write anywhere when given the logical screen. */
+        if (screen && (vm->app_painted & 2u)) {
+            vm->game_present.state = NJ_GAME_PRESENT_FULL;
+        }
+        return screen;
     }
     st = img_pixel_store(vm, image_obj, &px, &fmt, &w, &h);
     if (st == 0 || w <= 0 || h <= 0) {
@@ -362,6 +367,7 @@ nj_surface *nj_midp_screen(nj_vm *vm)
     vm->screen_h = (nj_u2)h;
 
 screen_ready:
+    vm->game_present.state = NJ_GAME_PRESENT_INVALID;
     /*
      * What can this device do?  Ports describe themselves through the port
      * struct and the pixel format; Canvas.hasPointerEvents() and friends read
@@ -488,9 +494,10 @@ static int present_canvas_direct(nj_vm *vm, const nj_surface *scr,
 
 void nj_midp_present(nj_vm *vm)
 {
-    int video_active;
+    int video_active, canvas, gamecanvas, game_owned;
     int direct = 0;
     nj_image direct_view;
+    nj_ref cur;
 
     if (!vm) {
         return;
@@ -503,6 +510,9 @@ void nj_midp_present(nj_vm *vm)
     /* Queried before the canvas blit: a presented Canvas must not take the
      * direct path while a video overlay is drawn over it afterwards. */
     video_active = nj_media_video_overlay(vm);
+    cur = nj_midp_current(vm);
+    canvas = cur && isa(vm, cur, NJ_C_CANVAS);
+    gamecanvas = canvas && isa(vm, cur, NJ_C_GAMECANVAS);
     {
         /*
          * Mirror the current Canvas' buffer onto the screen HERE, at the frame
@@ -516,10 +526,7 @@ void nj_midp_present(nj_vm *vm)
          * canvas_ensure_buffer() is deliberately not called: a present must not
          * change the canvas' geometry, it only shows what is already there.
          */
-        nj_ref cur = nj_midp_current(vm);
-
-        if (cur && isa(vm, cur, NJ_C_CANVAS) && !isa(vm, cur, NJ_C_GAMECANVAS)
-            && vm->screen.pixels) {
+        if (canvas && !gamecanvas && vm->screen.pixels) {
             nj_surface *scr = nj_midp_screen(vm);
             nj_ref buf = rget(vm, cur, NJ_C_CANVAS, F_C_BUFFER, D_IMAGE);
             nj_image view;
@@ -572,15 +579,16 @@ void nj_midp_present(nj_vm *vm)
      * making the port compare the same large framebuffer on every VM slice.
      * Ordinary Canvas and legacy GameCanvas still require their old presents;
      * direct video also bypasses this optimization. Ports opt in explicitly. */
-    if (vm->port && vm->port->display_idle && !video_active &&
-        !vm->painted_in_frame && (vm->app_painted & 2u)) {
-        nj_ref current = nj_midp_current(vm);
-        if (current && isa(vm, current, NJ_C_GAMECANVAS)) {
-            vm->port->display_idle(vm->port->ud);
-            return;
-        }
+    game_owned = (vm->app_painted & 2u) && gamecanvas;
+    if (game_owned && vm->port && vm->port->display_idle && !video_active &&
+        !vm->painted_in_frame &&
+        vm->game_present.state != NJ_GAME_PRESENT_FULL &&
+        vm->game_present.state != NJ_GAME_PRESENT_RECT) {
+        vm->port->display_idle(vm->port->ud);
+        return;
     }
     if (vm->render_quality.scale > 1 || vm->render_quality.ssaa > 1) {
+        vm->game_present.state = NJ_GAME_PRESENT_INVALID;
         if (direct && nj_midp_hd_present_image(vm, &direct_view)) {
             return;
         }
@@ -598,8 +606,27 @@ void nj_midp_present(nj_vm *vm)
         }
     }
     if (vm->port && vm->port->display_present && vm->screen.pixels) {
-        vm->port->display_present(vm->port->ud, 0, 0, vm->screen.width,
-                                  vm->screen.height);
+        int x = 0, y = 0, w = vm->screen.width, h = vm->screen.height;
+        int game_logical = game_owned && !video_active &&
+                           vm->render_quality.scale <= 1 &&
+                           vm->render_quality.ssaa <= 1;
+
+        if (game_logical && vm->game_present.state == NJ_GAME_PRESENT_RECT &&
+            vm->game_present.gc == vm->heap.gc_count &&
+            !rget(vm, cur, NJ_C_CANVAS, NJ_F_C_ITEMS, D_VECTOR)) {
+            x = vm->game_present.left;
+            y = vm->game_present.top;
+            w = vm->game_present.right - x;
+            h = vm->game_present.bottom - y;
+        }
+        /* Consume these writes before entering the port. A logical full
+         * present also establishes the baseline for the next flush. */
+        vm->game_present.state = game_logical ? NJ_GAME_PRESENT_READY
+                                              : NJ_GAME_PRESENT_INVALID;
+        vm->game_present.gc = vm->heap.gc_count;
+        vm->port->display_present(vm->port->ud, x, y, w, h);
+    } else {
+        vm->game_present.state = NJ_GAME_PRESENT_INVALID;
     }
 }
 

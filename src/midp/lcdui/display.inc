@@ -321,6 +321,7 @@ nj_status nj_midp_set_current(nj_vm *vm, nj_ref d)
         if (old != d) {
             /* A new screen must not inherit the previous game's flush rate. */
             vm->app_painted = 0u;
+            vm->game_present.state = NJ_GAME_PRESENT_INVALID;
             vm->app_paint_idle = 0u;
             vm->app_paint_period = 0u;
             /* A pending repaint of the outgoing screen belongs to it. */

@@ -3,10 +3,197 @@
 #define main display_serially_fixture_main
 #include "test_display_serially.c"
 #undef main
+#include <limits.h>
 #include <stdlib.h>
 #if NJ_ENABLE_VIDEO && NJ_ENABLE_M4V
 #include "m4v_clip.h"
 #endif
+
+static int present_x, present_y, present_w, present_h;
+
+static void record_present(void *ud, int x, int y, int w, int h)
+{
+    (void)ud;
+    present_x = x;
+    present_y = y;
+    present_w = w;
+    present_h = h;
+}
+
+static void check_rect(int x, int y, int w, int h)
+{
+    CHECK(present_x == x && present_y == y && present_w == w && present_h == h);
+}
+
+static void expect_present(fixture *f, int x, int y, int w, int h)
+{
+    int before = f->presents;
+    frame();
+    CHECK(f->presents == before + 1);
+    check_rect(x, y, w, h);
+}
+
+static void expect_full_present(fixture *f)
+{
+    nj_surface *s = nj_midp_screen(f->vm);
+    expect_present(f, 0, 0, s->width, s->height);
+}
+
+static void expect_game_rect(fixture *f, int x, int y, int w, int h)
+{
+    if (nj_midp_screen(f->vm)->format == NJ_PIXFMT_RGB888) {
+        expect_full_present(f); /* RGB888 always converts the backing image. */
+    } else {
+        expect_present(f, x, y, w, h);
+    }
+}
+
+static void flush_rect(nj_ref c, int x, int y, int w, int h)
+{
+    nj_value a[4];
+    a[0].i = x;
+    a[1].i = y;
+    a[2].i = w;
+    a[3].i = h;
+    (void)call(c, NJ_C_GAMECANVAS, "flushGraphics", "(IIII)V", a, NULL);
+}
+
+static void rectangle_present_case(void)
+{
+    fixture f;
+    nj_surface *s;
+    nj_ref c, g, other;
+    nj_value ret = {0};
+    nj_thread *first, *second;
+    nj_gfx onscreen;
+
+    if (!begin(&f, "GameCanvas presents the committed rectangle")) return;
+    f.present = record_present;
+    f.port.display_idle = NULL;
+    s = nj_midp_screen(f.vm);
+    c = canvas(1);
+    CHECK(call(c, NJ_C_GAMECANVAS, "getGraphics", "()" D_GRAPHICS, NULL, &ret));
+    g = root(ret.r);
+
+    /* A first partial commit updates only its logical pixels, but publishes
+     * the complete screen to establish the port baseline. */
+    fill(g, BLUE);
+    flush_rect(c, 0, 0, 12, 12);
+    expect_full_present(&f);
+    CHECK(nj_surface_get(s, 8, 8) == screen_color(BLUE));
+
+    fill(g, BLUE);
+    flush(c);
+    expect_full_present(&f);
+    fill(g, GREEN);
+    flush_rect(c, -2, 4, 6, 3);
+    flush_rect(c, 14, 12, 3, 4);
+    CHECK(nj_surface_get(s, 2, 5) == screen_color(GREEN));
+    CHECK(nj_surface_get(s, 16, 15) == screen_color(GREEN));
+    CHECK(nj_surface_get(s, 8, 8) == screen_color(BLUE)); /* Gap in the union. */
+    fill(g, 0xFFFF0000u); /* An unfinished next frame is still offscreen. */
+    expect_game_rect(&f, 0, 4, 17, 12);
+    CHECK(nj_surface_get(s, 2, 5) == screen_color(GREEN));
+    CHECK(nj_surface_get(s, 8, 8) == screen_color(BLUE));
+
+    flush_rect(c, s->width - 2, s->height - 3, INT_MAX, INT_MAX);
+    expect_game_rect(&f, s->width - 2, s->height - 3, 2, 3);
+    expect_full_present(&f); /* Port without display_idle keeps its callback. */
+
+    flush(c);
+    flush_rect(c, 4, 4, 8, 8);
+    expect_full_present(&f);
+    flush_rect(c, 4, 4, 8, 8);
+    CHECK(nj_gc_run(f.vm) == NJ_OK);
+    expect_full_present(&f);
+
+    /* A regular Graphics write to the screen can change pixels outside the
+     * GameCanvas commit. Writes to its offscreen Graphics are independent. */
+    flush_rect(c, 4, 4, 8, 8);
+    nj_midp_gfx_init(f.vm, &onscreen, s);
+    nj_gfx_set_color(&onscreen, BLUE);
+    nj_gfx_fill_rect(&onscreen, 20, 20, 2, 2);
+    expect_full_present(&f);
+    CHECK(nj_surface_get(s, 20, 20) == screen_color(BLUE));
+
+    first = f.vm->cur;
+    second = nj_thread_create(f.vm, NULL, 0);
+    CHECK(first && second);
+    if (first && second) {
+        flush_rect(c, 4, 4, 4, 4);
+        f.vm->cur = second;
+        flush_rect(c, 12, 12, 4, 4);
+        f.vm->cur = first;
+        expect_full_present(&f);
+    }
+    flush_rect(c, 4, 4, 8, 8);
+    expect_game_rect(&f, 4, 4, 8, 8);
+
+    flush_rect(c, 4, 4, 4, 4);
+    CHECK(call(c, NJ_C_CANVAS, "repaint", "()V", NULL, NULL));
+    expect_full_present(&f);
+
+    other = canvas(0);
+    expect_full_present(&f);
+    CHECK(nj_midp_current(f.vm) == other);
+    set_current(c);
+    flush_rect(c, 4, 4, 4, 4);
+    expect_full_present(&f);
+    flush_rect(c, 4, 4, 4, 4);
+    expect_game_rect(&f, 4, 4, 4, 4);
+
+    if (s->format == NJ_PIXFMT_RGB565) {
+        const char *image_type = "Ljavax/microedition/lcdui/Image;";
+        nj_field *buffer = nj_field_lookup(f.vm, NJ_C_CANVAS, NJ_F_C_BUFFER,
+                                           image_type, 0);
+        nj_ref image = root(nj_midp_image_new(f.vm, s->width, s->height, 1));
+        nj_ref image_g = root(nj_midp_image_graphics(f.vm, image));
+
+        CHECK(buffer && image && image_g);
+        if (buffer && image && image_g) {
+            flush_rect(c, 4, 4, 4, 4);
+            /* An ARGB backing image requires the format-conversion path. */
+            nj_field_write_ref(f.vm, c, buffer, image);
+            fill(image_g, GREEN);
+            flush_rect(c, 18, 18, 4, 4);
+            expect_full_present(&f);
+            CHECK(nj_surface_get(s, 20, 20) == screen_color(GREEN));
+        }
+    }
+    end(&f);
+}
+
+static int hd_presents;
+
+static void record_hd_present(void *ud, const nj_surface *surface)
+{
+    (void)ud;
+    CHECK(surface && surface->width == 2 * active->vm->screen.width);
+    hd_presents++;
+}
+
+static void hd_rectangle_present_case(void)
+{
+    fixture f;
+    nj_ref c;
+    nj_value ret = {0};
+
+    if (!begin_render(&f, "HD GameCanvas keeps full-frame presentation", 2, 1)) return;
+    f.port.display_hd = record_hd_present;
+    f.present = record_present;
+    hd_presents = 0;
+    c = canvas(1);
+    CHECK(call(c, NJ_C_GAMECANVAS, "getGraphics", "()" D_GRAPHICS, NULL, &ret));
+    fill(ret.r, GREEN);
+    flush_rect(c, 0, 0, 16, 16);
+    frame();
+    CHECK(hd_presents == 1 && f.presents == 0);
+    CHECK(nj_surface_get(nj_midp_screen(f.vm), 8, 8) == screen_color(GREEN));
+    flush_rect(c, 4, 4, 4, 4);
+    frame();
+    CHECK(hd_presents == 2 && f.presents == 0);
+    end(&f);
+}
 
 static void fill_top(nj_ref graphics)
 {
@@ -288,12 +475,43 @@ static void refused_load_case(FILE *bad)
     end(&f);
 }
 
+static void snapshot_present_case(FILE *saved)
+{
+    fixture f;
+    nj_ref c;
+    nj_u1 *blob = NULL;
+    nj_size size = 0u;
+
+    if (!snapshot_begin(&f, "save and restore reset the presentation baseline")) return;
+    f.present = record_present;
+    c = canvas(1);
+    flush(c);
+    expect_full_present(&f);
+    flush_rect(c, 4, 4, 4, 4);
+    nj_root_release(f.vm, 0u); /* Display.current keeps the canvas alive. */
+    CHECK(nj_vm_save_mem(f.vm, &blob, &size) == NJ_OK && size > 0u);
+    free(blob);
+    expect_full_present(&f);
+    flush_rect(c, 4, 4, 4, 4);
+    expect_game_rect(&f, 4, 4, 4, 4);
+
+    CHECK(fseek(saved, 0L, SEEK_SET) == 0);
+    CHECK(nj_vm_load(f.vm, saved) == NJ_OK);
+    c = refreshed_current(&f);
+    flush_rect(c, 4, 4, 4, 4);
+    expect_full_present(&f);
+    flush_rect(c, 4, 4, 4, 4);
+    expect_game_rect(&f, 4, 4, 4, 4);
+    end(&f);
+}
+
 static void snapshot_boundaries(void)
 {
     FILE *saved=legacy_snapshot(), *bad;
     if (!saved) return;
     snapshot_load_case(saved,0);
     snapshot_load_case(saved,1);
+    snapshot_present_case(saved);
     bad=bad_crc_copy(saved);
     if (bad) { refused_load_case(bad); fclose(bad); }
     fclose(saved);
@@ -474,6 +692,7 @@ static void idle_video_case(void)
     nj_value a[2], ret;
     int before, idle_before;
     if (!begin(&f, "direct video bypasses GameCanvas idle notification")) return;
+    f.present = record_present;
     f.port.display_idle = observe_idle;
     c=canvas(1); frame();
     CHECK(call(c,NJ_C_GAMECANVAS,"getGraphics","()" D_GRAPHICS,NULL,&ret));
@@ -503,7 +722,9 @@ static void idle_video_case(void)
     CHECK(call(player,player_class,"start","()V",NULL,NULL));
     nj_media_frame(f.vm);
     before=f.presents; idle_before=idle_notifications;
-    frame(); frame();
+    flush_rect(c, 4, 4, 4, 4);
+    expect_full_present(&f);
+    frame();
     CHECK(f.presents == before+2);
     CHECK(idle_notifications == idle_before);
     CHECK(call(player,player_class,"stop","()V",NULL,NULL));
@@ -511,6 +732,10 @@ static void idle_video_case(void)
     CHECK(f.presents == before+2);
     CHECK(idle_notifications == idle_before+1);
     CHECK(call(player,player_class,"close","()V",NULL,NULL));
+    flush_rect(c, 4, 4, 4, 4);
+    expect_full_present(&f);
+    flush_rect(c, 4, 4, 4, 4);
+    expect_game_rect(&f, 4, 4, 4, 4);
     end(&f);
 }
 #endif
@@ -521,6 +746,8 @@ int main(void)
     for(i=0;i<3;i++) run_case();
     hidden_flush_case(0);
     hidden_flush_case(1);
+    rectangle_present_case();
+    hd_rectangle_present_case();
     snapshot_boundaries();
     first_map_case(0, 0);
     first_map_case(1, 1);

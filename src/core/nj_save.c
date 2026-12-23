@@ -1460,6 +1460,16 @@ static int save_blob(nj_vm *vm, nj_swriter *w)
     return (w->err) ? NJ_ERR : NJ_OK;
 }
 
+static void save_reset_game_present(nj_vm *vm)
+{
+    /* Preserve pending writes and rebuild the baseline after a snapshot. */
+    if (vm->game_present.state == NJ_GAME_PRESENT_RECT) {
+        vm->game_present.state = NJ_GAME_PRESENT_FULL;
+    } else if (vm->game_present.state == NJ_GAME_PRESENT_READY) {
+        vm->game_present.state = NJ_GAME_PRESENT_INVALID;
+    }
+}
+
 int nj_vm_save(nj_vm *vm, FILE *f)
 {
     nj_swriter w;
@@ -1481,6 +1491,7 @@ int nj_vm_save(nj_vm *vm, FILE *f)
     if (fflush(f) != 0) {
         return NJ_ERR;
     }
+    save_reset_game_present(vm);
     return NJ_OK;
 }
 
@@ -1532,6 +1543,7 @@ int nj_vm_save_mem(nj_vm *vm, nj_u1 **out_blob, nj_size *out_size)
     put_u32(w.buf + NJ_SAVE_HDR_LEN_OFF, w.len);
     *out_blob = w.buf;
     *out_size = w.len;
+    save_reset_game_present(vm);
     return NJ_OK;
 }
 
@@ -2682,6 +2694,7 @@ static int nj_load_blob(nj_vm *vm, const nj_u1 *blob, nj_size buffer_len,
      * host screen itself is not in the snapshot. */
     vm->app_painted = 0u;
     vm->app_painted_frame = 0u;
+    vm->game_present.state = NJ_GAME_PRESENT_INVALID;
     vm->fresh_paint = 0u;
     vm->fresh_paint_ref = 0;
     vm->show_pending = 0u;

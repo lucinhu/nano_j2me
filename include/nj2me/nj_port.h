@@ -294,8 +294,9 @@ typedef struct nj_port {
     int   (*display_init)(void *ud, int *width, int *height, int *stride,
                           void **pixels);
 
-    /* Push a changed rectangle to the panel.  If `rect` is NULL, present all.
-     * May be called every frame; ports that can DMA should use `rect`. */
+    /* Present the changed rectangle (x, y, width, height) in logical
+     * framebuffer coordinates. A full update names the entire framebuffer.
+     * Ports may use the rectangle or present the complete framebuffer. */
     void  (*display_present)(void *ud, int x, int y, int w, int h);
 
     /* Non-blocking input poll.  Returns 1 and fills `ev`, or 0 if empty. */

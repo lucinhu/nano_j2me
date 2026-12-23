@@ -2489,6 +2489,35 @@ NJFN(gc_getGraphics)
     return ret->r ? NJ_OK : NJ_ERR;
 }
 
+static void gc_record_rect(nj_vm *vm, nj_u4 producer,
+                           int left, int top, int right, int bottom)
+{
+    /* A full update, a missing baseline or another thread supersedes the
+     * partial request. Otherwise accumulate the actual copied bounds. */
+    if (vm->game_present.state == NJ_GAME_PRESENT_FULL) {
+        return;
+    }
+    if (vm->game_present.state == NJ_GAME_PRESENT_INVALID ||
+        vm->game_present.gc != vm->heap.gc_count ||
+        (vm->game_present.state == NJ_GAME_PRESENT_RECT &&
+         producer != vm->game_present.producer)) {
+        vm->game_present.state = NJ_GAME_PRESENT_FULL;
+        return;
+    }
+    if (vm->game_present.state == NJ_GAME_PRESENT_RECT) {
+        left = imin(left, vm->game_present.left);
+        top = imin(top, vm->game_present.top);
+        right = imax(right, vm->game_present.right);
+        bottom = imax(bottom, vm->game_present.bottom);
+    }
+    vm->game_present.left = left;
+    vm->game_present.top = top;
+    vm->game_present.right = right;
+    vm->game_present.bottom = bottom;
+    vm->game_present.producer = producer;
+    vm->game_present.state = NJ_GAME_PRESENT_RECT;
+}
+
 /*
  * Copy a rectangle of the off-screen buffer to a surface.
  *
@@ -2497,7 +2526,8 @@ NJFN(gc_getGraphics)
  * usually RGB565).  The copy is opaque - a flush puts the buffer's pixels on
  * the display, transparent ones included, like the real thing.
  */
-static void gc_copy_region(nj_surface *dst, nj_surface *src,
+static void gc_copy_region(nj_vm *vm, nj_u4 producer,
+                           nj_surface *dst, nj_surface *src,
                            int dx, int dy, int sx, int sy, int w, int h,
                            int cx, int cy, int cw, int ch)
 {
@@ -2514,6 +2544,9 @@ static void gc_copy_region(nj_surface *dst, nj_surface *src,
     y1 = imin(y1, src->height + (dy - sy));
     if (x1 <= x0 || y1 <= y0) {
         return;
+    }
+    if (producer) {
+        gc_record_rect(vm, producer, x0, y0, x1, y1);
     }
     if (x0 == 0 && sx == 0 && x1 == dst->width &&
         src->stride == dst->stride &&
@@ -2534,7 +2567,7 @@ static void gc_copy_region(nj_surface *dst, nj_surface *src,
     }
 }
 
-static void gc_blit(nj_vm *vm, nj_ref buf, nj_surface *dst,
+static void gc_blit(nj_vm *vm, nj_u4 producer, nj_ref buf, nj_surface *dst,
                     int dx, int dy, int sx, int sy, int w, int h,
                     int cx, int cy, int cw, int ch)
 {
@@ -2561,7 +2594,8 @@ static void gc_blit(nj_vm *vm, nj_ref buf, nj_surface *dst,
         src->format == dst->format && src->bpp == dst->bpp &&
         (src->format == NJ_PIXFMT_ARGB8888 ||
          src->format == NJ_PIXFMT_RGB565)) {
-        gc_copy_region(dst, src, dx, dy, sx, sy, w, h, cx, cy, cw, ch);
+        gc_copy_region(vm, producer, dst, src, dx, dy, sx, sy, w, h,
+                       cx, cy, cw, ch);
         return;
     }
     /* Format conversion (and any exotic stride): let the rasterizer do it. */
@@ -2579,8 +2613,9 @@ static void gc_blit(nj_vm *vm, nj_ref buf, nj_surface *dst,
     }
 }
 
-/* Shared by flushGraphics() and paint(): present a region of the buffer. */
-static void gc_flush_region(nj_vm *vm, nj_ref self, nj_ref gobj,
+/* Shared by flushGraphics() and paint(). Only a rectangular flush from a
+ * known producer can use a partial port update. */
+static void gc_flush_region(nj_vm *vm, nj_ref self, nj_ref gobj, nj_u4 producer,
                             int x, int y, int w, int h)
 {
     nj_ref buf = gc_buffer(vm, self, 1);
@@ -2610,8 +2645,8 @@ static void gc_flush_region(nj_vm *vm, nj_ref self, nj_ref gobj,
     }
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
-    if (x + w > canvas_w) { w = canvas_w - x; }
-    if (y + h > canvas_h) { h = canvas_h - y; }
+    if (w > canvas_w - x) { w = canvas_w - x; }
+    if (h > canvas_h - y) { h = canvas_h - y; }
     if (w < 1 || h < 1) {
         nj_logf(vm, 2, "flushGraphics(%d,%d,%d,%d): nothing left after clipping "
                        "to the %dx%d game canvas", x, y, w, h, canvas_w, canvas_h);
@@ -2628,11 +2663,14 @@ static void gc_flush_region(nj_vm *vm, nj_ref self, nj_ref gobj,
         if (fgr(vm, gobj, NJ_C_GRAPHICS, NJ_F_G_TARGET, D_IMAGE) == buf) {
             return;   /* the system handed us the buffer itself */
         }
-        gc_blit(vm, buf, g.surf, x + g.translate_x, y + g.translate_y,
+        gc_blit(vm, 0, buf, g.surf, x + g.translate_x, y + g.translate_y,
                 x, y, w, h, g.clip_x, g.clip_y, g.clip_w, g.clip_h);
     } else {
         nj_m3g_flush_why(vm, NJ_M3G_FLUSH_GFX);
-        gc_blit(vm, buf, dst, x, y, x, y, w, h, 0, 0, dst->width,
+        if (!producer) {
+            vm->game_present.state = NJ_GAME_PRESENT_FULL;
+        }
+        gc_blit(vm, producer, buf, dst, x, y, x, y, w, h, 0, 0, dst->width,
                 dst->height);
         /*
          * flushGraphics() IS this frame's presentation: the application has
@@ -2677,7 +2715,7 @@ NJFN(gc_flushGraphics)
             h = bh;
         }
     }
-    gc_flush_region(vm, self, NULL, 0, 0, w, h);
+    gc_flush_region(vm, self, NULL, 0, 0, 0, w, h);
     return NJ_OK;
 }
 
@@ -2689,7 +2727,7 @@ NJFN(gc_flushGraphics_rect)
     if (!self || nj_midp_current(vm) != self) {
         return NJ_OK;
     }
-    gc_flush_region(vm, self, NULL, NJ_ARG_INT(args, 0),
+    gc_flush_region(vm, self, NULL, th ? th->id : 0, NJ_ARG_INT(args, 0),
                     NJ_ARG_INT(args, 1), NJ_ARG_INT(args, 2),
                     NJ_ARG_INT(args, 3));
     return NJ_OK;
@@ -2724,7 +2762,7 @@ NJFN(gc_paint)
             h = bh;
         }
     }
-    gc_flush_region(vm, self, gobj, 0, 0, w, h);
+    gc_flush_region(vm, self, gobj, 0, 0, 0, w, h);
     return NJ_OK;
 }
 
