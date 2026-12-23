@@ -230,6 +230,7 @@ static result run_loop(int enabled, int fail)
     for (i = 0; i < 4; ++i) {
         CHECK(nj_exec(vm, th, 0) == NJ_ERR_YIELD);
         CHECK(th->nframes == 1 && th->frames[0].sp == th->frames[0].stack);
+        CHECK(vm->insns == (nj_u8)NJ_SCHED_QUANTUM * (unsigned)(i + 1));
         if (enabled == 1 && !fail && NJ_JIT_STATS) {
             /* Each quantum is one interpreter budget window: the native blocks
              * completed inside it must account for a positive number of
@@ -302,6 +303,88 @@ static result run_loop(int enabled, int fail)
     port.user = saved_user;
     nj_port_shutdown(&port);
     return r;
+}
+
+#if NJ_JIT_MAX_BLOCK_INSNS >= 4
+typedef struct cached_guard_log {
+    nj_vm *vm;
+    nj_u8 expected_insns;
+    int seen;
+} cached_guard_log;
+
+static void check_guard_log(void *user, int level, const char *message)
+{
+    cached_guard_log *guard = user;
+    const nj_frame *fr;
+    (void)level;
+    if (!guard->vm || !strstr(message, " at JitGuard.cachedGuard()V")) return;
+    fr = &guard->vm->cur->frames[0];
+    CHECK(fr->pc == 5u && fr->sp == fr->stack);
+    CHECK(guard->vm->insns == guard->expected_insns);
+    ++guard->seen;
+}
+#endif
+
+static void cached_guard_after_allocation(void)
+{
+#if NJ_JIT_MAX_BLOCK_INSNS >= 4
+    nj_u1 code[NJ_JIT_MIN_BLOCK_INSNS + 16] = {
+        0xbc, 10,                /* newarray int, interprets and saves sp */
+        0x57, 0x2a, 0xbe, 0x57  /* pop; aload_0; arraylength; pop */
+    };
+    unsigned i, body = NJ_JIT_MIN_BLOCK_INSNS < 4 ? 4u : NJ_JIT_MIN_BLOCK_INSNS;
+    nj_port port;
+    nj_vm *vm;
+    nj_thread *th;
+    nj_method m = {0};
+    nj_class owner = {0};
+    nj_frame *fr;
+    cached_guard_log fault_log = {0};
+    nj_jit_stats before, after;
+    CHECK(nj_port_headless(&port) == NJ_OK);
+    port.log = check_guard_log;
+    port.user = &fault_log;
+    vm = nj_vm_create(&port, 1024u * 1024u);
+    CHECK(vm && nj_jit_enable(vm) == NJ_OK);
+    code[2u + body] = 0xb1; /* return */
+    owner.name = "JitGuard";
+    m.name = "cachedGuard"; m.desc = "()V";
+    m.owner = &owner;
+    m.code = code; m.code_len = sizeof(code);
+    m.max_locals = 1; m.max_stack = 1;
+    th = nj_thread_create(vm, NULL, 0);
+    CHECK(th && nj_frame_push(vm, th, &m, th->top, 0) == NJ_OK);
+    vm->cur = th;
+    fr = &th->frames[0];
+    fr->locals[0].r = nj_new_array(vm, NULL, 1u, NJ_ARRAY_T_INT);
+    CHECK(fr->locals[0].r != NULL);
+    for (i = 0; i <= NJ_JIT_HOT_THRESHOLD; ++i) {
+        nj_value *sp = fr->stack + 1;
+        nj_u4 pc = 2;
+        if (nj_jit_try_block(vm, fr, &pc, &sp, NJ_SCHED_QUANTUM)) break;
+    }
+    CHECK(i <= NJ_JIT_HOT_THRESHOLD);
+    CHECK(nj_jit_get_stats(vm, &before));
+    fr->locals[0].r = NULL;
+    fr->stack[0].i = 1;
+    fr->sp = fr->stack + 1;
+    fault_log.vm = vm;
+    fault_log.expected_insns = vm->insns + 4u;
+    CHECK(nj_exec(vm, th, 0) == NJ_ERR_HALT);
+    CHECK(vm->insns == fault_log.expected_insns && fault_log.seen == 1);
+    CHECK(vm->exception_method == &m && vm->exception_pc == 4u);
+    CHECK(strcmp(nj_ref_class_name(nj_take_exception(vm)),
+                 "java/lang/NullPointerException") == 0);
+    CHECK(nj_jit_get_stats(vm, &after));
+    CHECK(after.compiled_blocks == before.compiled_blocks);
+#if NJ_JIT_STATS
+    CHECK(after.faults == before.faults + 1u);
+    CHECK(after.bytecodes == before.bytecodes + 2u);
+#endif
+    fault_log.vm = NULL;
+    nj_vm_destroy(vm);
+    nj_port_shutdown(&port);
+#endif
 }
 
 static void guards(void)
@@ -1224,6 +1307,7 @@ int main(void)
         CHECK(a.a == c.a && a.b == c.b && a.pc == c.pc && a.insns == c.insns);
         CHECK(a.a == d.a && a.b == d.b && a.pc == d.pc && a.insns == d.insns);
         CHECK(a.a == e.a && a.b == e.b && a.pc == e.pc && a.insns == e.insns);
+        cached_guard_after_allocation();
         guards();
 #if NJ_JIT_HOST_ARM64 || NJ_JIT_HOST_X86_64
         counted_loop();

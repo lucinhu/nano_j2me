@@ -888,8 +888,9 @@ static nj_u4 jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
     nj_u4 r, prefix = 0;
     typedef char pointer_size_check[sizeof(fn) == sizeof(void *) ? 1 : -1];
     (void)sizeof(pointer_size_check);
-    /* A ticket is used immediately, after SAVE and without intervening Java
-     * execution. Hot entries already passed the stack/budget guards. */
+    /* A ticket is used immediately, without intervening Java execution.
+     * For a compiled entry pc/sp are supplied by the caller and may be
+     * newer than the saved frame. Only the compile path requires SAVE. */
     if (!e) {
         e = jit_compile(jit, ticket->cell, fr->m, *pc);
         if (!e || !jit_guard(jit, &e->block, fr, *sp, budget)) return 0;

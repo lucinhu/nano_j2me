@@ -1342,7 +1342,7 @@ typedef struct {
         nj_ref njgf_o_ = NULL;                                            \
         nj_field *njgf_f_;                                                \
         if (!(IS_STATIC)) {                                               \
-            njgf_o_ = (--sp)->r;                                          \
+            njgf_o_ = sp[-1].r;                                           \
             if (!njgf_o_) {                                               \
                 THROW("java/lang/NullPointerException", NULL);            \
             }                                                             \
@@ -1361,12 +1361,15 @@ typedef struct {
                       "getfield receiver is not an object reference");    \
             }                                                             \
         }                                                                 \
-        njgf_e_ = nj_cp_hit(vm, m->owner, njgf_idx_);                     \
-        if ((!njgf_e_ &&                                                  \
-             (nj_cp_resolve(vm, m->owner, njgf_idx_, &njgf_e_) != NJ_OK ||\
-              !njgf_e_)) ||                                               \
-            !njgf_e_->target) {                                           \
+        njgf_e_ = nj_cp_hit(vm, m->owner, njgf_idx_);                      \
+        if (!njgf_e_) {                                                   \
+            SAVE(); /* Resolution may allocate. Keep the receiver live. */ \
+            if (nj_cp_resolve(vm, m->owner, njgf_idx_, &njgf_e_) != NJ_OK) \
+                njgf_e_ = NULL;                                           \
+        }                                                                 \
+        if (!njgf_e_ || !njgf_e_->target) {                               \
             if (!vm->exception) {                                         \
+                SAVE();                                                   \
                 (void)nj_resolve_error(vm);                               \
             }                                                             \
             goto do_unwind;                                               \
@@ -1389,6 +1392,7 @@ typedef struct {
                 }                                                         \
             }                                                             \
         }                                                                 \
+        if (!(IS_STATIC)) --sp;                                           \
         switch (njgf_f_->ptype) {                                         \
         case NJ_PT_LONG:                                                  \
             sp[0].j = nj_field_read_long_fast(vm, njgf_o_, njgf_f_);      \
@@ -1477,11 +1481,15 @@ static inline int interp_try_jit(
     while (pc < code_len && nj_jit_opcode_candidate(code[pc]) &&
            nj_jit_probe(vm, fr, pc, sp, quantum, &ticket)) {
         nj_u4 n;
-        fr->pc = pc;
-        fr->sp = sp;
-        if (*insns_p) {
-            vm->insns += (nj_u8)*insns_p;
-            *insns_p = 0u;
+        /* Only compilation can enter port callbacks. A cached leaf keeps
+         * PC, SP and the instruction count local until the next safepoint. */
+        if (!ticket.entry) {
+            fr->pc = pc;
+            fr->sp = sp;
+            if (*insns_p) {
+                vm->insns += (nj_u8)*insns_p;
+                *insns_p = 0u;
+            }
         }
         n = nj_jit_execute_chain(vm, fr, &pc, &sp, quantum, &ticket);
         if (!n) {
@@ -2000,10 +2008,9 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
     (void)nj_dispatch;      /* referenced once any opcode is converted */
 #endif
 
-/* Probe is metadata-only: cold/refused sites do not publish the frame. SAVE
- * remains mandatory before compilation/port callbacks and native execution.
- * Leaf blocks cannot allocate/call/throw, so an unsuccessful following probe
- * can continue interpreting with pc/sp in registers until the next safepoint. */
+/* Probe is metadata-only. Publish the frame before compilation, which can
+ * call the port. Cached native blocks only access frame values and return
+ * their new pc/sp to this activation, including when a guard fails. */
 #if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
 #define NJ_TRY_JIT() do {                                              \
         if (vm->jit && interp_try_jit(vm, fr, m, &pc, &sp, &quantum,   \
@@ -2192,6 +2199,10 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                 DISPATCH();
             }
 #endif
+            if (m->owner && m->owner->cp_info && idx && idx < m->owner->cp_count) {
+                unsigned tag = m->owner->cp_info[idx] & 0x0fu;
+                if (tag == NJ_CP_STRING || tag == NJ_CP_CLASS) SAVE();
+            }
             int k = nj_cp_const(vm, m->owner, idx, 1, cst, &sr);
             if (k < 0) {
                 THROW("java/lang/VerifyError", "bad ldc operand");
@@ -2881,9 +2892,13 @@ L_loop_edge:
             }
 #endif
             e = nj_cp_hit(vm, m->owner, idx);
-            if ((!e && (nj_cp_resolve(vm, m->owner, idx, &e) != NJ_OK || !e))
-                || !e->target) {
+            if (!e) {
+                SAVE();
+                if (nj_cp_resolve(vm, m->owner, idx, &e) != NJ_OK) e = NULL;
+            }
+            if (!e || !e->target) {
                 if (!vm->exception) {
+                    SAVE();
                     (void)nj_resolve_error(vm);
                 }
                 goto do_unwind;
@@ -3003,11 +3018,14 @@ L_loop_edge:
                 idx = U2();
             }
             e = nj_cp_hit(vm, m->owner, idx);
-            if (!e && (nj_cp_resolve(vm, m->owner, idx, &e) != NJ_OK || !e)) {
-                if (!vm->exception) {
-                    (void)nj_resolve_error(vm);
+            if (!e) {
+                SAVE();
+                if (nj_cp_resolve(vm, m->owner, idx, &e) != NJ_OK || !e) {
+                    if (!vm->exception) {
+                        (void)nj_resolve_error(vm);
+                    }
+                    goto do_unwind;
                 }
-                goto do_unwind;
             }
             target = (nj_method *)e->target;
             if (!target) {
@@ -3452,11 +3470,13 @@ stack_overflow:
         THROW("java/lang/VerifyError", "operand stack overflow");
 
 do_throw_err:
-        fr->pc = pc;
+        SAVE();
         if (!vm->exception) { (void)nj_throw(vm, throw_cls, throw_msg); }
+        goto unwind_saved;
 
 do_unwind:
         SAVE();
+unwind_saved:
         if (!vm->exception) {
             (void)nj_throw(vm, "java/lang/InternalError", "unwind without exception");
         }
