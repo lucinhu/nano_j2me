@@ -242,6 +242,51 @@ static nj_u4 sw_span_repeat565_pow2(const m3g_span *p)
     return sw_span_repeat565(p, 1, 0);
 }
 
+/* Nearest RGBA REPLACE with clamped coordinates, ALPHA compositing and
+ * no depth buffer. The general path uses one reciprocal for both axes.
+ * Preserve its binary32 recurrence even when skipping a texture fetch. */
+static nj_u4 sw_span_clamp565(const m3g_span *p)
+{
+    const m3g_sw *sw = p->sw;
+    const nj_u1 *tex = sw->tex;
+    const int w = sw->tex_w, h = sw->tex_h, threshold = sw->athresh;
+    nj_u1 *dst = p->drow;
+    int count = p->xr - p->xl + 1;
+    const int pairs = sw->sample_pairs && count >= 8 && !threshold;
+    float g = p->pg, s = p->ph, t = p->pk;
+    const float dg = p->dxg, ds = p->dxh, dt = p->dxk;
+    nj_u4 drawn = 0;
+
+    for (; count > 0; --count, dst += 2, g += dg, s += ds, t += dt) {
+        float inv = 1.0f / g;
+        int x = sw_nearest_coord(s * inv, w);
+        int y = sw_nearest_coord(t * inv, h);
+        const nj_u1 *rgba = tex + ((nj_size)y * w + x) * 4u;
+        nj_u4 a = rgba[3];
+        if ((int)a < threshold) continue;
+        drawn = 1;
+        if (a == 255u) {
+            nj_u2 color = (nj_u2)(((rgba[0] & 0xf8u) << 8) |
+                                  ((rgba[1] & 0xfcu) << 3) | (rgba[2] >> 3));
+            if (pairs && count >= 2) {
+                nj_u4 pair = color | ((nj_u4)color << 16);
+                memcpy(dst, &pair, sizeof(pair));
+                --count;
+                dst += 2;
+                g += dg; s += ds; t += dt;
+            } else {
+                memcpy(dst, &color, sizeof(color));
+            }
+        } else if (a) {
+            nj_u4 c = (a << 24) | ((nj_u4)rgba[0] << 16) |
+                      ((nj_u4)rgba[1] << 8) | rgba[2];
+            c = sw_blend_alpha_argb(c, m3g_pixel_read(dst, NJ_PIXFMT_RGB565));
+            m3g_pixel_write(dst, NJ_PIXFMT_RGB565, c);
+        }
+    }
+    return drawn;
+}
+
 static nj_u4 sw_span_flat_tex565(const m3g_span *p)
 {
     int px;

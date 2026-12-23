@@ -50,6 +50,7 @@ typedef struct {
     int athresh;               /* the alpha test, 0..255 */
     int awrite;                /* alphaWriteEnable */
     int dtest, dwrite;          /* independent CompositingMode depth controls */
+    int sample_pairs;           /* opt-in horizontal sampling without depth */
     float depth_near, depth_far;
     float depth_factor, depth_units; /* window-Z slope / depth-buffer ticks */
     int sprite;                /* sprite-only post-texture alpha and fog */

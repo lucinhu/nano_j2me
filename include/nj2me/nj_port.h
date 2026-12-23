@@ -954,9 +954,10 @@ typedef struct nj_port {
     void (*hd_mirror_drop)(void *ud, nj_surface *target);
     void *hd_mirror_drop_ud;
 
-    /* Opt in to lower resolution for software Graphics3D.render(World).
-     * Eligible mesh passes shade one sample per 2x2 block, resolving colour
-     * and depth before returning. Other draws keep their logical resolution.
+    /* Opt in to lower resolution for software Graphics3D. Eligible World
+     * passes shade one sample per 2x2 block, resolving colour and depth
+     * before returning. Depth-disabled meshes can reuse one nearest
+     * texture sample across two covered pixels on RGB565 targets.
      * Zero preserves the original raster. Set before creating the VM. */
     int m3g_half_resolution;
 } nj_port;

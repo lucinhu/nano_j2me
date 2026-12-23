@@ -70,6 +70,7 @@ static int m3g_half_setup(m3g_half_pass *p, m3g_jr *r)
     }
     r->vw = r->sw.vw = p->width;
     r->vh = r->sw.vh = p->height;
+    r->sw.sample_pairs = 0;  /* The reduced viewport already halves both axes. */
     r->hw *= 0.5f;
     r->hh *= 0.5f;
     return 1;

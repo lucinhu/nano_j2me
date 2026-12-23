@@ -462,6 +462,68 @@ static void gouraud_textures(int format)
     destroy(&r);
 }
 
+/* Exercise a depth-disabled bind on the padded RGB565 surface. At full
+ * quality the ARGB path is an independent oracle. Reduced sampling may
+ * move a nearest-neighbour seam by one pixel, never a triangle edge. */
+static void clamped_no_depth(void)
+{
+    target t, r;
+    nj_u4 background = replica(pack(0xff355b83u));
+    init(&t, NJ_PIXFMT_RGB565);
+    init(&r, NJ_PIXFMT_ARGB8888);
+    for (int i = 0; i < 2; ++i) {
+        target *c = i ? &r : &t;
+        nj_value a[3];
+        call(c, c->g3d, C("Graphics3D"), "releaseTarget", "()V", NULL);
+        a[0].r = c->g; a[1].i = a[2].i = 0;
+        call(c, c->g3d, C("Graphics3D"), "bindTarget", "(Ljava/lang/Object;ZI)V", a);
+        a[0].i = a[1].i = 240;
+        call(c, c->tex, C("Texture2D"), "setWrapping", "(II)V", a);
+        integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", 228);
+        integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", 64);
+        viewport(c, 3, 5, W - 7, H - 9);
+    }
+    for (int mode = 0; mode < 4; ++mode) {
+        t.port.m3g_half_resolution = mode >= 2;
+        for (int i = 0; i < 2; ++i) {
+            target *c = i ? &r : &t;
+            nj_value a;
+            a.f = mode == 2 ? 0.75f : 0.f;
+            call(c, c->cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", &a);
+            texture(c, mode == 1 ? 0x00ff0000u : 0xffff0000u, 0x75348159u);
+            clear(c);
+            fill(c, background);
+            render(c);
+        }
+        const nj_s4 *z = depth(&t);
+        int changed = 0;
+        if (mode < 3) compare(&t, &r);
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                CHECK(z[y * W + x] == 0);
+                if (mode == 3) {
+                    nj_u4 v = pixel(&t, x, y);
+                    nj_u4 full = replica(pack(pixel(&r, x, y)));
+                    if (v != full) {
+                        ++changed;
+                        CHECK(x > 0 && full != background && v == 0xffff0000u);
+                        CHECK(v == replica(pack(pixel(&r, x - 1, y))));
+                    }
+                }
+            }
+        }
+        CHECK(changed <= H);
+#if NJ_M3G_FAST_PATHS
+        if (mode == 3) CHECK(changed > 0);
+#endif
+        CHECK(pixel(&t, 60, 160) == (mode == 1 ? background : 0xffff0000u));
+        CHECK((pixel(&t, 180, 160) == background) == (mode == 2));
+        guards(&t);
+    }
+    destroy(&t);
+    destroy(&r);
+}
+
 static void cases(int format)
 {
     target t, r;
@@ -759,6 +821,7 @@ static void cases(int format)
 int main(int argc, char **argv)
 {
     CHECK(argc <= 2);
+    clamped_no_depth();
     if (argc == 2) { capture = fopen(argv[1], "wb"); CHECK(capture); }
     cases(NJ_PIXFMT_RGB565);
     cases(NJ_PIXFMT_RGB888);

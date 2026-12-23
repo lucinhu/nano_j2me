@@ -401,7 +401,11 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
 #if NJ_M3G_FAST_PATHS
     span.fog_state = fog_state;
     if (flat_opaque) shade = sw_span_flat_opaque;
-    else if (flat_tex565 && sw->texfunc == 228 && sw->tex_bpp == 4 &&
+    else if (flat_tex565 && !st_outer && !dtest && !dwrite &&
+             sw->texfunc == 228 && sw->tex_bpp == 4 && !sw->fog &&
+             sw->blend == 64 && (flat >> 24) == 255u) {
+        shade = sw_span_clamp565;
+    } else if (flat_tex565 && sw->texfunc == 228 && sw->tex_bpp == 4 &&
              sw->wrap_s != 240 && sw->wrap_t != 240 && !sw->fog &&
              sw->blend == 64 && dtest && (!sw->tex_no_alpha || (flat >> 24) == 255u)) {
         shade = sw_span_repeat565_general;

@@ -253,6 +253,7 @@ static void run_cases(FILE *file)
     cache_collision();
     small_rows_case();
     row_depth_case();
+    clamped_no_depth();
     batch_case(NJ_PIXFMT_RGB565);
     batch_case(NJ_PIXFMT_RGB888);
     batch_case(NJ_PIXFMT_ARGB8888);
