@@ -39,7 +39,7 @@ typedef struct fixture {
     nj_port port;
     nj_vm *vm;
     nj_ref display, form, from_paint, graphics;
-    int queue_in_paint;
+    int queue_in_paint, timer_in_paint;
     nj_field *id, *mode, *payload;
     void (*present)(void *, int, int, int, int);
     int runs[8], depth, max_depth;
@@ -143,6 +143,18 @@ NJ_NATIVE_FN(paint_fixture)
     event(EV_PAINT);
     active->graphics = NJ_ARG_REF(args, 0);
     fill(active->graphics, active->paint_color);
+    if (active->timer_in_paint) {
+        /* Model a timer callback running at a quantum boundary inside a
+         * pump paint. Only the callback flag is simulated. */
+        nj_u1 saved = vm->cur->in_timer_cb;
+        int paints = active->paints;
+        active->timer_in_paint = 0;
+        vm->cur->in_timer_cb = 1;
+        (void)call(NJ_THIS(args), NJ_C_CANVAS, "repaint", "()V", NULL, NULL);
+        vm->cur->in_timer_cb = saved;
+        CHECK(active->paints == paints);
+        CHECK(vm->repaint_pending != 0);
+    }
     if (active->queue_in_paint) {
         active->queue_in_paint = 0;
         (void)call(NJ_THIS(args), NJ_C_CANVAS, "repaint", "()V", NULL, NULL);
@@ -407,6 +419,31 @@ static void test_paint_and_present_order(void)
     end(&f);
 }
 
+static void test_timer_repaint_during_paint(void)
+{
+    fixture f;
+    nj_ref c;
+    int paints;
+    if (!begin(&f, "timer repaint waits for a frame-pump paint")) { return; }
+    c = canvas(0);
+    frame();
+    paints = f.paints;
+    f.timer_in_paint = 1;
+    (void)call(c, NJ_C_CANVAS, "repaint", "()V", NULL, NULL);
+    frame();
+    CHECK(f.paints == paints + 1);
+    CHECK(f.vm->repaint_pending != 0);
+    frame();
+    CHECK(f.paints == paints + 2);
+    CHECK(!f.vm->repaint_pending);
+    /* With no paint active a timer still gets synchronous delivery. */
+    f.vm->cur->in_timer_cb = 1;
+    (void)call(c, NJ_C_CANVAS, "repaint", "()V", NULL, NULL);
+    f.vm->cur->in_timer_cb = 0;
+    CHECK(f.paints == paints + 3);
+    end(&f);
+}
+
 static void test_enqueue_from_paint(void)
 {
     fixture f;
@@ -640,6 +677,7 @@ int main(void)
     test_fifo_and_duplicates();
     test_flush_and_self_requeue();
     test_paint_and_present_order();
+    test_timer_repaint_during_paint();
     test_enqueue_from_paint();
     test_coalesced_service();
     test_nested_frame();

@@ -571,7 +571,10 @@ static void c_paint_now(nj_vm *vm)
      */
     int in_cb = (vm->in_callback != 0u) ||
                 (vm->cur != NULL && vm->cur->in_timer_cb != 0u);
-    if (!in_cb || vm->in_paint != 0u || !vm->repaint_pending) {
+    /* A frame-pump paint can yield to a TimerTask without setting in_paint.
+     * Leave its repaint queued until the active paint has released the
+     * shared Graphics and the application's paint state. */
+    if (!in_cb || vm->paint_active || vm->in_paint || !vm->repaint_pending) {
         return;
     }
     vm->in_paint = 1u;
