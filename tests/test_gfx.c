@@ -358,6 +358,32 @@ static void test_fill_rect(tctx *t)
     ts_free(&ts);
 }
 
+static void test_fill565_row_alignment(tctx *t)
+{
+    enum { WIDTH = 36, HEIGHT = 6 };
+    tsurf actual, ref;
+    nj_gfx g;
+    ts_init(&actual, WIDTH, HEIGHT, NJ_PIXFMT_RGB565, 4, C_WHITE);
+    ts_init(&ref, WIDTH, HEIGHT, NJ_PIXFMT_RGB565, 4, C_WHITE);
+    nj_gfx_init(&g, &actual.s);
+    nj_gfx_set_color(&g, C_BLUE);
+    for (int left = 1; left <= 2; ++left) {
+        for (int width = 1; width <= 33; ++width) {
+            ts_clear(&actual, C_WHITE);
+            ts_clear(&ref, C_WHITE);
+            nj_gfx_set_clip(&g, left, 1, width, HEIGHT - 2);
+            nj_gfx_fill_rect(&g, 0, 0, WIDTH, HEIGHT);
+            for (int y = 1; y < HEIGHT - 1; ++y)
+                for (int x = left; x < left + width; ++x)
+                    nj_surface_set(&ref.s, x, y, C_BLUE);
+            CHECK(t, memcmp(actual.buf, ref.buf, (size_t)actual.s.stride * HEIGHT) == 0);
+        }
+    }
+    CHECK(t, ts_pad_ok(&actual));
+    ts_free(&actual);
+    ts_free(&ref);
+}
+
 /* ================================================================== */
 /* 3. Lines                                                            */
 /* ================================================================== */
@@ -1974,6 +2000,49 @@ static void test_image_region_limits(tctx *t)
     ts_free(&expected);
 }
 
+/* Put clear, opaque and mixed groups in destination order for every
+ * transform. The clipped row ends with a partial group. */
+static void test_paint565_transformed_groups(tctx *t)
+{
+    enum { IW = 25, IH = 23, W = 23, H = 21, TARGET = 26 };
+    nj_u4 pixels[IW * IH];
+    nj_image img = {IW, IH, NJ_PIXFMT_ARGB8888, pixels, 1};
+
+    for (int pad = 0; pad <= 1; ++pad) {
+        tsurf actual, ref;
+        nj_gfx g;
+        ts_init(&actual, TARGET, TARGET, NJ_PIXFMT_RGB565, pad, C_WHITE);
+        ts_init(&ref, TARGET, TARGET, NJ_PIXFMT_RGB565, pad, C_WHITE);
+        nj_gfx_init(&g, &actual.s);
+        nj_gfx_translate(&g, 1, 1);
+        nj_gfx_set_clip(&g, 1, 0, 19, TARGET - 1);
+
+        for (int tr = 0; tr < 8; ++tr) {
+            int transform = TRANS_CASES[tr].transform;
+            ts_clear(&actual, C_WHITE);
+            ts_clear(&ref, C_WHITE);
+            memset(pixels, 0x5a, sizeof pixels);
+            for (int y = 0; y < H; ++y) {
+                for (int x = 0; x < W; ++x) {
+                    int i, j;
+                    ref_transform(transform, x, y, W, H, &i, &j);
+                    nj_u4 alpha = i < 5 ? 0 : i < 9 ? 255 : (nj_u4)(1 + 11 * i);
+                    nj_u4 rgb = ((nj_u4)(x + y * IW) * 2654435761u) & 0x00ffffffu;
+                    nj_u4 color = (alpha << 24) | rgb;
+                    pixels[(y + 1) * IW + x + 1] = color;
+                    if (i >= 1 && i < 20) nj_gfx_blend_pixel(&ref.s, i + 1, j + 1, color, 255);
+                }
+            }
+            nj_gfx_draw_region(&g, &img, 1, 1, W, H, transform,
+                               0, 0, NULL, 0, 0, NJ_ROP_PAINT);
+            CHECK(t, memcmp(actual.buf, ref.buf, (size_t)actual.s.stride * TARGET) == 0);
+            CHECK(t, ts_pad_ok(&actual));
+        }
+        ts_free(&actual);
+        ts_free(&ref);
+    }
+}
+
 /* Source-ordered differential oracle for transformed compositing.  The
  * reference uses the public single-pixel blend and forward transform. */
 static void test_transform_compositing(tctx *t)
@@ -2123,6 +2192,22 @@ static void test_transform_alias(tctx *t)
             CHECK(t, memcmp(data, expected, sizeof data) == 0);
         }
     }
+
+    for (int shift = 0; shift <= 4; shift += 2) {
+        nj_u4 data[10], expected[10];
+        nj_surface dst = {(nj_u1 *)data + shift, 8, 1, 16, NJ_PIXFMT_RGB565, 2};
+        nj_surface ref = dst;
+        nj_image img = {8, 1, NJ_PIXFMT_ARGB8888, data + 1, 1};
+        nj_gfx g;
+        ref.pixels = (nj_u1 *)expected + shift;
+        for (int i = 0; i < 10; ++i)
+            expected[i] = data[i] = 0xff000000u | ((nj_u4)i * 2654435761u & 0x00ffffffu);
+        for (int i = 0; i < 8; ++i)
+            nj_gfx_blend_pixel(&ref, i, 0, expected[8 - i], 255);
+        nj_gfx_init(&g, &dst);
+        nj_gfx_draw_image_rop(&g, &img, 0, 0, 0, 0, 8, 1, NJ_ROP_PAINT, NJ_TRANS_MIRROR);
+        CHECK(t, memcmp(data, expected, sizeof data) == 0);
+    }
 }
 
 static void test_short_masks(tctx *t)
@@ -2188,6 +2273,7 @@ int main(void)
 
     test_formats(&t);
     test_fill_rect(&t);
+    test_fill565_row_alignment(&t);
     test_lines(&t);
     test_rect(&t);
     test_arcs(&t);
@@ -2198,6 +2284,7 @@ int main(void)
     test_images(&t);
     test_paint565(&t);
     test_paint565_groups(&t);
+    test_paint565_transformed_groups(&t);
     test_opaque_rop(&t);
     test_clip_isolation(&t);
     test_guard_band(&t);

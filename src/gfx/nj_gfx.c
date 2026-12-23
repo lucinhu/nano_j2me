@@ -1568,6 +1568,25 @@ void nj_gfx_fill_rect(nj_gfx *g, int x, int y, int w, int h)
                 nj_u2 c16 = (nj_u2)nj_surface_format_color(NJ_PIXFMT_RGB565, g->color);
                 nj_u4 c32 = (nj_u4)c16 | ((nj_u4)c16 << 16);
                 nj_u1 *p = rowp + (nj_size)x0 * 2u;
+                if ((stride & 3) == 0) {
+                    /* Every row has the same alignment and width. Peel its
+                     * edge pixels and count packed stores once per rectangle. */
+                    unsigned head = (uintptr_t)p & 2u;
+                    int middle = wpx - (head != 0);
+                    int groups = middle / 8;
+                    int pairs = (middle / 2) % 4;
+                    while (rows-- > 0) {
+                        nj_u4 *d4 = (nj_u4 *)(p + head);
+                        if (head) *(nj_u2 *)p = c16;
+                        for (int j = 0; j < groups; ++j, d4 += 4) {
+                            d4[0] = c32; d4[1] = c32; d4[2] = c32; d4[3] = c32;
+                        }
+                        for (int j = 0; j < pairs; ++j) *d4++ = c32;
+                        if (middle & 1) *(nj_u2 *)d4 = c16;
+                        p += stride;
+                    }
+                    return;
+                }
                 while (rows-- > 0) {
                     nj_u2 *d2 = (nj_u2 *)p;
                     int n = wpx;
@@ -2367,6 +2386,47 @@ static inline void nj_blend565(nj_u1 *dp, nj_u4 argb)
     nj_put16_ua(dp, nj_rgb565_blend(nj_get16_ua(dp), argb));
 }
 
+static inline void nj_paint565_pixel(nj_u1 *dp, nj_u4 c)
+{
+    nj_u4 alpha = c >> 24;
+    if (alpha == 255u) nj_put16_ua(dp, nj_argb_to_565(c));
+    else if (alpha) nj_blend565(dp, c);
+}
+
+/* Opaque samples always replace and transparent samples leave memory alone.
+ * Return whether subsequent pixels should prefer the exact per-pixel loop. */
+static inline int nj_paint565_group(nj_u1 *dp, nj_u4 a, nj_u4 b, nj_u4 c, nj_u4 d)
+{
+    if ((a & b & c & d) >= 0xff000000u) {
+        nj_u2 colors[4] = {nj_argb_to_565(a), nj_argb_to_565(b),
+                          nj_argb_to_565(c), nj_argb_to_565(d)};
+        memcpy(dp, colors, sizeof colors);
+    } else if ((a | b | c | d) >> 24) {
+        nj_paint565_pixel(dp, a);
+        nj_paint565_pixel(dp + 2, b);
+        nj_paint565_pixel(dp + 4, c);
+        nj_paint565_pixel(dp + 6, d);
+        return 1;
+    }
+    return 0;
+}
+
+/* Native-width unsigned offsets keep a backwards last step well-defined.
+ * Only offsets for visible source pixels are used to form pointers. */
+static void nj_paint565_strided(nj_u1 *dp, const nj_u1 *src, size_t off, size_t step,
+                               int n, int grouped)
+{
+    int i, mixed = 0;
+    int group_end = grouped ? n - 4 : -1;
+    for (i = 0; i <= group_end && !mixed; i += 4, off += 4 * step, dp += 8) {
+        mixed = nj_paint565_group(dp, nj_word_get(src + off, 0),
+            nj_word_get(src + (off + step), 0), nj_word_get(src + (off + 2 * step), 0),
+            nj_word_get(src + (off + 3 * step), 0));
+    }
+    for (; i < n; ++i, off += step, dp += 2)
+        nj_paint565_pixel(dp, nj_word_get(src + off, 0));
+}
+
 static inline nj_u4 nj_blend_argb(nj_u4 dst, nj_u4 src)
 {
     const nj_u4 lanes = 0x00ff00ffu;
@@ -2472,6 +2532,19 @@ static inline void nj_565_row_from_argb(nj_u1 *dp, const nj_u1 *sp, int n, int b
         nj_u2 v = nj_argb_to_565(nj_word_get(sp, t));
         nj_put16_ua(dp + (nj_size)t * (nj_size)bpp, v);
     }
+}
+
+static int nj_blit_disjoint(const nj_surface *dst, const nj_u1 *src,
+                            nj_s8 src_stride, int src_height)
+{
+    uintptr_t sbase = (uintptr_t)src, dbase = (uintptr_t)dst->pixels;
+    /* Known image views use a positive pitch of at most four bytes per
+     * pixel and int dimensions. A larger pitch cannot prove disjointness
+     * here. This limit also bounds the byte span on both pointer widths. */
+    if (src_height <= 0 || src_stride <= 0 || src_stride > (nj_s8)INT_MAX * 4)
+        return 0;
+    return sbase <= dbase ? (nj_u8)(dbase - sbase) >= (nj_u8)src_stride * src_height
+                          : (nj_u8)(sbase - dbase) >= (nj_u8)dst->stride * dst->height;
 }
 
 /* Image mirrors are borrowed for this call only. In particular drawRGB's
@@ -2911,6 +2984,8 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
          * general loop, so the pictures do not move.
          */
         if (g->surf->format == NJ_PIXFMT_RGB565) {
+            int grouped = rop != NJ_ROP_SET && n >= 4 &&
+                          nj_blit_disjoint(g->surf, src, src_stride_bytes, image_height);
             for (Y = cy0; Y <= cy1; Y++) {
                 int j = (int)(Y - Y0);
                 const nj_u1 *sp = src
@@ -2918,16 +2993,13 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
                     + (nj_s8)(sx + first) * src_bpp;
                 nj_u1 *dp = dst + (nj_s8)Y * g->surf->stride
                           + (nj_s8)cx0 * bpp;
-                if (rop == NJ_ROP_SET || (n >= 32 && nj_argb_row_opaque(sp, n))) {
+                if (rop == NJ_ROP_SET || (!grouped && n >= 32 && nj_argb_row_opaque(sp, n))) {
                     nj_565_row_from_argb(dp, sp, n, bpp);
                 } else if (((uintptr_t)sp & 3u) == 0 && ((uintptr_t)dp & 1u) == 0) {
+                    /* Keep the four alpha samples in hand for the conversion. */
                     nj_rgb565_paint_row((nj_u2 *)dp, (const nj_u4 *)sp, n);
                 } else {
-                    for (i = 0; i < n; ++i, dp += 2) {
-                        nj_u4 c = nj_word_get(sp, i);
-                        if ((c >> 24) == 255u) nj_put16_ua(dp, nj_argb_to_565(c));
-                        else if (c >> 24) nj_blend565(dp, c);
-                    }
+                    nj_paint565_strided(dp, sp, 0, 4, n, grouped);
                 }
             }
             return;
@@ -3117,12 +3189,8 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
         int first = (int)(cx0 - X0), n = (int)(cx1 - cx0 + 1);
         /* Grouped reads must not observe a different source when a C caller
          * supplies overlapping image views. Keep the old pixel order then. */
-        uintptr_t sbase = (uintptr_t)src, dbase = (uintptr_t)dst;
-        int grouped_width = n;
-        if (image_height <= 0 ||
-            (sbase <= dbase ? (nj_u8)(dbase - sbase) < (nj_u8)src_stride_bytes * image_height
-                            : (nj_u8)(sbase - dbase) < (nj_u8)g->surf->stride * g->surf->height))
-            grouped_width = 0;
+        int grouped = n >= 4 && nj_blit_disjoint(g->surf, src, src_stride_bytes, image_height);
+        int grouped_width = grouped ? n : 0;
 
         if (sw == 1 && sh == 1) {
             nj_u4 c = nj_word_get(src + (nj_s8)sy * src_stride_bytes + (nj_s8)sx * 4, 0);
@@ -3130,11 +3198,7 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
 
             if (bpp == 4) {
                 nj_paint_argb_pixel(dp, c);
-            } else if ((c >> 24) == 255) {
-                nj_dst_pixel(dp, 2, NJ_PIXFMT_RGB565, c);
-            } else if ((c >> 24) != 0) {
-                nj_blend565(dp, c);
-            }
+            } else nj_paint565_pixel(dp, c);
             return;
         }
         step = nj_trans_row_step(transform, 4, src_stride_bytes);
@@ -3163,18 +3227,7 @@ static void nj_region_draw(nj_gfx *g, const nj_u1 *src, nj_s8 src_stride_bytes,
                 }
                 for (; i < n; i++, off += step, dp += 4)
                     nj_paint_argb_pixel(dp, nj_word_get(src + off, 0));
-            } else {
-                for (i = 0; i < n; i++, off += step, dp += 2) {
-                    nj_u4 c = nj_word_get(src + off, 0);
-                    nj_u4 a = c >> 24;
-
-                    if (a == 255) {
-                        nj_dst_pixel(dp, 2, NJ_PIXFMT_RGB565, c);
-                    } else if (a != 0) {
-                        nj_blend565(dp, c);
-                    }
-                }
-            }
+            } else nj_paint565_strided(dp, src, (size_t)off, (size_t)step, n, grouped);
         }
         return;
     }
