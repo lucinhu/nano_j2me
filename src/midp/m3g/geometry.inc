@@ -1777,32 +1777,39 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
        IndexBuffer is a list.  Neither carries a vertex count, so a strip with
        lengths walks its own count and a list walks the vertex range. */
     if (ib) {
-        nj_field *f;
+        nj_ref data, lengths = NULL;
 
-        /* The object's own class decides which fields exist: a strip has
-           lengths, a plain IndexBuffer does not. */
+        /* The field memo keys on the declaring class. Looking up inherited
+           fields by a strip's name misses on every draw. Keep the dynamic
+           lookup for other classes, which may declare their own fields. */
         cn = nj_ref_class_name(ib);
         if (!cn) { cn = NJ_C_IBUF; }
-        f = nj_field_lookup(vm, cn, "_nj_ib_data", "[I", 0);
-        if (f) {
-            nj_ref a = nj_rget(vm, ib, f);
-            if (a) {
-                idx = (const nj_s4 *)nj_array_data(a);
-                ilimit = (nj_s4)a->length;
+        int strip = strcmp(cn, NJ_C_TSA) == 0;
+        if (strip || strcmp(cn, NJ_C_IBUF) == 0) {
+            data = m3g_ref(vm, ib, NJ_HF_M3G_IBUF_DATA);
+            icount = m3g_int(vm, ib, NJ_HF_M3G_IBUF_COUNT);
+            if (strip) {
+                lengths = m3g_ref(vm, ib, NJ_HF_M3G_TSA_LENGTHS);
+                ifirst = m3g_int(vm, ib, NJ_HF_M3G_TSA_FIRST);
             }
+        } else {
+            nj_field *f = nj_field_lookup(vm, cn, "_nj_ib_data", "[I", 0);
+            data = f ? nj_rget(vm, ib, f) : NULL;
+            f = nj_field_lookup(vm, cn, "_nj_ib_count", "I", 0);
+            if (f) icount = nj_iget(vm, ib, f);
+            f = nj_field_lookup(vm, cn, "_nj_lengths", "[I", 0);
+            if (f) lengths = nj_rget(vm, ib, f);
+            f = nj_field_lookup(vm, cn, "_nj_first", "I", 0);
+            if (f) ifirst = nj_iget(vm, ib, f);
         }
-        f = nj_field_lookup(vm, cn, "_nj_ib_count", "I", 0);
-        if (f) { icount = nj_iget(vm, ib, f); }
-        f = nj_field_lookup(vm, cn, "_nj_lengths", "[I", 0);
-        if (f) {
-            nj_ref a = nj_rget(vm, ib, f);
-            if (a) {
-                lens = (const nj_s4 *)nj_array_data(a);
-                nstrip = (nj_s4)a->length;
-            }
+        if (data) {
+            idx = (const nj_s4 *)nj_array_data(data);
+            ilimit = (nj_s4)data->length;
         }
-        f = nj_field_lookup(vm, cn, "_nj_first", "I", 0);
-        if (f) { ifirst = nj_iget(vm, ib, f); }
+        if (lengths) {
+            lens = (const nj_s4 *)nj_array_data(lengths);
+            nstrip = (nj_s4)lengths->length;
+        }
     }
     r.idx = idx;
     r.icount = icount;

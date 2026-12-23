@@ -1,6 +1,6 @@
 /* Hashtable regressions: GC during array construction/enumeration, and
  * collision-heavy growth must not invoke user equals() while relocating. */
-#include "nj_internal.h"
+#include "nj_midp.h"
 #include "nj2me/nj.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -173,10 +173,60 @@ static void check_enumerator_gc(nj_port *port)
     nj_vm_destroy(vm);
 }
 
+/* Run the reads inside a native frame, just as the scene walker does. */
+NJ_NATIVE_FN(probe_vector)
+{
+    nj_ref v = NJ_THIS(args);
+    nj_value item;
+    if (nj_midp_vector_size(vm, v, ret) != NJ_OK) return NJ_ERR;
+    if (nj_midp_vector_at(vm, v, ret->i - 1, &item) != NJ_OK) return NJ_ERR;
+    if (item.r != v) ret->i = -1;
+    return NJ_OK;
+}
+
+NJ_NATIVE_FN(replace_element)
+{
+    ret->r = NULL;
+    return NJ_OK;
+}
+
+static void check_vector_reads(nj_port *port)
+{
+    const char *vec = "java/util/Vector";
+    nj_vm *vm = nj_vm_create(port, 512u * 1024u);
+    CHECK(vm, "Vector VM");
+    nj_ref v = nj_root(vm, nj_object_new(vm, vec));
+    nj_value a, r;
+    a.i = 1;
+    CHECK(v && nj_call_special(vm, v, vec, "<init>", "(I)V", &a, NULL) == NJ_OK,
+          "small Vector");
+    nj_method *probe = nj_method_lookup(v->cls, "capacity", "()I");
+    nj_method *at = nj_method_lookup(v->cls, "elementAt", "(I)Ljava/lang/Object;");
+    CHECK(probe && at, "Vector method lookup");
+    probe->native = probe_vector;
+    CHECK(nj_call(vm, v, vec, "capacity", "()I", NULL, &r) != NJ_OK && vm->exception,
+          "negative index follows the throwing method");
+    nj_clear_exception(vm);
+    for (int n = 1; n <= 16; ++n) {
+        a.r = v;
+        CHECK(nj_call(vm, v, vec, "addElement", "(Ljava/lang/Object;)V", &a, NULL) == NJ_OK,
+              "Vector grows");
+        nj_u8 before = vm->native_calls;
+        CHECK(nj_call_int(vm, v, vec, "capacity", "()I", NULL) == n,
+              "read current count and array after growth");
+        CHECK(vm->native_calls == before + 1, "no nested calls after warmup");
+    }
+    at->native = replace_element;
+    CHECK(nj_call_int(vm, v, vec, "capacity", "()I", NULL) == -1 && !vm->exception,
+          "replaced elementAt binding remains observable");
+    nj_vm_destroy(vm);
+}
+
 int main(void)
 {
     nj_port port;
     CHECK(nj_port_headless(&port) == NJ_OK, "headless port");
+    check_vector_reads(&port);
     check_collisions(&port);
     check_array_gc(&port);
     check_enumerator_gc(&port);

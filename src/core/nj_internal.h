@@ -447,6 +447,8 @@ enum {
 #include "nj_render_fields.def"
 #undef NJ_RENDER_FIELD
 #endif
+    NJ_HF_VEC_DATA,     /* java/util/Vector.elementData [Ljava/lang/Object; */
+    NJ_HF_VEC_COUNT,    /* java/util/Vector.elementCount I */
     NJ_HF_BAIS_BUF,     /* java/io/ByteArrayInputStream.buf   [B */
     NJ_HF_BAIS_POS,     /* java/io/ByteArrayInputStream.pos   I  */
     NJ_HF_BAIS_COUNT,   /* java/io/ByteArrayInputStream.count I  */

@@ -32,6 +32,27 @@ makes a benchmark of a MIDlet that never exits reproducible - without it the run
 has to be killed from outside, the counters are lost with it, and the frame
 count depends on how loaded the machine was.
 
+### Stream and scene workloads
+
+For binary loading, time a fixed number of primitive reads and check the
+result and final stream position. A DataInputStream backed by the original
+ByteArrayInputStream can read a primitive in one pass after read() binds.
+Subclasses and replacements still dispatch through the VM.
+
+For scene graphs, compare the same number of World renders, checking both
+pixels and triangle counts. The renderer walks visible nodes once for lights
+and meshes, with a second mesh pass if its initial array fills. A native
+Vector read reloads its count and storage each time. Consecutive software
+draws with the same vertex buffer, index buffer and appearance can reuse
+setup within one pass. Each instance still transforms its own vertices.
+Skinning, sprites, mip chains and Java dispatch invalidate that reuse.
+
+The native call count includes bridge crossings. It can therefore decrease
+for identical Java bytecode, input bytes and geometry. The regression tests
+exercise stream overrides, short reads, Vector growth and shared meshes.
+
+    ctest --test-dir build -R '^test_(lib|util|m3g)$' --output-on-failure
+
 ## Bytecode throughput
 
 Bytecode rate has to be measured on a compute-bound workload. A game thread

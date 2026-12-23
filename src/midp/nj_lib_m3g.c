@@ -1640,6 +1640,47 @@ nj_status nj_m3g_objects_probe(const nj_u1 *p, nj_u4 n, nj_u4 *count,
 static nj_field *m3g_fof(nj_vm *vm, const char *cls, const char *name,
                          const char *desc);
 
+/* Per-draw state is mutable. Cache only the resolved field metadata
+ * in this VM, and read the Java value again for each draw. A failed
+ * lookup still raises the same InternalError and is retried next time. */
+static nj_field *m3g_resolve_field(nj_vm *vm, int slot)
+{
+    static const struct { const char *cls, *name, *desc; } fields[] = {
+#define NJ_RENDER_FIELD(id, cls, name, desc) [NJ_HF_M3G_##id] = { cls, name, desc },
+#include "nj_render_fields.def"
+#undef NJ_RENDER_FIELD
+    };
+    nj_field *f = m3g_fof(vm, fields[slot].cls, fields[slot].name, fields[slot].desc);
+#if NJ_ENABLE_HOT_FIELDS
+    vm->hot_field[slot] = f;
+#endif
+    return f;
+}
+
+static inline nj_field *m3g_field(nj_vm *vm, int slot)
+{
+#if NJ_ENABLE_HOT_FIELDS
+    nj_field *f = vm->hot_field[slot];
+    if (f) return f;
+#endif
+    return m3g_resolve_field(vm, slot);
+}
+
+static inline nj_ref m3g_ref(nj_vm *vm, nj_ref obj, int slot)
+{
+    const nj_field *f = m3g_field(vm, slot);
+    return f ? nj_field_read_ref_fast(vm, obj, f) : NULL;
+}
+
+static inline nj_s4 m3g_int(nj_vm *vm, nj_ref obj, int slot)
+{
+    const nj_field *f = m3g_field(vm, slot);
+    if (!f) return 0;
+    /* Match nj_iget: float values are exchanged as raw Java bits. */
+    if (f->ptype == NJ_PT_FLOAT) return (nj_s4)nj_field_read_bits32_fast(vm, obj, f);
+    return nj_field_read_int_fast(vm, obj, f);
+}
+
 /* Keep mutability in the existing format word, not another per-image field.
  * Pixel uploads must not change it, and every format consumer masks it out. */
 #define M3G_IMAGE_MUTABLE 0x100u
@@ -1716,16 +1757,23 @@ static nj_ref mat_new(nj_vm *vm)
 static void mat_mul(const float *a, const float *b, float *out)
 {
     float r[NJ_MF];
-    int i, j, k;
+    int i, k;
 
+    /* Accumulate one row at a time. Share each left operand across four
+     * columns without changing the summation order or breaking in-place use. */
     for (i = 0; i < 4; i++) {
-        for (j = 0; j < 4; j++) {
-            float s = 0.0f;
-            for (k = 0; k < 4; k++) {
-                s += a[i * 4 + k] * b[k * 4 + j];
-            }
-            r[i * 4 + j] = s;
+        float x = 0.0f, y = 0.0f, z = 0.0f, w = 0.0f;
+        for (k = 0; k < 4; k++) {
+            float v = a[i * 4 + k];
+            x += v * b[k * 4];
+            y += v * b[k * 4 + 1];
+            z += v * b[k * 4 + 2];
+            w += v * b[k * 4 + 3];
         }
+        r[i * 4] = x;
+        r[i * 4 + 1] = y;
+        r[i * 4 + 2] = z;
+        r[i * 4 + 3] = w;
     }
     memcpy(out, r, sizeof(r));
 }
@@ -2869,21 +2917,18 @@ static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
     }
 
     if (m3g_is_a(vm, self, NJ_C_GROUP)) {
-        nj_ref kids = nj_rget(vm, self, m3g_fof(vm, NJ_C_GROUP,
-                                                "_nj_kids", "L" NJ_C_VECTOR ";"));
+        nj_ref kids = m3g_ref(vm, self, NJ_HF_M3G_GROUP_KIDS);
         nj_value n;
 
         if (kids) {
-            if (nj_call(vm, kids, NJ_C_VECTOR, "size", "()I", NULL, &n) != NJ_OK) {
+            if (nj_midp_vector_size(vm, kids, &n) != NJ_OK) {
                 (void)nj_take_exception(vm);
                 n.i = 0;
             }
             for (; n.i > 0; n.i--) {
-                nj_value a[5], e;
+                nj_value e;
 
-                a[0].i = n.i - 1;
-                if (nj_call(vm, kids, NJ_C_VECTOR, "elementAt",
-                            "(I)Ljava/lang/Object;", a, &e) == NJ_OK && e.r) {
+                if (nj_midp_vector_at(vm, kids, n.i - 1, &e) == NJ_OK && e.r) {
                     nj_s4 v = m3g_animate_object(vm, e.r, time, scratch,
                                                 depth + 1u);
                     if (v < validity) {
@@ -2894,26 +2939,23 @@ static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
         }
     }
 
-    tracks = nj_rget(vm, self, m3g_fof(vm, NJ_C_O3D, "_nj_tracks",
-                                       "L" NJ_C_VECTOR ";"));
+    tracks = m3g_ref(vm, self, NJ_HF_M3G_O3D_TRACKS);
     if (tracks) {
         nj_value n;
         nj_s4 i = 0;
 
-        if (nj_call(vm, tracks, NJ_C_VECTOR, "size", "()I", NULL, &n) != NJ_OK) {
+        if (nj_midp_vector_size(vm, tracks, &n) != NJ_OK) {
             (void)nj_take_exception(vm);
             n.i = 0;
         }
         while (i < n.i) {
-            nj_value a[5], e;
+            nj_value e;
             nj_ref track;
             nj_s4 prop, j;
             float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
             float wsum = 0.0f;
 
-            a[0].i = i;
-            if (nj_call(vm, tracks, NJ_C_VECTOR, "elementAt",
-                        "(I)Ljava/lang/Object;", a, &e) != NJ_OK || !e.r) {
+            if (nj_midp_vector_at(vm, tracks, i, &e) != NJ_OK || !e.r) {
                 (void)nj_take_exception(vm);
                 i++;
                 continue;
@@ -2921,13 +2963,11 @@ static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
             track = e.r;
             prop = nj_iget(vm, track, m3g_fof(vm, NJ_C_ATRACK, "_nj_prop", "I"));
             for (j = i; j < n.i; j++) {
-                nj_value aj[5], ej;
+                nj_value ej;
                 nj_ref tj;
                 float vals[4], w = 0.0f;
 
-                aj[0].i = j;
-                if (nj_call(vm, tracks, NJ_C_VECTOR, "elementAt",
-                            "(I)Ljava/lang/Object;", aj, &ej) != NJ_OK || !ej.r) {
+                if (nj_midp_vector_at(vm, tracks, j, &ej) != NJ_OK || !ej.r) {
                     (void)nj_take_exception(vm);
                     break;
                 }
@@ -3314,9 +3354,7 @@ NJFN(m3g_render_set)
 
 NJFN(m3g_render_get)
 {
-    nj_field *h = nj_field_lookup(vm, NJ_C_NODE, "_nj_hidden", "Z", 0);
-
-    ret->i = (h && nj_iget(vm, NJ_THIS(args), h)) ? 0 : 1;
+    ret->i = !m3g_int(vm, NJ_THIS(args), NJ_HF_M3G_NODE_HIDDEN);
     return NJ_OK;
 }
 
@@ -4559,9 +4597,17 @@ nj_status nj_m3g_load_geometry(nj_vm *vm, const nj_m3g_object *objs, nj_u4 nobj,
 }
 
 
-static void collect_walk(nj_vm *vm, nj_ref o, nj_ref *out, float *mats,
-                         const float *parent, nj_u4 cap, nj_u4 *n, int depth,
-                         int apply_own)
+/* Meshes count past capacity so a large scene can retry. Lights use
+ * a bounded list and are consumed in the same depth-first order. */
+typedef struct {
+    nj_ref *objects;
+    float *matrices;
+    nj_u4 capacity, count;
+} m3g_scene_list;
+
+static void collect_walk(nj_vm *vm, nj_ref o, m3g_scene_list *meshes,
+                         m3g_scene_list *lights, const float *parent,
+                         int depth, int apply_own)
 {
     const char *cn;
     nj_ref kids, m;
@@ -4579,70 +4625,51 @@ static void collect_walk(nj_vm *vm, nj_ref o, nj_ref *out, float *mats,
      * the rally title hides meshes that way and its 3D view showed a patch of
      * flat tyre texture over the car because of it.
      */
-    {
-        nj_field *hf = nj_field_lookup(vm, NJ_C_NODE, "_nj_hidden", "Z", 0);
-
-        if (hf && nj_iget(vm, o, hf)) {
-            return;
-        }
-    }
+    if (m3g_int(vm, o, NJ_HF_M3G_NODE_HIDDEN)) return;
     cn = nj_ref_class_name(o);
-    /*
-     * Every object this walk visits is a Transformable (a Mesh is a Node, a
-     * Group and a World are Groups), so its own matrix may be read - and it
-     * must be read only for those classes: nj_field_lookup() finds a field by
-     * name in any class, so asking a Camera for "_nj_m" would read whatever
-     * sits at that offset in it.
-     */
-    memcpy(model, parent, sizeof(model));
-    m = nj_rget(vm, o, nj_field_lookup(vm, NJ_C_XABLE, "_nj_m", "[F", 0));
-    if (apply_own && m && nj_array_length(m) >= 16) {
-        mat_mul(parent, (const float *)nj_array_data(m), model);
-    }
-    /*
-     * Which class the object is decides what may be read out of it.  A
-     * built-in class has one super, so MorphingMesh and SkinnedMesh are
-     * meshes and World is a Group, and asking by name is how this walk knows.
-     *
-     * nj_field_lookup() is NOT that test: it finds a field by name in any
-     * class and nj_rget() then reads that offset out of the object in front
-     * of it.  Reading "_nj_kids" that way out of a Camera - which has no such
-     * field, and whose own fields sit at those offsets - produced 0x1 as a
-     * "Vector", and the renderer then walked into it and crashed.
-     */
-    if (cn != NULL && (strcmp(cn, NJ_C_MESH) == 0 ||
-                       strcmp(cn, NJ_C_MORPH) == 0 ||
-                       strcmp(cn, NJ_C_SKIN) == 0 ||
-                       strcmp(cn, NJ_C_SPRITE3D) == 0 ||
-                       strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
-        if (*n < cap) {
-            out[*n] = o;
-            if (mats) { memcpy(mats + (*n) * 16u, model, sizeof(model)); }
-        }
-        (*n)++;
+    /* A non-group such as a Camera must never be read as a Group.
+     * Skip its matrix as well when neither list needs it. */
+    if (!cn) return;
+    m3g_scene_list *dst = NULL;
+    if (meshes && (strcmp(cn, NJ_C_MESH) == 0 || strcmp(cn, NJ_C_MORPH) == 0 ||
+                   strcmp(cn, NJ_C_SKIN) == 0 || strcmp(cn, NJ_C_SPRITE3D) == 0 ||
+                   strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
+        dst = meshes;
+    } else if (lights && strcmp(cn, NJ_C_LIGHT) == 0) {
+        dst = lights;
+    } else if (strcmp(cn, NJ_C_GROUP) != 0 && strcmp(cn, NJ_C_WORLD) != 0) {
         return;
     }
-    if (cn == NULL || (strcmp(cn, NJ_C_GROUP) != 0 &&
-                       strcmp(cn, NJ_C_WORLD) != 0)) {
-        return;                  /* a Camera or a Light: no children */
+    if (dst) {
+        if (dst->count >= dst->capacity) {
+            if (dst == meshes) ++dst->count;
+            return;
+        }
+        dst->objects[dst->count++] = o;
+        if (!dst->matrices) return;
     }
-    kids = nj_rget(vm, o, nj_field_lookup(vm, NJ_C_GROUP, "_nj_kids",
-                                          "L" NJ_C_VECTOR ";", 0));
+    float *out = dst ? dst->matrices + (dst->count - 1u) * 16u : model;
+    m = apply_own ? m3g_ref(vm, o, NJ_HF_M3G_XABLE_M) : NULL;
+    if (m && nj_array_length(m) >= 16) {
+        mat_mul(parent, (const float *)nj_array_data(m), out);
+    } else {
+        memcpy(out, parent, sizeof(model));
+    }
+    if (dst) return;
+    kids = m3g_ref(vm, o, NJ_HF_M3G_GROUP_KIDS);
     if (!kids) { return; }
     v.i = 0;
-    if (nj_call(vm, kids, NJ_C_VECTOR, "size", "()I", NULL, &v) != NJ_OK) {
+    if (nj_midp_vector_size(vm, kids, &v) != NJ_OK) {
         return;
     }
     len = (nj_u4)v.i;
     for (i = 0u; i < len; i++) {
-        nj_value a, r;
-        a.i = (nj_s4)i;
+        nj_value r;
         r.r = 0;
-        if (nj_call(vm, kids, NJ_C_VECTOR, "elementAt",
-                    "(I)Ljava/lang/Object;", &a, &r) != NJ_OK) {
+        if (nj_midp_vector_at(vm, kids, (nj_s4)i, &r) != NJ_OK) {
             continue;
         }
-        collect_walk(vm, r.r, out, mats, model, cap, n, depth + 1, 1);
+        collect_walk(vm, r.r, meshes, lights, model, depth + 1, 1);
     }
 }
 
@@ -4686,25 +4713,22 @@ static int cam_walk(nj_vm *vm, nj_ref o, nj_ref cam, float *out, int depth)
                        strcmp(cn, NJ_C_WORLD) != 0)) {
         return 0;                /* a Camera, a Light, a Sprite: no children */
     }
-    kids = nj_rget(vm, o, nj_field_lookup(vm, NJ_C_GROUP, "_nj_kids",
-                                          "L" NJ_C_VECTOR ";", 0));
+    kids = m3g_ref(vm, o, NJ_HF_M3G_GROUP_KIDS);
     if (!kids) {
         return 0;
     }
     v.i = 0;
-    if (nj_call(vm, kids, NJ_C_VECTOR, "size", "()I", NULL, &v) != NJ_OK) {
+    if (nj_midp_vector_size(vm, kids, &v) != NJ_OK) {
         return 0;
     }
     len = (nj_u4)v.i;
     for (i = 0u; i < len; i++) {
-        nj_value a, r;
+        nj_value r;
         nj_ref child;
         float sub[16], own[16];
 
-        a.i = (nj_s4)i;
         r.r = 0;
-        if (nj_call(vm, kids, NJ_C_VECTOR, "elementAt",
-                    "(I)Ljava/lang/Object;", &a, &r) != NJ_OK || !r.r) {
+        if (nj_midp_vector_at(vm, kids, (nj_s4)i, &r) != NJ_OK || !r.r) {
             continue;
         }
         child = r.r;
@@ -4713,7 +4737,7 @@ static int cam_walk(nj_vm *vm, nj_ref o, nj_ref cam, float *out, int depth)
         }
         memset(own, 0, sizeof(own));
         own[0] = own[5] = own[10] = own[15] = 1.0f;
-        m = nj_rget(vm, child, nj_field_lookup(vm, NJ_C_XABLE, "_nj_m", "[F", 0));
+        m = m3g_ref(vm, child, NJ_HF_M3G_XABLE_M);
         if (m && nj_array_length(m) >= 16) {
             memcpy(own, nj_array_data(m), sizeof(own));
         }
@@ -4732,7 +4756,7 @@ static int cam_walk(nj_vm *vm, nj_ref o, nj_ref cam, float *out, int depth)
 nj_u4 nj_m3g_collect_meshes_m(nj_vm *vm, nj_ref root, nj_ref *out, float *mats,
                               nj_u4 cap)
 {
-    nj_u4 n = 0u;
+    m3g_scene_list meshes = {out, mats, cap, 0};
     float id[16];
 
     if (!vm || !root) {
@@ -4740,8 +4764,8 @@ nj_u4 nj_m3g_collect_meshes_m(nj_vm *vm, nj_ref root, nj_ref *out, float *mats,
     }
     memset(id, 0, sizeof(id));
     id[0] = id[5] = id[10] = id[15] = 1.0f;
-    collect_walk(vm, root, out, mats, id, cap, &n, 0, 1);
-    return n;
+    collect_walk(vm, root, &meshes, NULL, id, 0, 1);
+    return meshes.count;
 }
 
 /*
@@ -4934,9 +4958,6 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                             nj_ref *meshes, float *mats, nj_u4 n,
                             const nj_ref *slights, const float *slmats,
                             nj_s4 snlights);
-static void collect_lights_walk(nj_vm *vm, nj_ref o, nj_ref *out, float *mats,
-                                const float *parent, nj_u4 cap, nj_u4 *n,
-                                int depth);
 
 /* Mesh nodes a render draws from a stack array before growing to host memory:
  * most scenes fit, and this keeps the common case allocation-free. */
@@ -4951,16 +4972,15 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
     nj_ref target;
     nj_ref slights[16];
     float slmats[16 * 16];
-    const nj_ref *slightp = NULL;
-    const float *smatp = NULL;
-    nj_s4 snlight = 0;
+    m3g_scene_list lights = {slights, slmats, 16u, 0u};
+    const char *root_name = nj_ref_class_name(root);
+    int world = root_name && strcmp(root_name, NJ_C_WORLD) == 0;
     nj_u4 n;
     nj_s4 vw, vh;
 
     vm->m3g_renders++;
 
-    target = nj_rget(vm, self, nj_field_lookup(vm, NJ_C_G3D, "_nj_target",
-                                               "Ljava/lang/Object;", 0));
+    target = m3g_ref(vm, self, NJ_HF_M3G_G3D_TARGET);
     if (!target || !nj_heap_owns(vm, target)) {
         return NJ_OK;               /* nothing was bound to draw into */
     }
@@ -4972,8 +4992,8 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
      * through - including the World's active camera, which is the way the
      * corpus names its camera (World.setActiveCamera(), not setCamera()).
      */
-    vw = nj_iget(vm, self, nj_field_lookup(vm, NJ_C_G3D, "_nj_vw", "I", 0));
-    vh = nj_iget(vm, self, nj_field_lookup(vm, NJ_C_G3D, "_nj_vh", "I", 0));
+    vw = m3g_int(vm, self, NJ_HF_M3G_G3D_VW);
+    vh = m3g_int(vm, self, NJ_HF_M3G_G3D_VH);
     if (vw <= 0 || vh <= 0) {
         int tw = 0, th = 0;
 
@@ -4986,8 +5006,7 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
     /* Only render(World) clears implicitly, including a null/default
      * Background. render(Node, Transform) treats a World as an ordinary Group
      * and must preserve the color and depth from earlier immediate draws. */
-    if (!node_render && nj_ref_class_name(root) &&
-        strcmp(nj_ref_class_name(root), NJ_C_WORLD) == 0) {
+    if (!node_render && world) {
         nj_ref bg = nj_rget(vm, root, m3g_fof(vm, NJ_C_WORLD, "_nj_bg",
                                               "L" NJ_C_BG ";"));
         nj_value ca[1];
@@ -4997,77 +5016,33 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
         if (st != NJ_OK) return st;
     }
 
-    /*
-     * Each mesh draws through the same pipeline the immediate
-     * render(VertexBuffer, IndexBuffer, Appearance, Transform, int) uses:
-     * the model matrix from the walk, the mesh's vertex buffer, its index
-     * buffer and its first submesh appearance.  That is what gives a World
-     * its materials, textures, lighting, fog, culling and depth - before
-     * this, a World was drawn as flat white triangles with no transform.
-     */
-    /*
-     * render(World) is lit by the Light nodes that are part of that World.
-     * It is a per-World set: two Worlds in one title do not share lights, a
-     * Light the title created and added to this World counts, and a light
-     * that was right for another World must not leak in.  Collect on every
-     * World render - the walk is cheap next to the raster - and keep the
-     * Graphics3D's own addLight list out of it.
-     */
-    if (nj_ref_class_name(root) &&
-        strcmp(nj_ref_class_name(root), NJ_C_WORLD) == 0) {
+    /* render(World) shares the mesh walk below. render(Node, Transform)
+     * replaces the root transform only for meshes, so its lights still
+     * require the original root transform. Non-World draws also retain the
+     * Graphics3D list when the application has installed its own lights. */
+    if ((world && node_render) ||
+        (!world && m3g_int(vm, self, NJ_HF_M3G_G3D_NLIGHTS) == 0)) {
         float ident[16];
-        nj_u4 ln = 0u;
-
-        memset(ident, 0, sizeof(ident));
-        ident[0] = ident[5] = ident[10] = ident[15] = 1.0f;
-        collect_lights_walk(vm, root, slights, slmats, ident, 16u, &ln, 0);
-        slightp = slights;
-        smatp = slmats;
-        snlight = (nj_s4)ln;
+        mat_identity(ident);
+        collect_walk(vm, root, NULL, &lights, ident, 0, 1);
     }
-    /*
-     * A scene whose lights are nodes in it lights itself: fill the
-     * Graphics3D's light list from the graph when the title never called
-     * addLight.  Not done for a World: its own set was collected above.
-     */
-    if (!slightp &&
-        nj_iget(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_nlights", "I")) == 0) {
-        nj_ref lrefs[16];
-        float lmat[16 * 16];
-        float ident[16];
-        nj_u4 ln = 0u;
-
-        memset(ident, 0, sizeof(ident));
-        ident[0] = ident[5] = ident[10] = ident[15] = 1.0f;
-        collect_lights_walk(vm, root, lrefs, lmat, ident, 16u, &ln, 0);
-        if (ln > 0u) {
-            nj_ref arr = nj_object_array_new(vm, NJ_C_LIGHT, ln);
-            nj_ref fm = nj_array_new(vm, "F", ln * 16u);
-            nj_u4 li;
-            /*
-             * The two arrays are temporary: they only have to survive the
-             * field writes below.  Rooting them without a matching release
-             * pins them - and everything they reference - for the life of the
-             * VM, and nj_vm_can_save() refuses to snapshot while any root is
-             * held, so a title taking this path would silently lose
-             * --save-state.  Same failure mode as the Image2D constructor.
-             */
-            nj_u4 mark = nj_root_mark(vm);
-
-            for (li = 0u; li < ln; li++) {
-                nj_array_set_ref(arr, li, lrefs[li]);
-                memcpy((float *)nj_array_data(fm) + (nj_size)li * 16u,
-                       lmat + (nj_size)li * 16u, sizeof(float) * 16u);
-            }
-            nj_root(vm, arr);
-            nj_root(vm, fm);
-            nj_rput(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_lights",
-                                      "[L" NJ_C_LIGHT ";"), arr);
-            nj_rput(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_lmats", "[F"), fm);
-            nj_iput(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_nlights", "I"),
-                    (nj_s4)ln);
+    if (!world && lights.count) {
+        nj_u4 ln = lights.count;
+        nj_u4 mark = nj_root_mark(vm);
+        nj_ref arr = nj_root(vm, nj_object_array_new(vm, NJ_C_LIGHT, ln));
+        nj_ref fm = nj_root(vm, nj_array_new(vm, "F", ln * 16u));
+        if (!arr || !fm) {
             nj_root_release(vm, mark);
+            return nj_throw_oom(vm);
         }
+        for (nj_u4 li = 0u; li < ln; li++) {
+            nj_array_set_ref(arr, li, slights[li]);
+        }
+        memcpy(nj_array_data(fm), slmats, (nj_size)ln * 16u * sizeof(float));
+        nj_rput(vm, self, m3g_field(vm, NJ_HF_M3G_G3D_LIGHTS), arr);
+        nj_rput(vm, self, m3g_field(vm, NJ_HF_M3G_G3D_LMATS), fm);
+        nj_iput(vm, self, m3g_field(vm, NJ_HF_M3G_G3D_NLIGHTS), (nj_s4)ln);
+        nj_root_release(vm, mark);
     }
     {
         /*
@@ -5095,16 +5070,12 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
             given = mat_of(vm, NJ_ARG_REF(args, 1), NJ_C_XFORM, "_nj_m");
         }
         for (;;) {
-            if (node_render) {
-                n = 0u;
-                /* render(Node, Transform) replaces the root's local
-                   transform; descendants retain their transforms relative to
-                   that root. */
-                collect_walk(vm, root, meshv, matv, given ? given : identity,
-                             cap, &n, 0, 0);
-            } else {
-                n = nj_m3g_collect_meshes_m(vm, root, meshv, matv, cap);
-            }
+            m3g_scene_list meshes = {meshv, matv, cap, 0u};
+            /* A larger second pass only needs to recollect meshes. */
+            collect_walk(vm, root, &meshes,
+                         world && !node_render && !heap ? &lights : NULL,
+                         given ? given : identity, 0, !node_render);
+            n = meshes.count;
             if (n <= cap || heap != NULL) {
                 break;
             }
@@ -5127,7 +5098,8 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
         }
         {
             (void)m3g_world_draw(vm, self, root, meshv, matv, n,
-                                slightp, smatp, snlight);
+                                world ? slights : NULL, world ? slmats : NULL,
+                                world ? (nj_s4)lights.count : 0);
         }
         if (heap != NULL) {
             nj_host_free(vm, heap);
@@ -11213,47 +11185,6 @@ M3G_F_GET(m3g_g3d_getDepthRangeFar, NJ_C_G3D, "_nj_drfar")
 /* The software pipeline shares private VM and M3G types with this unit. */
 #include "m3g/raster.inc"
 
-/* Per-draw state is mutable. Cache only the resolved field metadata
- * in this VM, and read the Java value again for each draw. A failed
- * lookup still raises the same InternalError and is retried next time. */
-static nj_field *m3g_resolve_field(nj_vm *vm, int slot)
-{
-    static const struct { const char *cls, *name, *desc; } fields[] = {
-#define NJ_RENDER_FIELD(id, cls, name, desc) [NJ_HF_M3G_##id] = { cls, name, desc },
-#include "nj_render_fields.def"
-#undef NJ_RENDER_FIELD
-    };
-    nj_field *f = m3g_fof(vm, fields[slot].cls, fields[slot].name, fields[slot].desc);
-#if NJ_ENABLE_HOT_FIELDS
-    vm->hot_field[slot] = f;
-#endif
-    return f;
-}
-
-static inline nj_field *m3g_field(nj_vm *vm, int slot)
-{
-#if NJ_ENABLE_HOT_FIELDS
-    nj_field *f = vm->hot_field[slot];
-    if (f) return f;
-#endif
-    return m3g_resolve_field(vm, slot);
-}
-
-static inline nj_ref m3g_ref(nj_vm *vm, nj_ref obj, int slot)
-{
-    const nj_field *f = m3g_field(vm, slot);
-    return f ? nj_field_read_ref_fast(vm, obj, f) : NULL;
-}
-
-static inline nj_s4 m3g_int(nj_vm *vm, nj_ref obj, int slot)
-{
-    const nj_field *f = m3g_field(vm, slot);
-    if (!f) return 0;
-    /* Match nj_iget: float values are exchanged as raw Java bits. */
-    if (f->ptype == NJ_PT_FLOAT) return (nj_s4)nj_field_read_bits32_fast(vm, obj, f);
-    return nj_field_read_int_fast(vm, obj, f);
-}
-
 /* Vertex arrays -> clipping and projection -> accelerator or software draw.
  * All stages share one translation unit and borrow data for one draw.
  * Keep native method registration in this file for the API audit. */
@@ -11284,72 +11215,6 @@ static nj_u4 m3g_render_jr(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib,
     }
     return jr_draw(&r);
 }
-
-/*
- * The lights that live in the scene graph.  A file-authored scene carries its
- * Light as a child of a Group or of the World, and the reference
- * implementation lights a World from exactly those nodes; the JSR's own list
- * (Graphics3D.addLight) is the other way a title can do it.  Without this the
- * rally title - whose every .m3g file holds one Light - was drawn with no
- * light at all, which left its track the material's emissive colour.
- */
-static void collect_lights_walk(nj_vm *vm, nj_ref o, nj_ref *out, float *mats,
-                                const float *parent, nj_u4 cap, nj_u4 *n,
-                                int depth)
-{
-    const char *cn;
-    nj_ref kids, m;
-    nj_value v;
-    nj_u4 len, i;
-    float model[16];
-
-    if (!o || depth > 32) {
-        return;
-    }
-    {
-        nj_field *hf = nj_field_lookup(vm, NJ_C_NODE, "_nj_hidden", "Z", 0);
-
-        if (hf && nj_iget(vm, o, hf)) {
-            return;              /* a light under a hidden node lights nothing */
-        }
-    }
-    cn = nj_ref_class_name(o);
-    memcpy(model, parent, sizeof(model));
-    m = nj_rget(vm, o, nj_field_lookup(vm, NJ_C_XABLE, "_nj_m", "[F", 0));
-    if (m && nj_array_length(m) >= 16) {
-        mat_mul(parent, (const float *)nj_array_data(m), model);
-    }
-    if (cn != NULL && strcmp(cn, NJ_C_LIGHT) == 0) {
-        if (*n < cap) {
-            out[*n] = o;
-            if (mats) { memcpy(mats + (*n) * 16u, model, sizeof(model)); }
-        }
-        (*n)++;
-        return;
-    }
-    if (cn == NULL || (strcmp(cn, NJ_C_GROUP) != 0 &&
-                       strcmp(cn, NJ_C_WORLD) != 0)) {
-        return;                  /* a Camera, a Mesh, a Sprite: no children */
-    }
-    kids = nj_rget(vm, o, nj_field_lookup(vm, NJ_C_GROUP, "_nj_kids",
-                                          "L" NJ_C_VECTOR ";", 0));
-    if (!kids) { return; }
-    v.i = 0;
-    if (nj_call(vm, kids, NJ_C_VECTOR, "size", "()I", NULL, &v) != NJ_OK) {
-        return;
-    }
-    len = (nj_u4)v.i;
-    for (i = 0u; i < len; i++) {
-        nj_value a, r;
-        a.i = (nj_s4)i;
-        r.r = 0;
-        if (nj_call(vm, kids, NJ_C_VECTOR, "elementAt",
-                    "(I)Ljava/lang/Object;", &a, &r) == NJ_OK) {
-            collect_lights_walk(vm, r.r, out, mats, model, cap, n, depth + 1);
-        }
-    }
-}
-
 
 /*
  * Draw every mesh the walk collected, each with its own matrix, vertex buffer,
@@ -11775,6 +11640,21 @@ static int m3g_skin_pose(nj_vm *vm, nj_ref mesh, float **pos_out,
     return 1;
 }
 
+/* Only the synchronous software walk leaves the prepared mesh untouched.
+ * Mip selection can change the sampler, and a Java or port callback can
+ * change the inputs. Never carry borrowed state across a render call. */
+static int m3g_can_reuse_mesh(const m3g_jr *r)
+{
+    const nj_vm *vm = r->vm;
+#if NJ_ENABLE_GFX_ACCEL
+    if (vm->m3g_journal || (vm->port && (vm->port->gfx_triangles ||
+        vm->port->gfx_raster))) return 0;
+#endif
+    return r->sw.surf && !r->sw.mips && !sw_texture_aliases_target(&r->sw) &&
+           vm->render_quality.scale <= 1 && vm->render_quality.ssaa <= 1 &&
+           !vm->render_quality.fsr2;
+}
+
 static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                             nj_ref *meshes, float *mats, nj_u4 n,
                             const nj_ref *slights, const float *slmats,
@@ -11782,32 +11662,31 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
 {
     nj_u4 i, drawn = 0u;
     m3g_frame frame;                /* the Graphics3D half, per pass */
+    m3g_jr r;
+    nj_ref last_vb = NULL, last_ib = NULL, last_app = NULL;
 
     frame.valid = 0;
 
     for (i = 0u; i < n; i++) {
         nj_ref vb, ib = 0, app = 0, subs;
-        m3g_jr r;
-
+        const float *model = mats + (nj_size)i * 16u;
         const char *cn = nj_ref_class_name(meshes[i]);
+        int plain = cn && strcmp(cn, NJ_C_MESH) == 0;
+        if (!plain) last_vb = NULL;
         if (cn && (strcmp(cn, NJ_C_SPRITE3D) == 0 || strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
             drawn += jr_sprite(vm, self, meshes[i], root,
                                mats + (nj_size)i * 16u, &frame);
             continue;
         }
-        vb = nj_rget(vm, meshes[i], nj_field_lookup(vm, NJ_C_MESH, "_nj_vb",
-                                                    "L" NJ_C_VBUF ";", 0));
+        vb = m3g_ref(vm, meshes[i], NJ_HF_M3G_MESH_VB);
         if (!vb) {
             continue;                   /* a mesh with no vertices draws nothing */
         }
-        ib = nj_rget(vm, meshes[i], nj_field_lookup(vm, NJ_C_MESH, "_nj_ib",
-                                                    "L" NJ_C_IBUF ";", 0));
-        subs = nj_rget(vm, meshes[i], nj_field_lookup(vm, NJ_C_MESH, "_nj_subs",
-                                                      "L" NJ_C_VECTOR ";", 0));
+        ib = m3g_ref(vm, meshes[i], NJ_HF_M3G_MESH_IB);
+        subs = m3g_ref(vm, meshes[i], NJ_HF_M3G_MESH_SUBS);
         {
-            nj_ref ibs = nj_rget(vm, meshes[i], m3g_fof(vm, NJ_C_MESH,
-                                     "_nj_ibs", "[L" NJ_C_IBUF ";"));
-            nj_s4 k, count = get_submesh_count(vm, meshes[i]);
+            nj_ref ibs = m3g_ref(vm, meshes[i], NJ_HF_M3G_MESH_IBS);
+            nj_s4 k, count = m3g_int(vm, meshes[i], NJ_HF_M3G_MESH_NSUB);
             float *posed = NULL, *posed_nrm = NULL;
             nj_s4 posed_n = 0;
 
@@ -11822,30 +11701,45 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                                     &posed_n);
             }
             for (k = 0; k < count; k++) {
-                nj_value a0, rr;
                 app = 0;
                 if (ibs) ib = nj_array_get_ref(ibs, (nj_u4)k);
-                if (subs) {
-                    a0.i = k;
+                if (subs && !nj_midp_vector_try_at(vm, subs, k, &app)) {
+                    nj_value arg, rr;
+                    last_vb = NULL;
+                    frame.valid = 0;
+                    arg.i = k;
                     rr.r = 0;
                     if (nj_call(vm, subs, NJ_C_VECTOR, "elementAt",
-                                "(I)Ljava/lang/Object;", &a0, &rr) != NJ_OK)
+                                "(I)Ljava/lang/Object;", &arg, &rr) != NJ_OK)
                         continue;
                     app = rr.r;
                 }
                 if (!app || !ib) continue;
-                if (jr_setup(vm, self, vb, ib, app, root, slights, slmats,
-                             snlights, mats + (nj_size)i * 16u, &frame, &r)) {
+                if (vb == last_vb && ib == last_ib && app == last_app) {
+                    /* Adjacent instances share geometry and material, but
+                     * always project and light under their own transform. */
+                    mat_mul(frame.pv, model, r.mvp);
+                    mat_mul(frame.view, model, r.mv);
+                    r.drawn = 0;
+                } else {
+                    last_vb = NULL;
+                    if (!jr_setup(vm, self, vb, ib, app, root, slights, slmats,
+                                  snlights, model, &frame, &r)) continue;
                     if (posed) {
                         r.posed_pos = posed;
                         r.posed_nrm = posed_nrm;
                         r.posed_n = posed_n;
                     }
-#if NJ_ENABLE_FSR2
-                    r.hd_node = meshes[i];
-#endif
-                    drawn += jr_draw(&r);
+                    if (plain && m3g_can_reuse_mesh(&r)) {
+                        last_vb = vb;
+                        last_ib = ib;
+                        last_app = app;
+                    }
                 }
+#if NJ_ENABLE_FSR2
+                r.hd_node = meshes[i];
+#endif
+                drawn += jr_draw(&r);
             }
             /* The pose lives on the SkinnedMesh object now (cached there by
                m3g_skin_pose), so there is nothing to free here. */

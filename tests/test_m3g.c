@@ -2485,7 +2485,7 @@ static void test_spec_methods(nj_vm *vm)
  * separate Mesh nodes.
  */
 static int world_many_meshes_scene(nj_vm *vm, int meshes, nj_ref *out_world,
-                                   int *centres)
+                                   nj_ref *out_vb, int *centres)
 {
     nj_value a[6];
     nj_ref world = make(vm, CLS("World"));
@@ -2577,6 +2577,7 @@ static int world_many_meshes_scene(nj_vm *vm, int meshes, nj_ref *out_world,
         return 0;
     }
     *out_world = world;
+    *out_vb = vb;
     return 1;
 }
 
@@ -2584,14 +2585,15 @@ static void test_world_mesh_count(nj_vm *vm)
 {
     enum { NODES = 70 };
     int centres[NODES];
-    nj_ref world = 0;
+    nj_ref world = 0, vb = 0;
+    nj_vm_stats before, after;
     nj_ref target, targetg, pixels, cam, cam_xf, bg;
     nj_ref g3d = make(vm, CLS("Graphics3D"));
     nj_value a[5], r;
     const nj_u4 *px;
     int i, lit = 0, ok;
 
-    ok = g3d != 0 && world_many_meshes_scene(vm, NODES, &world, centres);
+    ok = g3d != 0 && world_many_meshes_scene(vm, NODES, &world, &vb, centres);
     check(ok, "a World with 70 Mesh nodes is built");
     if (!ok) {
         return;
@@ -2658,11 +2660,13 @@ static void test_world_mesh_count(nj_vm *vm)
         check(nb == 240 * 320,
               "clear(Background) fills the whole 240x320 target black");
     }
+    nj_vm_get_stats(vm, &before);
     a[0].r = world;
     call(vm, g3d, CLS("Graphics3D"), "render", "(L" CLS("World") ";)V",
          a, NULL);
-    call(vm, g3d, CLS("Graphics3D"), "releaseTarget", "()V", NULL, NULL);
-
+    nj_vm_get_stats(vm, &after);
+    check(after.tris == before.tris + 2u * NODES,
+          "shared geometry counts each quad's two triangles once");
     px = (const nj_u4 *)nj_array_data(pixels);
     for (i = 0; i < NODES; i++) {
         if ((px[160 * 240 + centres[i]] & 0xFFFFFFu) != 0u) {
@@ -2675,6 +2679,18 @@ static void test_world_mesh_count(nj_vm *vm)
         printf("  (lit %d of %d columns: the truncating render draws 64)\n",
                lit, NODES);
     }
+    /* An identical key on the next pass must still read new Java values. */
+    a[0].i = (nj_s4)0xFFFF0000u;
+    call(vm, vb, CLS("VertexBuffer"), "setDefaultColor", "(I)V", a, NULL);
+    a[0].r = world;
+    call(vm, g3d, CLS("Graphics3D"), "render", "(L" CLS("World") ";)V",
+         a, NULL);
+    call(vm, g3d, CLS("Graphics3D"), "releaseTarget", "()V", NULL, NULL);
+    px = (const nj_u4 *)nj_array_data(pixels);
+    for (i = 0; i < NODES; i++) {
+        if ((px[160 * 240 + centres[i]] & 0xFFFFFFu) != 0xFF0000u) break;
+    }
+    check(i == NODES, "all instances see the new colour on a second render");
 }
 
 
@@ -8431,6 +8447,20 @@ int main(void)
         check(nlights == 1, "render(Node) collects the scene's own Light node");
         check(nj_root_mark(vm) == roots_before,
               "render(Node) with scene lights leaves no ref root behind");
+        /* More lights than the renderer can consume must not overrun its
+         * fixed scratch arrays while building the Graphics3D list. */
+        call(vm, g3, CLS("Graphics3D"), "resetLights", "()V", NULL, NULL);
+        for (int i = 0; i < 17; ++i) {
+            a[0].r = make(vm, CLS("Light"));
+            call(vm, group, CLS("Group"), "addChild", "(L" CLS("Node") ";)V", a, NULL);
+        }
+        roots_before = nj_root_mark(vm);
+        a[0].r = group; a[1].r = identity;
+        call(vm, g3, CLS("Graphics3D"), "render",
+             "(L" CLS("Node") ";L" CLS("Transform") ";)V", a, NULL);
+        check(fn && nj_field_read_int(vm, g3, fn) == 16,
+              "render(Node) limits collected lights to the scratch capacity");
+        check(nj_root_mark(vm) == roots_before, "bounded light list releases its roots");
     }
 
     test_image2d_set(vm);

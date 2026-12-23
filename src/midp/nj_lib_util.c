@@ -52,7 +52,7 @@
  * The helper keeps no state of its own: the task list, the cancelled flag and
  * the deadlines are read out of java.util.Timer's fields on every pump().
  */
-#include "nj_internal.h"
+#include "nj_midp.h"
 
 #if NJ_USE_LIBC
 #  include <string.h>
@@ -202,8 +202,14 @@ static int obj_equals_is_identity(nj_ref o)
 #define V_NAME "elementData"
 #define V_DESC "[Ljava/lang/Object;"
 
-static nj_field *vec_fdata(nj_vm *vm)  { return fld(vm, V_CLS, V_NAME, V_DESC); }
-static nj_field *vec_fcount(nj_vm *vm) { return fld(vm, V_CLS, "elementCount", "I"); }
+static nj_field *vec_fdata(nj_vm *vm)
+{
+    return nj_hot_field(vm, NJ_HF_VEC_DATA, V_CLS, V_NAME, V_DESC);
+}
+static nj_field *vec_fcount(nj_vm *vm)
+{
+    return nj_hot_field(vm, NJ_HF_VEC_COUNT, V_CLS, "elementCount", "I");
+}
 static nj_field *vec_finc(nj_vm *vm)   { return fld(vm, V_CLS, "capacityIncrement", "I"); }
 
 static nj_ref vec_data(nj_vm *vm, nj_ref v)
@@ -536,6 +542,51 @@ NJFN(vec_size)
     }
     ret->i = vec_count(vm, v);
     return NJ_OK;
+}
+
+/* A scene walker can recurse into Java between successive reads. Only
+ * cache field metadata, never a backing array or an element across calls. */
+enum { VEC_AT_METHOD = 11, VEC_SIZE_METHOD = 14 };
+
+static nj_s4 vec_builtin_count(nj_vm *vm, nj_ref v, nj_ref *array,
+                               nj_u2 slot, nj_native_fn fn)
+{
+    const nj_field *data = vec_fdata(vm);
+    if (!nj_midp_bound_native(vm, v, data, slot, fn)) return -1;
+    const nj_field *count = vec_fcount(vm);
+    if (!count || count->owner != data->owner) return -1;
+    nj_ref a = nj_field_read_ref_fast(vm, v, data);
+    nj_s4 n = nj_field_read_int_fast(vm, v, count);
+    if (!nj_heap_owns_object_fast(vm, a) || a->kind != NJ_OBJ_ARRAY ||
+        a->aflags != NJ_ARRAY_T_REF ||
+        n < 0 || (nj_u4)n > a->length || (n && !a->u.refs)) return -1;
+    if (array) *array = a;
+    return n;
+}
+
+nj_status nj_midp_vector_size(nj_vm *vm, nj_ref v, nj_value *out)
+{
+    nj_s4 n = vec_builtin_count(vm, v, NULL, VEC_SIZE_METHOD, vec_size);
+    if (n < 0) return nj_call(vm, v, V_CLS, "size", "()I", NULL, out);
+    out->i = n;
+    return NJ_OK;
+}
+
+int nj_midp_vector_try_at(nj_vm *vm, nj_ref v, nj_s4 index, nj_ref *out)
+{
+    nj_ref a;
+    nj_s4 n = vec_builtin_count(vm, v, &a, VEC_AT_METHOD, vec_elementAt);
+    if (index < 0 || index >= n) return 0;
+    *out = a->u.refs[index];
+    return 1;
+}
+
+nj_status nj_midp_vector_at(nj_vm *vm, nj_ref v, nj_s4 index, nj_value *out)
+{
+    nj_value arg;
+    if (nj_midp_vector_try_at(vm, v, index, &out->r)) return NJ_OK;
+    arg.i = index;
+    return nj_call(vm, v, V_CLS, "elementAt", "(I)Ljava/lang/Object;", &arg, out);
 }
 
 NJFN(vec_capacity)
@@ -3704,10 +3755,10 @@ static const nj_builtin_method vector_methods[] = {
     M("removeAllElements",   "()V",                              0),
     M("clear",               "()V",                              0),
     M("setElementAt",        "(Ljava/lang/Object;I)V",           0),
-    M("elementAt",           "(I)Ljava/lang/Object;",            0),
+    M("elementAt",           "(I)Ljava/lang/Object;",            0), /* VEC_AT_METHOD */
     M("firstElement",        "()Ljava/lang/Object;",             0),
     M("lastElement",         "()Ljava/lang/Object;",             0),
-    M("size",                "()I",                              0),
+    M("size",                "()I",                              0), /* VEC_SIZE_METHOD */
     M("capacity",            "()I",                              0),
     M("elements",       "()Ljava/util/Enumeration;",           0),
     M("isEmpty",             "()Z",                              0),

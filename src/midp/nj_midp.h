@@ -683,4 +683,10 @@ static inline int nj_midp_bound_native(nj_vm *vm, nj_ref obj, const nj_field *fi
                m->max_locals + m->max_stack + 8;
 }
 
+/* Read built-in Vectors directly. Subclasses retain virtual dispatch. */
+nj_status nj_midp_vector_size(nj_vm *vm, nj_ref v, nj_value *out);
+/* False asks the caller to dispatch elementAt, possibly running Java. */
+int nj_midp_vector_try_at(nj_vm *vm, nj_ref v, nj_s4 index, nj_ref *out);
+nj_status nj_midp_vector_at(nj_vm *vm, nj_ref v, nj_s4 index, nj_value *out);
+
 #endif /* NJ_MIDP_H */
