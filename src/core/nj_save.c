@@ -2688,6 +2688,11 @@ static int nj_load_blob(nj_vm *vm, const nj_u1 *blob, nj_size buffer_len,
     vm->show_ref = 0;
     vm->app_paint_idle = 0u;
     vm->app_paint_period = 0u;
+    /* Held-key tracking belongs to the live host input, not the snapshot;
+     * a restored state must not synthesize repeats for a key from the old
+     * timeline until the host presses one again. */
+    vm->key_repeat_held = 0u;
+    memset(vm->key_repeat_at, 0, sizeof(vm->key_repeat_at));
     return NJ_OK;
 
 fail:

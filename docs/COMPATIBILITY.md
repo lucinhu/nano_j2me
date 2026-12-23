@@ -438,6 +438,28 @@ the character through multiple positions; release stopped movement, confirmed
 by two subsequent captures. This verifies Android touch input through the Java
 keypad and shared native polling state; physical-device gameplay is untested.
 
+### Held keys synthesize repeat callbacks on every port
+
+`Canvas.hasRepeatEvents()` has reported `true` since 0.6.0, but only SDL2
+forwards host keyboard autorepeat as `NJ_EV_KEY_REPEAT`. Libretro, Android,
+the web port (which filters browser `event.repeat`) and headless key scripts
+only send key-down and key-up, so titles such as `Alladin` received one
+`keyRepeated()` at most and stopped walking while a direction was held.
+The MIDlet frame loop now tracks held canonical keys and calls
+`nj_midp_key_repeat()` after a 500 ms initial delay and every 50 ms after
+that, using the MIDlet clock. A host-generated repeat is still delivered
+immediately and resets the synthetic deadline, so SDL2 does not double-send.
+Snapshots do not store the live held-key tracking; a restored VM clears it.
+The existing Canvas/CustomItem/List/Form repeat behavior is unchanged.
+
+`test_text_input` covers the delay, interval, release, host-repeat
+rescheduling and a long-stall single repeat. The original Alladin JAR was
+replayed headlessly with the 0.6.2 release binary and a build with this
+change: both reached the same room with the same tap sequence, but only the
+new build kept walking through the market while Right stayed down (the
+baseline remained in the first room after its one step). Evidence:
+`.local-tools/debug-runs/issue3-alladin-hold-016-{baseline,fixed}/`.
+
 ### The MIDlet clock is not the scheduler's tick count
 
 `nj_now_ms()` folds the port's millisecond clock into `vm->scheduler_ticks`, and

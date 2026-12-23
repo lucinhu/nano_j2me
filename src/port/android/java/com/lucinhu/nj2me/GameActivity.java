@@ -1284,7 +1284,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             return true;
         }
         if (down && ev.getRepeatCount() > 0) {
-            return true;        /* MIDP has no key repeat; a held key is held */
+            return true;        /* the runtime synthesizes repeats for held keys */
         }
         if (down) {
             if (heldSources.containsKey(code)) {

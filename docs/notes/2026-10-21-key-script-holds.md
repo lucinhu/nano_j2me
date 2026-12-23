@@ -106,8 +106,11 @@ character (about 500 animation pixels). The run reached 8,100 frames at
 
 ## Limits
 
-- There is no key repeat: a title that expects repeated `keyPressed()` events
-  while a key is held still needs several entries, or the game's own repeat.
+- Until 2026-12-23 there was no key repeat: a title that expected repeated
+  `keyPressed()` events while a key was held needed several entries, or its
+  own repeat. The runtime now synthesizes `keyRepeated()` for held keys on
+  every port; see
+  [synthetic key repeat](2026-12-23-synthetic-key-repeat.md).
 - The edges are delivered exactly as written. An `:up` with no matching
   `:down` is one release, which is useful for releasing a key pressed in an
   earlier script but raises no error.

@@ -479,6 +479,79 @@ static nj_status frame_return(nj_vm *vm, nj_status st)
     return st;
 }
 
+/*
+ * Held-key repeat.
+ *
+ * A handset generates keyRepeated() while a key is held.  Desktop SDL2 gets
+ * those events from the host keyboard and forwards them as NJ_EV_KEY_REPEAT,
+ * but libretro, the web port, Android touch/gamepad input and headless key
+ * scripts only produce a press and a release.  Canvas used to report
+ * hasRepeatEvents()==false so no title missed them; now that it reports true,
+ * titles such as Alladin rely on keyRepeated() to keep walking while a
+ * direction is held.
+ *
+ * Synthesize the repeat here at the frame boundary, where every port's input
+ * has arrived, on the MIDlet clock so pause, speed scaling and deterministic
+ * replay all follow.  An explicit NJ_EV_KEY_REPEAT still goes through
+ * nj_midp_key_repeat() and merely resets the synthetic deadline, so a port
+ * with its own autorepeat (SDL2) does not stack two timelines.
+ */
+static int key_repeat_key(int key)
+{
+    return key > NJ_KEY_NONE && key < NJ_KEY_COUNT;
+}
+
+static void key_repeat_down(nj_vm *vm, int key, nj_s8 now)
+{
+    if (!key_repeat_key(key)) {
+        return;
+    }
+    vm->key_repeat_held |= (nj_u4)1u << (unsigned)key;
+    vm->key_repeat_at[key] = now + NJ_MIDP_KEY_REPEAT_DELAY_MS;
+}
+
+static void key_repeat_up(nj_vm *vm, int key)
+{
+    if (!key_repeat_key(key)) {
+        return;
+    }
+    vm->key_repeat_held &= ~((nj_u4)1u << (unsigned)key);
+    vm->key_repeat_at[key] = 0;
+}
+
+static void key_repeat_host(nj_vm *vm, int key, nj_s8 now)
+{
+    if (!key_repeat_key(key)) {
+        return;
+    }
+    if (vm->key_repeat_held & ((nj_u4)1u << (unsigned)key)) {
+        vm->key_repeat_at[key] = now + NJ_MIDP_KEY_REPEAT_INTERVAL_MS;
+    }
+}
+
+static void key_repeat_deliver(nj_vm *vm, nj_s8 now)
+{
+    int key;
+    int delivered = 0;
+
+    for (key = NJ_KEY_NONE + 1; key < NJ_KEY_COUNT; key++) {
+        if (!(vm->key_repeat_held & ((nj_u4)1u << (unsigned)key))) {
+            continue;
+        }
+        if (now < vm->key_repeat_at[key]) {
+            continue;
+        }
+        /* One repeat per key per frame, rescheduled from this frame's clock:
+         * a stalled host must not wake up to a burst of queued repeats. */
+        vm->key_repeat_at[key] = now + NJ_MIDP_KEY_REPEAT_INTERVAL_MS;
+        (void)nj_midp_key_repeat(vm, key);
+        delivered++;
+    }
+    if (delivered != 0) {
+        nj_midp_text_input_sync(vm);
+    }
+}
+
 nj_status nj_midp_frame(nj_vm *vm)
 {
     nj_event ev;
@@ -532,9 +605,18 @@ nj_status nj_midp_frame(nj_vm *vm)
         int guard = 0;
         while (guard++ < 256 && vm->port->input_poll(vm->port->ud, &ev)) {
             switch (ev.type) {
-            case NJ_EV_KEY_DOWN:     (void)nj_midp_key_char(vm, ev.key, 1, ev.key_char); break;
-            case NJ_EV_KEY_UP:       (void)nj_midp_key_char(vm, ev.key, 0, ev.key_char); break;
-            case NJ_EV_KEY_REPEAT:   (void)nj_midp_key_repeat(vm, ev.key); break;
+            case NJ_EV_KEY_DOWN:
+                key_repeat_down(vm, ev.key, frame_start);
+                (void)nj_midp_key_char(vm, ev.key, 1, ev.key_char);
+                break;
+            case NJ_EV_KEY_UP:
+                key_repeat_up(vm, ev.key);
+                (void)nj_midp_key_char(vm, ev.key, 0, ev.key_char);
+                break;
+            case NJ_EV_KEY_REPEAT:
+                key_repeat_host(vm, ev.key, frame_start);
+                (void)nj_midp_key_repeat(vm, ev.key);
+                break;
             case NJ_EV_POINTER_DOWN:
                 (void)nj_midp_pointer_multi(vm, ev.id, ev.x, ev.y, NJ_POINTER_DOWN);
                 break;
@@ -573,6 +655,7 @@ nj_status nj_midp_frame(nj_vm *vm)
     if (!vm->running) {
         return frame_return(vm, NJ_OK);
     }
+    key_repeat_deliver(vm, frame_start);
 
     /*
      * Deliver the first paint of a newly current Displayable before the first

@@ -870,10 +870,132 @@ static void repeat_policy_test(void)
     CHECK(nj_call(vm, gauge, NJ_C_GAUGE, "getValue", "()I", NULL, &ret) == NJ_OK && ret.i == 20);
     nj_vm_destroy(vm); nj_port_shutdown(&port);
 }
+
+static nj_u4 repeat_test_ms;
+static nj_u4 repeat_test_millis(void *ud)
+{
+    (void)ud;
+    return repeat_test_ms;
+}
+static nj_status capture_paint(nj_vm *vm, nj_thread *th, nj_value *args,
+                               nj_value *ret)
+{
+    (void)vm; (void)th; (void)args; (void)ret;
+    return NJ_OK;
+}
+static void repeat_key(nj_vm *vm, nj_u1 type, int key)
+{
+    nj_event event;
+    memset(&event, 0, sizeof(event));
+    event.type = type;
+    event.key = (nj_u1)key;
+    nj_port_push_event((nj_port *)vm->port, &event);
+}
+static void repeat_frame(nj_vm *vm)
+{
+    CHECK(nj_midp_frame(vm) == NJ_OK && !vm->exception);
+}
+static void synthetic_repeat_test(void)
+{
+    static const nj_builtin_method methods[] = {
+        {"keyPressed", "(I)V", NJ_ACC_PUBLIC},
+        {"keyReleased", "(I)V", NJ_ACC_PUBLIC},
+        {"keyRepeated", "(I)V", NJ_ACC_PUBLIC},
+        {"paint", "(Ljavax/microedition/lcdui/Graphics;)V", NJ_ACC_PUBLIC}
+    };
+    static const nj_builtin_class fixture = {
+        "test/RepeatCanvas", NJ_C_CANVAS, NJ_ACC_PUBLIC,
+        NULL, 0u, methods, 4u
+    };
+    nj_port port;
+    nj_vm *vm;
+    nj_class *cls;
+    nj_ref canvas;
+
+    CHECK(nj_port_headless(&port) == NJ_OK);
+    repeat_test_ms = 1000u;
+    port.millis = repeat_test_millis;
+    vm = nj_vm_create(&port, 4u * 1024u * 1024u);
+    CHECK(vm != NULL); if (!vm) { nj_port_shutdown(&port); return; }
+    cls = nj_class_create_builtin(vm, &fixture);
+    CHECK(cls != NULL); if (!cls) { nj_vm_destroy(vm); nj_port_shutdown(&port); return; }
+    cls->methods[0].native = capture_press;
+    cls->methods[1].native = capture_release;
+    cls->methods[2].native = capture_repeat;
+    cls->methods[3].native = capture_paint;
+    canvas = nj_root(vm, nj_object_new(vm, fixture.name));
+    CHECK(canvas != NULL);
+    CHECK(nj_call_special(vm, canvas, NJ_C_CANVAS, "<init>", "()V", NULL, NULL) == NJ_OK);
+    current(vm, canvas);
+
+    /* A held key waits for the initial delay before its first repeat. */
+    key_presses = key_releases = key_repeats = 0;
+    repeat_key(vm, NJ_EV_KEY_DOWN, NJ_KEY_RIGHT);
+    repeat_frame(vm);
+    CHECK(key_presses == 1 && key_releases == 0 && key_repeats == 0);
+    repeat_test_ms = 1499u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 0);
+    repeat_test_ms = 1500u;
+    repeat_frame(vm);
+    CHECK(key_presses == 1 && key_repeats == 1);
+    CHECK(vm->key_repeat_held & ((nj_u4)1u << NJ_KEY_RIGHT));
+
+    /* Then at the repeat interval while the key stays down. */
+    repeat_test_ms = 1549u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 1);
+    repeat_test_ms = 1550u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 2);
+    repeat_test_ms = 1600u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 3);
+
+    /* Release ends the synthetic timeline. */
+    repeat_key(vm, NJ_EV_KEY_UP, NJ_KEY_RIGHT);
+    repeat_frame(vm);
+    CHECK(key_releases == 1 && key_repeats == 3);
+    CHECK(!(vm->key_repeat_held & ((nj_u4)1u << NJ_KEY_RIGHT)));
+    repeat_test_ms = 5000u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 3);
+
+    /* An explicit host repeat counts as this frame's repeat and reschedules
+     * the next synthetic one to the interval, not the initial delay. */
+    key_presses = key_releases = key_repeats = 0;
+    repeat_test_ms = 6000u;
+    repeat_key(vm, NJ_EV_KEY_DOWN, NJ_KEY_UP);
+    repeat_frame(vm);
+    CHECK(key_presses == 1 && key_repeats == 0);
+    repeat_test_ms = 6400u;
+    repeat_key(vm, NJ_EV_KEY_REPEAT, NJ_KEY_UP);
+    repeat_frame(vm);
+    CHECK(key_repeats == 1);
+    repeat_test_ms = 6449u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 1);
+    repeat_test_ms = 6450u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 2);
+
+    /* A long stall yields one repeat, not a burst for every missed interval. */
+    repeat_test_ms = 20000u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 3);
+    repeat_frame(vm);
+    CHECK(key_repeats == 3);
+    repeat_test_ms = 20050u;
+    repeat_frame(vm);
+    CHECK(key_repeats == 4);
+
+    nj_vm_destroy(vm); nj_port_shutdown(&port);
+}
 int main(void)
 {
     runtime_test();
     repeat_policy_test();
+    synthetic_repeat_test();
     motorola_softkey_test();
     item_command_test();
     editor_command_test();

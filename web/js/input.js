@@ -4,7 +4,8 @@
  * One place for everything that turns user intent into nj_key / njw_pointer /
  * njw_text_replace calls:
  *
- *   keyboard      : arrives once on keydown (repeat filtered), released on
+ *   keyboard      : arrives once on keydown (browser repeat filtered; the
+ *                   runtime synthesizes repeats for held keys), released on
  *                   keyup; all held keys are released when the game is paused,
  *                   the window loses focus or the game view is left.
  *   on-screen pad : pointer-events based (multi-touch, press on finger-down,

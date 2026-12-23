@@ -341,9 +341,18 @@ int nj_midp_key(nj_vm *vm, int key, int down);
  */
 int nj_midp_key_char(nj_vm *vm, int key, int down, nj_u4 ch);
 
-/* Host autorepeat navigates built-in screens. Canvas/GameCanvas receive
+/*
+ * Host autorepeat navigates built-in screens. Canvas/GameCanvas receive
  * keyRepeated() when hasRepeatEvents() says so; repeat events never update the
- * held/latch key state. */
+ * held/latch key state.
+ *
+ * Ports without host autorepeat (touch/gamepad, libretro, web, headless,
+ * Android key events) get the same callbacks synthesized by the frame pump on
+ * the MIDlet clock: first after NJ_MIDP_KEY_REPEAT_DELAY_MS, then every
+ * NJ_MIDP_KEY_REPEAT_INTERVAL_MS while the key stays down.
+ */
+#define NJ_MIDP_KEY_REPEAT_DELAY_MS    500
+#define NJ_MIDP_KEY_REPEAT_INTERVAL_MS 50
 int nj_midp_key_repeat(nj_vm *vm, int key);
 
 /* Native committed UTF-8 and scalar-safe editing for the focused text widget.

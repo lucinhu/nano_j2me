@@ -29,6 +29,26 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-23 Synthetic repeats for held keys
+
+- **VERIFIED** the synthetic-repeat policy with `tests/test_text_input.c`
+  (`synthetic_repeat_test`): 500 ms first delay, 50 ms interval, release
+  stops repeats, an explicit host repeat reschedules instead of doubling,
+  and a long stall yields one repeat. Existing repeat-policy fixtures still
+  pass; `test_text_input` reports 1061 checks and full CTest passes 232/232.
+- **VERIFIED** the original Alladin JAR headlessly against the 0.6.2 release
+  binary and the fixed build with the same script
+  (`200:soft1,260:fire`, repeated `right` taps at 500–560, `620:soft2`,
+  `700:right:down,860:right:up`). Both reached the same tutorial room and
+  market; on the held Right the baseline stayed in the first room after one
+  step, while the fixed build walked continuously through the market from
+  frame 700 and reached the next hint screen at 860. Evidence:
+  `.local-tools/debug-runs/issue3-alladin-hold-016-{baseline,fixed}/`,
+  `issue3-alladin-hold-016-compare.png`, and
+  [the repeat note](notes/2026-12-23-synthetic-key-repeat.md).
+- **OPEN** physical target devices (libretro handheld and standalone
+  Android) and a physical controller are not in this environment.
+
 ## 2026-12-22 Android gamepad button mapping
 
 - **VERIFIED** the mapping table and its persistence: `tools/check_android_java.sh`

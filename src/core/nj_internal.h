@@ -970,6 +970,17 @@ struct nj_vm {
      * budget (60 fps is 16666 us, not 16 ms) is carried; see frame_pace() in
      * nj_lib_midlet.c.  Zero means the schedule has not been started yet. */
     nj_s8         frame_due_us;
+    /*
+     * Held keys waiting for synthetic keyRepeated() from the frame pump.
+     *
+     * Ports without host autorepeat (touch/gamepad, libretro, web, headless,
+     * Android key events) only report a press and a release.  The pump
+     * reschedules key_repeat_at[] on the MIDlet clock for every canonical key
+     * whose bit is set.  This is live input state, not save state: a restore
+     * loads into a fresh VM, so no key is held afterwards.
+     */
+    nj_u4         key_repeat_held;
+    nj_s8         key_repeat_at[NJ_KEY_COUNT];
     nj_u2         screen_w;
     nj_u2         screen_h;
 
