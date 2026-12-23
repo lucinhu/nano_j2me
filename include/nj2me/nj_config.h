@@ -869,6 +869,14 @@
 #  define NJ_M3G_FAST_PATHS 1
 #endif
 
+/* Opt in to slightly different depth ties on sloped software triangles. */
+#ifndef NJ_M3G_FAST_DEPTH
+#  define NJ_M3G_FAST_DEPTH 0
+#endif
+#if NJ_M3G_FAST_DEPTH != 0 && NJ_M3G_FAST_DEPTH != 1
+#  error "NJ_M3G_FAST_DEPTH must be 0 or 1"
+#endif
+
 /* Opt in to lower texture quality independently of the CPU's FPU. */
 #ifndef NJ_M3G_FAST_TEXTURES
 #  define NJ_M3G_FAST_TEXTURES 0

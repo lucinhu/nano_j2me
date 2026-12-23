@@ -32,8 +32,47 @@ static void check_plane(double start, double dx, double dy, int w, int h)
     }
 }
 
+#if NJ_M3G_FAST_DEPTH
+static int check_fixed_only(void)
+{
+    const float xy[] = {0.5f,0.5f, 64.5f,0.5f, 0.5f,64.5f};
+    const double depth[] = {0.5, 0.25, 1.0};
+    const double ramp[] = {0.5, 0.5, 0.25};
+    const double invalid[] = {0.5, NAN, 0.25};
+    const float ia = 1.f / 4096.f;
+    m3g_z_plane p = {0};
+    if (m3g_z_prepare_fast(&p, ramp, xy, ia, 0, 0, 64, 64) ||
+        m3g_z_prepare_fast(&p, invalid, xy, ia, 0, 0, 64, 64) ||
+        m3g_z_prepare_fast(&p, depth, xy, ia, 0, 0, 2049, 64) ||
+        m3g_z_prepare_fast(&p, depth, xy, INFINITY, 0, 0, 64, 64) ||
+        m3g_z_prepare_fast(&p, depth, xy, ia, 5000, 0, 64, 64)) return 0;
+    if (!m3g_z_prepare_fast(&p, depth, xy, ia, 0, 0, 144, 80)) return 0;
+    /* Binary-exact gradients with an integer tie at the origin. Both
+     * clamp boundaries are reached by extrapolating beyond the triangle. */
+    for (int y = 0; y <= 80; ++y) {
+        m3g_z full, tail;
+        int skip = y % 13;
+        m3g_z_begin(&full, &p, y, 0);
+        m3g_z_begin(&tail, &p, y, skip);
+        for (int x = 0; x <= 144; ++x) {
+            double value = 0.5 + x / 256.0 - y / 128.0;
+            nj_s4 key = sw_depth_key(1.5 + 16777215.0 * value, 1);
+            if (m3g_z_next(&full, x) != key || full.fast != M3G_Z_FIXED_ONLY ||
+                (x >= skip && m3g_z_next(&tail, x - skip) != key)) return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
 int main(void)
 {
+#if NJ_M3G_FAST_DEPTH
+    if (!check_fixed_only()) {
+        fprintf(stderr, "fixed-only depth plane failed\n");
+        return 1;
+    }
+#endif
     nj_s4 row[257];
     for (int n = 1; n <= 257; ++n) {
         row[n - 1] = 4001;

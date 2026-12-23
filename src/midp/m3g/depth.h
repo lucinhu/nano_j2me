@@ -31,6 +31,54 @@ typedef struct {
     int skip, y, fast;
 } m3g_z;
 
+enum { M3G_Z_FIXED_ONLY = 2 }; /* No reference plane, even on ties. */
+
+#if NJ_M3G_FAST_DEPTH
+/* Scale a normalised plane by (2^24 - 1) in Q32. The power-of-two
+ * multiply is exact. Apply the low-order correction and the half-key
+ * rounding bias as integers so they survive even close to the camera. */
+static inline int64_t m3g_z_q32(float value)
+{
+    int64_t q = (int64_t)(value * 0x1p56f);
+    return q - q / INT64_C(16777216);
+}
+
+/* Sloped software triangles only. Keep the differences in the source
+ * precision until after subtraction, especially for distant geometry.
+ * The same absolute origin and Q32 slopes seed both render bands. */
+static inline int m3g_z_prepare_fast(m3g_z_plane *p, const double depth[3],
+                                    const float xy[6], float ia, int x, int y,
+                                    int width, int height)
+{
+    float ax = xy[2] - xy[0], ay = xy[3] - xy[1];
+    float bx = xy[4] - xy[0], by = xy[5] - xy[1];
+    float ox = (float)x + 0.5f - xy[0], oy = (float)y + 0.5f - xy[1];
+    if (width > 2048 || height > 2048 || !isfinite(ia) || ia == 0.f ||
+        !((fabsf(ax * by) + fabsf(bx * ay)) * fabsf(ia) <= 256.f)) return 0;
+    float z0 = (float)(1.0 - depth[0]);
+    float a = (float)(depth[0] - depth[1]), b = (float)(depth[0] - depth[2]);
+    float u = a * by, v = b * ay, s = ax * b, t = bx * a;
+    /* A quad split diagonally must keep a single depth key all the way
+     * across an axis-aligned ramp. Include near cancellation here since
+     * fused multiply-add can leave a tiny nonzero gradient. */
+    if (fabsf(u - v) <= 0x1p-20f * (fabsf(u) + fabsf(v)) ||
+        fabsf(s - t) <= 0x1p-20f * (fabsf(s) + fabsf(t))) return 0;
+    float dx = (u - v) * ia, dy = (s - t) * ia;
+    float row = z0 + dx * ox + dy * oy;
+    /* Bound each converted value as well as every intermediate step.
+     * Also reject non-finite inputs and badly extrapolated slivers. */
+    float reach = fabsf(dx) * width + fabsf(dy) * height;
+    if (!(fabsf(dx) <= 4.f && fabsf(dy) <= 4.f && fabsf(row) + reach <= 4.f &&
+          fabsf(dx * ox) + fabsf(dy * oy) <= 4.f)) return 0;
+    p->fixed = m3g_z_q32(row) + (INT64_C(3) << 31);
+    p->step_x = m3g_z_q32(dx);
+    p->step_y = m3g_z_q32(dy);
+    p->clamp = row - reach < 0.000001f || row + reach > 0.999999f;
+    p->fast = M3G_Z_FIXED_ONLY;
+    return 1;
+}
+#endif
+
 static inline void m3g_z_prepare(m3g_z_plane *p, double row, double dx, double dy,
                                  double low, double high, int width, int height, int clamp)
 {
@@ -109,7 +157,8 @@ static inline nj_s4 m3g_z_next(m3g_z *z, int index)
      * rounds by <= 2^-28 and Q32 truncates by < 2^-32 per step. The
      * 2^-15 guard also covers the one multiply/add at the span start. */
     const uint32_t guard = 1u << 17;
-    if (z->fast && (uint32_t)z->fixed - guard < 0u - 2u * guard) {
+    if ((NJ_M3G_FAST_DEPTH && z->fast == M3G_Z_FIXED_ONLY) ||
+        (z->fast && (uint32_t)z->fixed - guard < 0u - 2u * guard)) {
         int64_t v = z->fixed;
         z->fixed += z->step;
         if (z->plane->clamp) {

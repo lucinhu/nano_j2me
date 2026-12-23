@@ -142,6 +142,10 @@ if(NOT NJ_ENABLE_GFX_ACCEL MATCHES "^[01]$")
 endif()
 set(NJ_ENABLE_M3G 1 CACHE STRING "Build JSR 184 (Mobile 3D Graphics)")
 set(NJ_M3G_FAST_PATHS 1 CACHE STRING "Specialize common M3G raster/clip paths (no persistent RAM)")
+set(NJ_M3G_FAST_DEPTH 0 CACHE STRING "Use single-precision setup and integer stepping for sloped software depth planes")
+if(NOT NJ_M3G_FAST_DEPTH MATCHES "^[01]$")
+  message(FATAL_ERROR "NJ_M3G_FAST_DEPTH must be 0 or 1")
+endif()
 set(NJ_M3G_FAST_TEXTURES 0 CACHE STRING "Approximate eligible M3G texture spans with blockwise nearest sampling")
 if(NOT NJ_M3G_FAST_TEXTURES MATCHES "^[01]$")
   message(FATAL_ERROR "NJ_M3G_FAST_TEXTURES must be 0 or 1")
@@ -424,6 +428,7 @@ target_compile_definitions(nj2me PUBLIC
   NJ_JIT_MAX_CODE_BYTES=${NJ_JIT_MAX_CODE_BYTES}
   NJ_ENABLE_GFX_ACCEL=${NJ_ENABLE_GFX_ACCEL}
   NJ_M3G_FAST_PATHS=${NJ_M3G_FAST_PATHS}
+  NJ_M3G_FAST_DEPTH=${NJ_M3G_FAST_DEPTH}
   NJ_M3G_FAST_TEXTURES=${NJ_M3G_FAST_TEXTURES}
   NJ_ENABLE_HOT_FIELDS=${NJ_ENABLE_HOT_FIELDS}
   NJ_FIELD_CACHE_SLOTS=${NJ_FIELD_CACHE_SLOTS}

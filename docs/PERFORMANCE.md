@@ -539,6 +539,26 @@ When comparing against a hardware build that contracts multiply-adds, use
 require floating-point support from the toolchain. Java arithmetic, the
 depth buffer and the port API do not change.
 
+### Optional lower-precision depth
+
+`NJ_M3G_FAST_DEPTH=1` reduces software double operations for triangles
+whose window depth varies along both axes. It is independent of texture
+quality and fixed-point shading, and defaults to **0**. Untextured
+triangles skip texture setup in both modes. Fog still gets inverse W.
+
+The fast path subtracts the input depths before narrowing the differences,
+uses the existing single-precision reciprocal area and steps the resulting
+plane in Q32. Both render bands start from the same origin. Integer ties
+keep the fixed-point result without replaying earlier pixels in double.
+The depth buffer format, triangle coverage and Java arithmetic are unchanged.
+Nearly coplanar surfaces can swap draw order or flicker. Disable this option
+when matching the reference depth buffer matters.
+
+Constant and axis-aligned depth ramps, polygon offsets, sprites, accelerated
+coverage collection, poorly conditioned planes and large extrapolations
+keep the reference path. The option still requires floating-point support
+from the compiler. It does not require a hardware floating-point unit.
+
 ### Optional lower-quality textures
 
 Set `NJ_M3G_FAST_TEXTURES=1` with `NJ_M3G_FAST_PATHS=1` to trade texture

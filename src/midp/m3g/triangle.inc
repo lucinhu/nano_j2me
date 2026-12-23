@@ -222,16 +222,22 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     e0 = (x1 - x0) * ((float)miny + 0.5f - y0) - (y1 - y0) * ((float)minx + 0.5f - x0);
     e1 = (x2 - x1) * ((float)miny + 0.5f - y1) - (y2 - y1) * ((float)minx + 0.5f - x1);
     e2 = (x0 - x2) * ((float)miny + 0.5f - y2) - (y0 - y2) * ((float)minx + 0.5f - x2);
-    /* 1/w and the two texture coordinates, in the same stepping scheme. */
-    g = e1 * inv[0] + e2 * inv[1] + e0 * inv[2];
-    h = e1 * st[0] * inv[0] + e2 * st[2] * inv[1] + e0 * st[4] * inv[2];
-    k = e1 * st[1] * inv[0] + e2 * st[3] * inv[1] + e0 * st[5] * inv[2];
-    dxg = dxe1 * inv[0] + dxe2 * inv[1] + dxe0 * inv[2];
-    dyg = dye1 * inv[0] + dye2 * inv[1] + dye0 * inv[2];
-    dxh = dxe1 * st[0] * inv[0] + dxe2 * st[2] * inv[1] + dxe0 * st[4] * inv[2];
-    dyh = dye1 * st[0] * inv[0] + dye2 * st[2] * inv[1] + dye0 * st[4] * inv[2];
-    dxk = dxe1 * st[1] * inv[0] + dxe2 * st[3] * inv[1] + dxe0 * st[5] * inv[2];
-    dyk = dye1 * st[1] * inv[0] + dye2 * st[3] * inv[1] + dye0 * st[5] * inv[2];
+    /* Only texture projection and fog consume inverse W. */
+    g = dxg = dyg = 0.f;
+    h = k = dxh = dyh = dxk = dyk = 0.f;
+    if (has_tex || sw->fog) {
+        g = e1 * inv[0] + e2 * inv[1] + e0 * inv[2];
+        dxg = dxe1 * inv[0] + dxe2 * inv[1] + dxe0 * inv[2];
+        dyg = dye1 * inv[0] + dye2 * inv[1] + dye0 * inv[2];
+    }
+    if (has_tex) {
+        h = e1 * st[0] * inv[0] + e2 * st[2] * inv[1] + e0 * st[4] * inv[2];
+        k = e1 * st[1] * inv[0] + e2 * st[3] * inv[1] + e0 * st[5] * inv[2];
+        dxh = dxe1 * st[0] * inv[0] + dxe2 * st[2] * inv[1] + dxe0 * st[4] * inv[2];
+        dyh = dye1 * st[0] * inv[0] + dye2 * st[2] * inv[1] + dye0 * st[4] * inv[2];
+        dxk = dxe1 * st[1] * inv[0] + dxe2 * st[3] * inv[1] + dxe0 * st[5] * inv[2];
+        dyk = dye1 * st[1] * inv[0] + dye2 * st[3] * inv[1] + dye0 * st[5] * inv[2];
+    }
     if (alpha_ramp) {
         float a0 = (float)(rgb[0] >> 24);
         float a1 = (float)(rgb[1] >> 24);
@@ -293,6 +299,17 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         sw->depth_factor == 0.0f && sw->depth_units == 0.0f) {
         zrow = 1.5 + (1.0 - depth[0]) * 16777215.0;
         depth_clamp = 1;
+#if NJ_M3G_FAST_DEPTH
+    } else if ((dtest || dwrite) && !sw->sprite &&
+#if NJ_ENABLE_GFX_ACCEL
+               !sw->collect &&
+#endif
+               sw->depth_factor == 0.f && sw->depth_units == 0.f &&
+               m3g_z_prepare_fast(&plane, depth, xy, ia, minx, miny,
+                                  maxx - minx, maxy - miny)) {
+        /* Use the integer plane for every row, even if its rounded
+         * horizontal step is zero. No reference double plane was set up. */
+#endif
     } else if (dtest || dwrite) {
         double ax = (double)x1 - x0, ay = (double)y1 - y0;
         double bx = (double)x2 - x0, by = (double)y2 - y0;
@@ -333,7 +350,8 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
                           maxx - minx, maxy - miny, depth_clamp);
         }
     }
-    depth_constant = dxz == 0.0 && dyz == 0.0;
+    int fixed_only = NJ_M3G_FAST_DEPTH && plane.fast == M3G_Z_FIXED_ONLY;
+    depth_constant = !fixed_only && dxz == 0.0 && dyz == 0.0;
     constant_key = depth_constant ? sw_depth_key(zrow, depth_clamp) : 0;
     /* Everything the span loops read that is a property of the triangle,
        not of the scanline, is written once here.  The band loop below then
@@ -350,7 +368,7 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     /* A plane may slope vertically yet have exactly one key per row.
      * Test the original double step: a zero Q32 step alone can still
      * cross a depth tie in the reference iterator. */
-    span.depth_constant = dxz == 0.0;
+    span.depth_constant = fixed_only ? plane.step_x == 0 : dxz == 0.0;
     int reject_hidden = dtest && span.depth_constant;
 #if NJ_ENABLE_GFX_ACCEL
     /* The coverage collector must return every candidate to its backend. */
