@@ -15,6 +15,25 @@ typedef struct {
     m3g_command commands[M3G_BATCH_SIZE];
 } m3g_batch;
 
+/* Small primitives spend more time setting up planes than shading. A
+ * two-band split can still pay if most setups run on just one worker.
+ * For these batches try the centre of their bounds, so two rows of
+ * primitives can split at the gap even with asymmetric centroids. */
+static int sw_batch_split_small(m3g_batch *b, float low, float high)
+{
+    int cut = (int)(low + (high - low) * 0.5f + 0.5f);
+    nj_u4 above = 0, below = 0;
+    for (nj_u4 i = 0; i < b->count; ++i) {
+        const float *xy = b->commands[i].xy;
+        if (xy[1] < cut && xy[3] < cut && xy[5] < cut) ++above;
+        if (xy[1] >= cut && xy[3] >= cut && xy[5] >= cut) ++below;
+    }
+    if (4 * above < b->count || 4 * below < b->count ||
+        4 * (above + below) < 3 * b->count) return 0;
+    b->cut = cut;
+    return 1;
+}
+
 static void sw_batch_work(void *context, nj_u4 part)
 {
     m3g_batch *b = (m3g_batch *)context;
@@ -51,6 +70,7 @@ static nj_u4 sw_batch_flush(nj_vm *vm, m3g_batch *b)
         float total = 0.0f, weights = 0.0f, work = 0.0f;
         int top = b->sw->vy, bottom = top + b->sw->vh;
         int left = b->sw->vx, right = left + b->sw->vw;
+        float low = (float)bottom, high = (float)top;
         for (nj_u4 i = 0; i < b->count; ++i) {
             const float *xy = b->commands[i].xy;
             float y0 = sw_coord_min((float)bottom, sw_coord_max((float)top, xy[1]));
@@ -87,11 +107,18 @@ static nj_u4 sw_batch_flush(nj_vm *vm, m3g_batch *b)
             if (hx > lx && hy > ly) {
                 float box = (hx-lx)*(hy-ly);
                 work += tri < box ? tri : box;
+                low = sw_coord_min(low, ly);
+                high = sw_coord_max(high, hy);
             }
         }
-        if (work >= 8192.0f) {
+        int split = work >= 8192.0f;
+        if (split) {
             float mean = total / (3.0f * weights);
             b->cut = mean >= (float)bottom ? bottom : (int)mean;
+        } else if (b->count >= 16 && work >= 1024.0f) {
+            split = sw_batch_split_small(b, low, high);
+        }
+        if (split) {
             vm->port->parallel_for(vm->port->ud, sw_batch_work, b, 2u);
             /* A triangle spanning both halves still counts only once. */
             nj_u4 mask = b->drawn[0] | b->drawn[1];

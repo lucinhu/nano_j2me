@@ -520,6 +520,17 @@ paths. There are no new persistent fields, caches, buffers or allocations.
 This is exact rendering work reduction, with no lower-resolution framebuffer,
 filter-quality change or reciprocal approximation.
 
+### Parallel batches of small triangles
+
+For ports with a synchronous `parallel_for`, large batches retain the
+area-weighted split at 8,192 estimated pixels. A smaller batch with at
+least 16 triangles and 1,024 estimated pixels can split at the centre of
+its visible bounds. At least a quarter of its triangles must lie entirely
+on each side and at most a quarter may cross the cut. This distributes
+triangle setup without duplicating most of it. Both bands preserve draw
+order and own disjoint scanlines. Feedback textures and per-triangle
+mipmap selection keep their existing immediate rendering paths.
+
 ### Software floating point
 
 `NJ_M3G_FIXED_SPANS` selects integer stepping in the specialised software

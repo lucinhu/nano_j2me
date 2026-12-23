@@ -108,6 +108,54 @@ static void tiny_batch_case(int format)
     destroy(&t);
 }
 
+/* Below the usual pixel threshold, a split is only useful when it
+ * distributes setup work. Compare separated strips with overlapping ones. */
+static void small_rows_case(void)
+{
+    enum { N = 32 };
+    target t;
+    nj_value a[3];
+    init(&t, NJ_PIXFMT_RGB565);
+    a[0].i = 0; a[1].r = NULL;
+    call(&t, t.app, C("Appearance"), "setTexture", "(IL" C("Texture2D") ";)V", a);
+    nj_ref vertices = nj_root(t.vm, nj_object_new(t.vm, C("VertexArray")));
+    nj_ref data = nj_root(t.vm, nj_array_new(t.vm, "S", 18));
+    nj_ref indices = nj_root(t.vm, nj_int_array_new(t.vm, N * 3));
+    nj_ref lengths = nj_root(t.vm, nj_int_array_new(t.vm, N));
+    CHECK(vertices && data && indices && lengths);
+    const nj_s2 xyz[] = {-3,-5,-8, -1,-5,-9, -3,-3,-7,
+                         -3, 5,-8, -3, 3,-7, -1, 5,-9};
+    memcpy(nj_array_data(data), xyz, sizeof xyz);
+    a[0].i = 6; a[1].i = 3; a[2].i = 2;
+    CHECK(nj_call_special(t.vm, vertices, C("VertexArray"), "<init>", "(III)V", a, NULL) == NJ_OK);
+    a[0].i = 0; a[1].i = 6; a[2].r = data;
+    call(&t, vertices, C("VertexArray"), "set", "(II[S)V", a);
+    t.vb = make(&t, C("VertexBuffer"));
+    a[0].r = vertices; a[1].f = .5f; a[2].r = NULL;
+    call(&t, t.vb, C("VertexBuffer"), "setPositions", "(L" C("VertexArray") ";F[F)V", a);
+    viewport(&t, 0, 0, 128, 128);
+    for (int separated = 0; separated <= 1; ++separated) {
+        for (int i = 0; i < N; ++i) {
+            ((nj_s4 *)nj_array_data(lengths))[i] = 3;
+            for (int j = 0; j < 3; ++j)
+                ((nj_s4 *)nj_array_data(indices))[3*i+j] = j + 3 * (i & separated);
+        }
+        t.ib = nj_root(t.vm, nj_object_new(t.vm, C("TriangleStripArray")));
+        a[0].r = indices; a[1].r = lengths;
+        CHECK(nj_call_special(t.vm, t.ib, C("TriangleStripArray"), "<init>", "([I[I)V", a, NULL) == NJ_OK);
+        clear(&t);
+        unsigned before = fork_count;
+        nj_u8 tris = t.vm->tris;
+        render(&t);
+        CHECK(t.vm->tris == tris + N);
+        if (test_parallel_for) CHECK(fork_count == before + (unsigned)separated);
+        guards(&t);
+        CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
+        CHECK(fwrite(depth(&t), sizeof(nj_s4), W*H, capture) == W*H);
+    }
+    destroy(&t);
+}
+
 /* All four indices have the same low four bits. The second and third
  * lookups must not overwrite the vertices pinned by earlier lookups. */
 static void cache_collision(void)
@@ -203,6 +251,7 @@ static void run_cases(FILE *file)
 {
     capture = file;
     cache_collision();
+    small_rows_case();
     row_depth_case();
     batch_case(NJ_PIXFMT_RGB565);
     batch_case(NJ_PIXFMT_RGB888);
