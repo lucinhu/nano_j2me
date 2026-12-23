@@ -520,6 +520,25 @@ paths. There are no new persistent fields, caches, buffers or allocations.
 This is exact rendering work reduction, with no lower-resolution framebuffer,
 filter-quality change or reciprocal approximation.
 
+### Software floating point
+
+`NJ_M3G_FIXED_SPANS` selects integer stepping in the specialised software
+renderer. CMake accepts `AUTO` (default), `0` and `1`. For a direct C build
+omit the definition for automatic selection. RISC-V without floating-point
+registers or Zfinx, Arm without FP instructions and soft-float MIPS select
+the integer path. Other ports can opt in explicitly. The CPU target of the
+C compiler controls this choice independently of the JIT and Java Math.
+
+The colour ramps use the binary32 significand as a fixed-point accumulator,
+restarting at exponent boundaries. Power-of-two REPEAT textures on the
+RGB565 replacement path evaluate common projected coordinates by integer
+division with a rounding bias. Negative ratios and extreme projections keep
+the scalar sampler. The reference uses separately rounded binary32 operations.
+When comparing against a hardware build that contracts multiply-adds, use
+`-ffp-contract=off` in both builds. Triangle setup and general materials still
+require floating-point support from the toolchain. Java arithmetic, the
+depth buffer and the port API do not change.
+
 ### Paired full-call measurements
 
 The old M3GDemo's 4,000 submissions repeat one triangle at the same depth;

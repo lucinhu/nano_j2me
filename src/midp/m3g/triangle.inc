@@ -393,7 +393,8 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     } else if (flat_tex565) shade = sw_span_flat_tex565;
     else if (flat_texargb) shade = sw_span_flat_texargb;
     else if (gouraud_texargb) shade = sw_span_gouraud_texargb;
-    else if (gouraud && !sw->sprite && !sw->fog && sw->blend == 64 &&
+    else if ((gouraud || (NJ_M3G_FIXED_SPANS && !has_tex && alpha_ramp)) &&
+             !sw->sprite && !sw->fog && sw->blend == 64 &&
              sw->awrite && sw->athresh == 0) {
         if (!has_tex) {
             if (format == NJ_PIXFMT_ARGB8888) shade = sw_span_gouraud_argb;

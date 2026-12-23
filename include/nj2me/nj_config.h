@@ -869,6 +869,20 @@
 #  define NJ_M3G_FAST_PATHS 1
 #endif
 
+/* Select from the C compiler's target, independently of the Java JIT ISA.
+ * Ports without a reliable compiler feature macro can set this explicitly. */
+#ifndef NJ_M3G_FIXED_SPANS
+#  if (defined(__riscv) && !defined(__riscv_flen) && !defined(__riscv_zfinx)) || \
+      (defined(__arm__) && !defined(__ARM_FP)) || defined(__mips_soft_float)
+#    define NJ_M3G_FIXED_SPANS 1
+#  else
+#    define NJ_M3G_FIXED_SPANS 0
+#  endif
+#endif
+#if NJ_M3G_FIXED_SPANS != 0 && NJ_M3G_FIXED_SPANS != 1
+#  error "NJ_M3G_FIXED_SPANS must be 0 or 1"
+#endif
+
 /* Micro3D field access uses the receiver's existing linked class, avoiding a
  * class-name lookup for each matrix/vector component. No cache or persistent
  * RAM; compiler-dependent code size and native stack use can differ. Set 0

@@ -17,6 +17,42 @@ typedef struct {
 } m3g_span;
 
 #if NJ_M3G_FAST_PATHS
+#if NJ_M3G_FIXED_SPANS
+#include "fixed.h"
+
+typedef struct {
+    m3g_ramp r, g, b, a;
+    nj_u4 ia;
+} m3g_shade;
+
+static inline m3g_shade sw_shade_start(const m3g_span *p)
+{
+    m3g_shade s = {m3g_ramp_start(p->rr, p->dxr),
+                   m3g_ramp_start(p->rgc, p->dxgc),
+                   m3g_ramp_start(p->rbc, p->dxb),
+                   m3g_ramp_start(p->ra, p->dxa), m3g_bits(p->ia)};
+    return s;
+}
+
+static inline void sw_shade_next(m3g_shade *s, int rgb, int alpha)
+{
+    if (rgb) {
+        m3g_ramp_next(&s->r);
+        m3g_ramp_next(&s->g);
+        m3g_ramp_next(&s->b);
+    }
+    if (alpha) m3g_ramp_next(&s->a);
+}
+
+static inline nj_u4 sw_shade_color(const m3g_shade *s, nj_u4 flat, int rgb, int alpha)
+{
+    nj_u4 c = rgb ? (m3g_ramp_channel(s->r.bits, s->ia) << 16) |
+                    (m3g_ramp_channel(s->g.bits, s->ia) << 8) |
+                    m3g_ramp_channel(s->b.bits, s->ia) : flat & 0xffffffu;
+    return c | (alpha ? m3g_ramp_channel(s->a.bits, s->ia) << 24 : flat & 0xff000000u);
+}
+#endif
+
 static nj_u4 sw_span_flat_opaque(const m3g_span *p)
 {
     int px;
@@ -111,17 +147,45 @@ static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2, int fixed_row
     nj_u4 drawn = 0;
     int count = p->xr - p->xl + 1;
 
+#if NJ_M3G_FIXED_SPANS
+    m3g_ramp gs = m3g_ramp_start(g, dg), ss = m3g_ramp_start(s, ds);
+    m3g_ramp ts = m3g_ramp_start(t, dt);
+    int lw = pow2 ? m3g_log_size(w) : 0;
+    int lh = pow2 ? m3g_log_size(h) : 0;
+#endif
     if (fixed_row) {
         int row = h == 1 ? 0 : sw_repeat_pow2_coord(t / g, h);
         tex += (nj_size)row * w * 4u;
     }
+#if NJ_M3G_FIXED_SPANS
+    for (int i = 0; i < count; ++i, dst += 2) {
+        if (i) {
+            if (pow2) {
+                m3g_ramp_next(&gs);
+                m3g_ramp_next(&ss);
+                if (!fixed_row) m3g_ramp_next(&ts);
+            } else {
+                g += dg; s += ds; t += dt;
+            }
+        }
+#else
     for (int i = 0; i < count; ++i, dst += 2,
          g += dg, s += ds, t += dt) {
+#endif
+        int x, y;
         nj_s4 key = constant ? depth : m3g_z_next(&zi, i);
         if (key <= 0 || key < z[i]) continue;
-        float u = s / g;
-        int x = pow2 ? sw_repeat_pow2_coord(u, w) : sw_repeat_coord(u, w);
-        int y = fixed_row ? 0 : pow2 ? sw_repeat_pow2_coord(t / g, h) : sw_repeat_coord(t / g, h);
+#if NJ_M3G_FIXED_SPANS
+        if (pow2) {
+            x = m3g_ramp_repeat(ss.bits, gs.bits, w, lw);
+            y = fixed_row ? 0 : m3g_ramp_repeat(ts.bits, gs.bits, h, lh);
+        } else
+#endif
+        {
+            float u = s / g;
+            x = pow2 ? sw_repeat_pow2_coord(u, w) : sw_repeat_coord(u, w);
+            y = fixed_row ? 0 : pow2 ? sw_repeat_pow2_coord(t / g, h) : sw_repeat_coord(t / g, h);
+        }
         const nj_u1 *rgba = tex + ((nj_size)y * w + x) * 4u;
         nj_u4 a = rgba[3];
         if ((int)a < threshold) continue;
@@ -657,18 +721,27 @@ static inline nj_u4 sw_span_gouraud(const m3g_span *p, int format)
     nj_s4 *z = p->z;
     nj_size o = p->o;
     nj_u1 *drow = p->drow;
-    float ia = p->ia;
-    float rr = p->rr, rgc = p->rgc, rbc = p->rbc, ra = p->ra;
-    float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
     int alpha_ramp = p->alpha_ramp;
     m3g_z zi = p->zi;
 
+#if NJ_M3G_FIXED_SPANS
+    m3g_shade shade = sw_shade_start(p);
+    for (px = xl; px <= xr; px++, o++, drow += bpp) {
+        if (px != xl) sw_shade_next(&shade, p->gouraud, alpha_ramp);
+#else
+    float ia = p->ia;
+    float rr = p->rr, rgc = p->rgc, rbc = p->rbc, ra = p->ra;
+    float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
     for (px = xl; px <= xr; px++, o++, drow += bpp,
         rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
+#endif
         nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
         nj_u4 c;
         if (key <= 0) continue;
         if (dtest && key < z[o]) continue;
+#if NJ_M3G_FIXED_SPANS
+        c = sw_shade_color(&shade, flat, p->gouraud, alpha_ramp);
+#else
         c = (flat & 0xFF000000u) | ((nj_u4)(rr * ia + 0.5f) << 16) |
             ((nj_u4)(rgc * ia + 0.5f) << 8) | (nj_u4)(rbc * ia + 0.5f);
         if (alpha_ramp) {
@@ -676,6 +749,7 @@ static inline nj_u4 sw_span_gouraud(const m3g_span *p, int format)
             nj_u4 alpha = a < 0.0f ? 0u : (a > 255.0f ? 255u : (nj_u4)a);
             c = (c & 0x00FFFFFFu) | (alpha << 24);
         }
+#endif
         if (dwrite) z[o] = key;
         if ((c >> 24) < 255u)
             c = sw_blend_alpha_argb(c, m3g_pixel_read(drow, format));
@@ -719,11 +793,15 @@ static inline nj_u4 sw_span_gouraud_linear(const m3g_span *p, int format)
     nj_s4 *z = p->z;
     nj_size o = p->o;
     nj_u1 *drow = p->drow;
-    float ia = p->ia;
     float pg = p->pg, ph = p->ph, pk = p->pk;
-    float rr = p->rr, rgc = p->rgc, rbc = p->rbc, ra = p->ra;
     float dxg = p->dxg, dxh = p->dxh, dxk = p->dxk;
+#if NJ_M3G_FIXED_SPANS
+    m3g_shade shade = sw_shade_start(p);
+#else
+    float ia = p->ia;
+    float rr = p->rr, rgc = p->rgc, rbc = p->rbc, ra = p->ra;
     float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb, dxa = p->dxa;
+#endif
     int alpha_ramp = p->alpha_ramp;
     m3g_z zi = p->zi;
     const nj_u1 *texp = sw->tex;
@@ -731,13 +809,21 @@ static inline nj_u4 sw_span_gouraud_linear(const m3g_span *p, int format)
 
 
     (void)st_outer; (void)bpp;
+#if NJ_M3G_FIXED_SPANS
+    for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh, pk += dxk) {
+        if (px != xl) sw_shade_next(&shade, 1, alpha_ramp);
+#else
     for (px = xl; px <= xr; px++, o++, drow += bpp, pg += dxg, ph += dxh,
         pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb, ra += dxa) {
+#endif
         nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
         nj_u4 c, tr, tg, tb, ta;
 
         if (key <= 0) continue;
         if (dtest && key < z[o]) continue;
+#if NJ_M3G_FIXED_SPANS
+        c = sw_shade_color(&shade, flat, 1, alpha_ramp);
+#else
         c = (flat & 0xFF000000u) | ((nj_u4)(rr * ia + 0.5f) << 16) |
             ((nj_u4)(rgc * ia + 0.5f) << 8) | (nj_u4)(rbc * ia + 0.5f);
         if (alpha_ramp) {
@@ -745,6 +831,7 @@ static inline nj_u4 sw_span_gouraud_linear(const m3g_span *p, int format)
             nj_u4 alpha = a < 0.0f ? 0u : (a > 255.0f ? 255u : (nj_u4)a);
             c = (c & 0x00FFFFFFu) | (alpha << 24);
         }
+#endif
         {
             float rcp = 1.0f / pg;
             nj_u4 texel = sw_linear_rgba(texp, texw, texh, ph * rcp, pk * rcp);
