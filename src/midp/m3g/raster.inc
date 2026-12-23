@@ -74,25 +74,24 @@ typedef struct {
 
 static int sw_depth(nj_vm *vm, nj_ref self, m3g_sw *sw)
 {
-    nj_field *fz = nj_field_lookup(vm, NJ_C_G3D, "_nj_zbuf", "[I", 0);
-    nj_field *fw = nj_field_lookup(vm, NJ_C_G3D, "_nj_zw", "I", 0);
-    nj_field *fh = nj_field_lookup(vm, NJ_C_G3D, "_nj_zh", "I", 0);
-    nj_field *fr = nj_field_lookup(vm, NJ_C_G3D, "_nj_zframe", "I", 0);
+    nj_field *fz = m3g_field(vm, NJ_HF_M3G_G3D_ZBUF);
+    nj_field *fw = m3g_field(vm, NJ_HF_M3G_G3D_ZW);
+    nj_field *fh = m3g_field(vm, NJ_HF_M3G_G3D_ZH);
+    nj_field *fr = m3g_field(vm, NJ_HF_M3G_G3D_ZFRAME);
     nj_u8 count = (nj_u8)(unsigned)sw->surf->width * (unsigned)sw->surf->height;
     nj_size n;
     nj_ref a;
     nj_u4 mark;
     nj_s4 zw, zh, zf;
-    nj_s4 *p;
 
     if (!fz || !fw || !fh || !fr || count == 0u || count > 0x3fffffffu) {
         return 0;
     }
     n = (nj_size)count;
-    zw = nj_iget(vm, self, fw);
-    zh = nj_iget(vm, self, fh);
-    zf = nj_iget(vm, self, fr);
-    a = nj_rget(vm, self, fz);
+    zw = nj_field_read_int_fast(vm, self, fw);
+    zh = nj_field_read_int_fast(vm, self, fh);
+    zf = nj_field_read_int_fast(vm, self, fr);
+    a = nj_field_read_ref_fast(vm, self, fz);
     if (!a || zw != sw->surf->width || zh != sw->surf->height || a->length < (nj_u4)n) {
         nj_ref na = nj_array_new(vm, "I", n);
 
@@ -106,14 +105,13 @@ static int sw_depth(nj_vm *vm, nj_ref self, m3g_sw *sw)
         nj_iput(vm, self, fh, sw->surf->height);
         a = na;
         nj_root_release(vm, mark);
-        zf = -1;                       /* a fresh array is already "far" */
-    }
-    if (zf < 0) {                     /* first render after bind or resize */
-        p = (nj_s4 *)nj_array_data(a);
-        if (p) {
-            memset(p, 0, (size_t)n * sizeof(nj_s4));
-        }
-        nj_iput(vm, self, fr, 0);
+        /* A new Java int[] already contains the far key in every slot. */
+        nj_field_write_int_fast(vm, self, fr, 0);
+    } else if (zf < 0) {               /* reuse after rebind without clear */
+        nj_s4 *p = (nj_s4 *)nj_array_data(a);
+        if (!p) return 0;
+        m3g_clear_keys(vm, p, zw, zh, 0, 0, zw, zh);
+        nj_field_write_int_fast(vm, self, fr, 0);
     }
     sw->z = (nj_s4 *)nj_array_data(a);
     return sw->z != NULL;

@@ -2,6 +2,7 @@
  * to the bind/release interval, not the host's scheduling/present counter. */
 #include "nj2me/nj.h"
 #include "nj2me/nj_config.h"
+#include "nj2me/nj_gfx.h"
 #include "nj2me/nj_vm.h"
 #include "nj_internal.h"
 #include <stdio.h>
@@ -16,6 +17,22 @@ static void check(int ok, const char *why)
 {
     ++checks;
     if (!ok) { ++failures; printf("FAIL: %s\n", why); }
+}
+static int fill_calls, fill_decline, fill_x, fill_w;
+static int fill_depth(void *ud, const nj_surface *s, int x, int y, int w, int h, nj_u4 color)
+{
+    (void)ud;
+    if (s->format != NJ_PIXFMT_RGB565) return 0;
+    ++fill_calls; fill_x=x; fill_w=w;
+    if (color || s->width!=128 || s->height!=64 || s->stride!=256 || s->bpp!=2 ||
+        x<0 || y<0 || w<=0 || h<=0 || x+w>128 || y+h>64) {
+        check(0,"depth clear exposes a bounded zero fill");
+        return 0;
+    }
+    if (fill_decline) return 0;
+    for (int i=y; i<y+h; ++i)
+        memset((unsigned char *)s->pixels+i*s->stride+x*2,0,(size_t)w*2);
+    return 1;
 }
 static void call(nj_vm *vm, nj_ref obj, const char *cls, const char *name,
                  const char *desc, nj_value *a, nj_value *r)
@@ -200,9 +217,34 @@ int main(void)
     nj_s4 saved[64*64]; int mode, boundary;
     static const nj_u4 frames[]={1u,0x7FFFFFFFu,0x80000000u,0xFFFFFFFFu,0u};
     nj_port_headless_ex(&port,64,64,0,NULL);
+    port.gfx_fill_rect=fill_depth;
     vm=nj_vm_create(&port,2u*1024u*1024u);
     if (!vm) return 2;
     (void)nj_lib_late_init(vm); init(vm,&c);
+    draw(vm,&c,3,0xFFFF0000u,0);
+    check(!fill_calls,"fresh zeroed depth array needs no extra fill");
+    for (int decline=0; decline<=1; ++decline) {
+        fill_decline=decline;
+        nj_s4 *z=(nj_s4 *)nj_array_data(zbuf(vm,&c));
+        for (int i=0; i<64*64; ++i)
+            z[i]=saved[i]=i+1;
+        for (int row=0; row<64; ++row)
+            memset(saved+row*64+16,0,32*sizeof(*saved));
+        viewport(vm,&c,16,0,32,64);
+        fill_calls=0;
+        clear(vm,&c,0,1);
+        check(fill_calls==1 && fill_x==32 && fill_w==64,
+              "partial clear maps both words per key including its offset");
+        check(!memcmp(saved,nj_array_data(zbuf(vm,&c)),sizeof(saved)),
+              "accelerated clear and declined fallback both preserve adjacent keys");
+        viewport(vm,&c,0,0,64,64);
+        clear(vm,&c,0,1);
+        memset(saved,0,sizeof(saved));
+        check(fill_calls==2 && fill_x==0 && fill_w==128 &&
+              !memcmp(saved,nj_array_data(zbuf(vm,&c)),sizeof(saved)),
+              "full depth clear works with either fill result");
+    }
+    fill_decline=0;
     for (mode=0;mode<3;++mode) for(boundary=0;boundary<5;++boundary) {
         clear(vm,&c,1,1); draw(vm,&c,3,0xFFFF0000u,0);
         check(pixel(&c,32,32)==0xFF0000u,"opaque foreground actually draws");

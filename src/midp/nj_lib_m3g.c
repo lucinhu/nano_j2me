@@ -4302,6 +4302,31 @@ static void m3g_background_image(nj_vm *vm, nj_ref self, nj_ref bg, nj_ref targe
     free(cols);
 }
 
+/* Depth zero is two black RGB565 words. Borrow this tightly packed view
+ * only for a synchronous, clipped zero fill. In particular, do not pass
+ * transparent ARGB to an opaque-only fill hook. */
+static void m3g_clear_keys(nj_vm *vm, nj_s4 *z, int width, int height,
+                           int x, int y, int w, int h)
+{
+    if (w <= 0 || h <= 0) return;
+    if (vm->port && vm->port->gfx_fill_rect && width <= INT32_MAX / 4 &&
+        (nj_size)w * h >= 2048u) {
+        nj_surface words = { .pixels = z, .width = width * 2, .height = height,
+            .stride = width * 4, .format = NJ_PIXFMT_RGB565, .bpp = 2 };
+        if (vm->port->gfx_fill_rect(vm->port->ud, &words, x * 2, y, w * 2, h, 0))
+            return;
+    }
+    z += (nj_size)y * width + x;
+    if (w == width) {
+        memset(z, 0, (size_t)w * h * sizeof(*z));
+    } else {
+        for (int row = 0; row < h; ++row)
+            memset(z + (nj_size)row * width, 0, (size_t)w * sizeof(*z));
+    }
+}
+
+static inline nj_field *m3g_field(nj_vm *vm, int slot);
+
 NJFN(m3g_clear)
 {
     nj_ref bg = NJ_ARG_REF(args, 0), self = NJ_THIS(args), target;
@@ -4336,10 +4361,11 @@ NJFN(m3g_clear)
     }
     /* Null means the default Background: clear both buffers to black/far. */
     if (!bg || nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_dclear", "Z"))) {
-        nj_ref a = nj_rget(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_zbuf", "[I"));
-        int zw = nj_iget(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_zw", "I"));
-        int zh = nj_iget(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_zh", "I"));
-        nj_s4 valid = nj_iget(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_zframe", "I"));
+        nj_ref a = nj_rget(vm, self, m3g_field(vm, NJ_HF_M3G_G3D_ZBUF));
+        int zw = nj_iget(vm, self, m3g_field(vm, NJ_HF_M3G_G3D_ZW));
+        int zh = nj_iget(vm, self, m3g_field(vm, NJ_HF_M3G_G3D_ZH));
+        nj_field *frame = m3g_field(vm, NJ_HF_M3G_G3D_ZFRAME);
+        nj_s4 valid = nj_iget(vm, self, frame);
         if (mirror) {
             int k = mirror->scale;
             m3g_hd_clear_depth(vm, self, x0*k, y0*k, x1*k, y1*k, mirror);
@@ -4347,17 +4373,16 @@ NJFN(m3g_clear)
         if (a && zw == surface->width && zh == surface->height &&
             (nj_size)zw * zh <= nj_array_length(a)) {
             nj_s4 *z = (nj_s4 *)nj_array_data(a);
-            int y;
             if (valid < 0) {
                 /* A newly bound target has no defined depth outside this
                    clear's viewport either. Initialize the whole allocation. */
-                memset(z, 0, (size_t)zw * zh * sizeof(*z));
-            } else for (y = y0; y < y1; ++y) {
-                memset(z + (nj_size)y * zw + x0, 0, (size_t)(x1 - x0) * sizeof(*z));
+                m3g_clear_keys(vm, z, zw, zh, 0, 0, zw, zh);
+            } else {
+                m3g_clear_keys(vm, z, zw, zh, x0, y0, x1 - x0, y1 - y0);
             }
-            nj_iput(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_zframe", "I"), 0);
+            nj_iput(vm, self, frame, 0);
         } else {
-            nj_iput(vm, self, m3g_fof(vm, NJ_C_G3D, "_nj_zframe", "I"), -1);
+            nj_iput(vm, self, frame, -1);
         }
     }
     if (bg && !nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_cclear", "Z"))) {
