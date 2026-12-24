@@ -847,6 +847,7 @@ struct nj_vm {
     } render_quality;
     struct nj_hd_store *hd_store; /* presentation-only companions to logical images */
     void *m3g_hd_state;          /* M3G physical depth and temporal resources */
+    void *siemens_state;         /* Siemens io.File open host handles */
     nj_u1        *screen_pixels;  /* the framebuffer itself, host-allocated */
     nj_u4         midp_flags;     /* NJ_MIDP_* capability bits             */
     nj_u1         repaint_pending;
@@ -1143,6 +1144,7 @@ struct nj_vm {
 /* Presentation-only allocations carry weak references into the Java arena. */
 void nj_midp_hd_collect(nj_vm *vm);
 void nj_midp_hd_dispose(nj_vm *vm);
+void nj_siemens_dispose(nj_vm *vm);
 void nj_m3g_hd_collect(nj_vm *vm);
 void nj_m3g_hd_dispose(nj_vm *vm);
 

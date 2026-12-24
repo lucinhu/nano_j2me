@@ -419,6 +419,8 @@ static int legacy_method_prefix(const nj_class *c, nj_u2 saved)
                strcmp(c->name, "javax/microedition/sensor/SensorInfoImpl") == 0;
     if (saved == 29 && c->method_count == 32)
         return strcmp(c->name, "javax/microedition/io/file/FileConnection") == 0;
+    if (saved == 15 && c->method_count == 16)
+        return strcmp(c->name, "javax/microedition/lcdui/Image") == 0;
     return saved == 5 && c->method_count == 8 &&
            strcmp(c->name, "javax/microedition/sensor/MeasurementRange") == 0;
 }
@@ -2347,6 +2349,7 @@ static int nj_load_blob(nj_vm *vm, const nj_u1 *blob, nj_size buffer_len,
     vm->heap_capacity = new_capacity;
     installed = 1;
     nj_midp_hd_dispose(vm);
+    nj_siemens_dispose(vm);
     /*
      * The memo tables and the fresh VM's own refs point into the heap that was
      * just replaced, so they go now - BEFORE anything is restored from the

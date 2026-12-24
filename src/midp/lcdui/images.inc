@@ -26,6 +26,49 @@ NJFN(img_createImage_wh)
     return NJ_OK;
 }
 
+/*
+ * Some Siemens-era titles call this method on javax.microedition.lcdui.Image
+ * rather than on com.siemens.mp.ui.Image (Mil.jar does).  FreeJ2ME exposes
+ * the same compatibility method; the 1bpp layout is 0=white, 1=black.
+ * Keep it appended to the Image table so older snapshots remain readable.
+ */
+NJFN(img_createImageFromBitmap)
+{
+    nj_ref data = NJ_ARG_REF(args, 0);
+    nj_s4 w = NJ_ARG_INT(args, 1), h = NJ_ARG_INT(args, 2);
+    nj_ref out;
+    const nj_u1 *b;
+    nj_u4 *dst;
+    nj_s4 i, n;
+
+    if (!data) {
+        return nj_throw(vm, "java/lang/NullPointerException", "imageData is null");
+    }
+    if (w <= 0 || h <= 0) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "image dimensions must be positive");
+    }
+    if (!img_pixels_fit((int)w, (int)h)) {
+        return nj_throw_oom(vm);
+    }
+    n = w * h;
+    if ((nj_u4)((n + 7) / 8) > data->length) {
+        return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException", NULL);
+    }
+    out = img_alloc(vm, (int)w, (int)h, 0);
+    if (!out) {
+        return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+    }
+    dst = nj_midp_image_pixels(vm, out);
+    b = (const nj_u1 *)data->u.bytes;
+    for (i = 0; i < n; i++) {
+        nj_u1 bit = (nj_u1)((b[i >> 3] >> (7 - (i & 7))) & 1u);
+        dst[i] = bit ? 0xFF000000u : 0xFFFFFFFFu;
+    }
+    ret->r = out;
+    return NJ_OK;
+}
+
 static nj_status img_createImage_img(nj_vm *vm, nj_thread *th, nj_value *args,
                                      nj_value *ret);
 

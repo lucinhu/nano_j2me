@@ -271,6 +271,7 @@ nj_u4 nj_vm_destroy(nj_vm *vm)
     }
     port = vm->port;
     nj_midp_hd_dispose(vm);
+    nj_siemens_dispose(vm);
     vm->running = 0u;
     vm->state = NJ_VM_DEAD;
 #if NJ_ENABLE_JIT

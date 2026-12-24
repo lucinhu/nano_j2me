@@ -6314,7 +6314,7 @@ const nj_builtin_class nj_lib_media_classes[] = {
      * names Object so that a Player is still an Object - the super chain is
      * what nj_class_is_subclass_of walks.  Without this, the cast threw
      * ClassCastException and the MIDlet never got as far as its first note. */
-    { NJ_C_PLAYER, NJ_C_CONTROLLABLE, NJ_ACC_PUBLIC,
+    { NJ_C_PLAYER, "com/siemens/mp/media/Player", NJ_ACC_PUBLIC,
       player_fields,
       (nj_u2)(sizeof(player_fields) / sizeof(player_fields[0])),
       player_methods,
@@ -6335,7 +6335,7 @@ const nj_builtin_class nj_lib_media_classes[] = {
     { NJ_C_TIMEBASE, NULL, NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       NULL, 0u, timebase_methods,
       (nj_u2)(sizeof(timebase_methods) / sizeof(timebase_methods[0])) },
-    { NJ_C_CONTROLLABLE, "java/lang/Object",
+    { NJ_C_CONTROLLABLE, "com/siemens/mp/media/Controllable",
       NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       NULL, 0u, controllable_methods,
       (nj_u2)(sizeof(controllable_methods) / sizeof(controllable_methods[0])) },
@@ -6343,7 +6343,7 @@ const nj_builtin_class nj_lib_media_classes[] = {
       tone_fields,
       (nj_u2)(sizeof(tone_fields) / sizeof(tone_fields[0])), toneseq_methods,
       (nj_u2)(sizeof(toneseq_methods) / sizeof(toneseq_methods[0])) },
-    { NJ_C_VOLUME, "java/lang/Object", NJ_ACC_PUBLIC,
+    { NJ_C_VOLUME, "com/siemens/mp/media/control/VolumeControl", NJ_ACC_PUBLIC,
       ctl_fields,
       (nj_u2)(sizeof(ctl_fields) / sizeof(ctl_fields[0])), volume_methods,
       (nj_u2)(sizeof(volume_methods) / sizeof(volume_methods[0])) },

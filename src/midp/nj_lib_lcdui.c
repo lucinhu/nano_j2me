@@ -355,7 +355,9 @@ static const nj_builtin_method image_methods[] = {
     M("getHeight", "()I",  0),
     M("isMutable", "()Z",  0),
     M("getGraphics", "()L" NJ_C_GRAPHICS ";", 0),
-    M("getRGB", "([IIIIIII)V", 0)
+    M("getRGB", "([IIIIIII)V", 0),
+    M("createImageFromBitmap", "([BII)L" NJ_C_IMAGE ";",
+      NJ_ACC_STATIC | NJ_ACC_PUBLIC)
 };
 
 /* ---- Font ---- */
@@ -1379,6 +1381,8 @@ const nj_native_entry nj_lib_lcdui_table[] = {
     { NJ_C_IMAGE, "isMutable", "()Z", img_isMutable },
     { NJ_C_IMAGE, "getGraphics", "()L" NJ_C_GRAPHICS ";", img_getGraphics },
     { NJ_C_IMAGE, "getRGB", "([IIIIIII)V", img_getRGB },
+    { NJ_C_IMAGE, "createImageFromBitmap", "([BII)L" NJ_C_IMAGE ";",
+      img_createImageFromBitmap },
 
     { NJ_C_FONT, "<init>", "()V", no_public_constructor },
     { NJ_C_FONT, "getFont", "(I)L" NJ_C_FONT ";", font_getFontStatic1 },

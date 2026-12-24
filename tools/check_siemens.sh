@@ -56,7 +56,9 @@ require_log("SIEMENS extended_image=ok")
 require_log("SIEMENS light=ok")
 require_log("SIEMENS layer_manager=ok")
 require_log("SIEMENS resource=siemens-demo-resource len=22")
+require_log("SIEMENS new_api=ok")
 for bad in ("SIEMENS failed=", "SIEMENS resource_failed=",
+            "SIEMENS new_api_failed=",
             "uncaught exception", "NoClassDefFoundError",
             "NoSuchMethodError", "Exception in thread"):
     if bad in log:
