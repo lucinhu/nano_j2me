@@ -760,6 +760,7 @@ static void nj_gc_mark_roots(nj_vm *vm)
      * alive between frames.
      */
     nj_gc_mark_object(vm, vm->sensor_conns);
+    nj_gc_mark_object(vm, vm->sensor_units);
     nj_gc_mark_object(vm, vm->bt_jobs);
 
     /* temporary + registered C roots */

@@ -6,16 +6,6 @@
  * MIDlet reads samples from.
  *
  * ---------------------------------------------------------------------------
- * WHY THIS EXISTS
- * ---------------------------------------------------------------------------
- * Not for compatibility: not one of the 436 JARs in the corpus names
- * javax.microedition.sensor (the accelerometer API every handset shipped, and
- * that no J2ME game in this collection ever called).  It exists because a
- * MIDlet written today - a level, a pedometer, a tilt-controlled game - should
- * be able to ask a phone what it is doing, and because the port hook it needs
- * is four calls wide.
- *
- * ---------------------------------------------------------------------------
  * PULL AND PUSH ARE ONE CALL
  * ---------------------------------------------------------------------------
  * getData() and a DataListener are the same request - "hand me the newest
@@ -74,6 +64,7 @@
 #define NJ_C_SENSCONN     "javax/microedition/sensor/SensorConnection"
 #define NJ_C_CONNECTION   "javax/microedition/io/Connection"
 #define NJ_C_CHANNEL      "javax/microedition/sensor/Channel"
+#define NJ_C_UNIT         "javax/microedition/sensor/Unit"
 #define NJ_C_MEASRANGE    "javax/microedition/sensor/MeasurementRange"
 
 /* The objects the runtime actually builds.  They live in the same package as
@@ -83,6 +74,7 @@
 #define NJ_C_CHANNELINFO_I "javax/microedition/sensor/ChannelInfoImpl"
 #define NJ_C_DATA_I       "javax/microedition/sensor/DataImpl"
 #define NJ_C_SENSCONN_I   "javax/microedition/sensor/SensorConnectionImpl"
+#define NJ_C_URLCONN      "javax/microedition/sensor/SensorUrlConnection"
 #define NJ_C_CHANNEL_I    "javax/microedition/sensor/ChannelImpl"
 
 /* Descriptors, spelled once. */
@@ -100,6 +92,7 @@
 #define D_CLIST "L" NJ_C_CONDLISTEN ";"
 #define D_COND  "L" NJ_C_CONDITION ";"
 #define D_CONDA "[" D_COND
+#define D_UNIT  "L" NJ_C_UNIT ";"
 #define D_MR    "L" NJ_C_MEASRANGE ";"
 #define D_MRA   "[" D_MR
 #define D_CHAN  "L" NJ_C_CHANNEL ";"
@@ -326,43 +319,43 @@ static nj_s8 epoch_millis(nj_vm *vm)
 /* Objects the runtime builds                                          */
 /* ------------------------------------------------------------------ */
 
+static nj_status range_set(nj_vm *vm, nj_ref r, double lo, double hi, double step)
+{
+    if (lo > hi || step < 0.0) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid measurement range");
+    }
+    sset_double(vm, r, NJ_C_MEASRANGE, "rSmallest", lo);
+    sset_double(vm, r, NJ_C_MEASRANGE, "rLargest", hi);
+    sset_double(vm, r, NJ_C_MEASRANGE, "rResolution", step);
+    return NJ_OK;
+}
+
 static nj_ref channel_info_new(nj_vm *vm, const nj_sensor_desc *d, int index)
 {
-    nj_ref o = nj_object_new(vm, NJ_C_CHANNELINFO_I);
-    nj_ref ranges;
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref o = nj_root(vm, nj_object_new(vm, NJ_C_CHANNELINFO_I));
+    nj_ref ranges, r;
 
-    if (!o) {
-        return NULL;
-    }
-    sset_int(vm, o, NJ_C_CHANNELINFO_I, "cIndex", index);
-    sset_ref(vm, o, NJ_C_CHANNELINFO_I, "cName",
-             s_new_str(vm, d->channel_names[index]));
+    if (!o) goto fail;
+    sset_ref(vm, o, NJ_C_CHANNELINFO_I, "cName", s_new_str(vm, d->channel_names[index]));
     sset_ref(vm, o, NJ_C_CHANNELINFO_I, "cUnit", s_new_str(vm, d->units[index]));
     sset_int(vm, o, NJ_C_CHANNELINFO_I, "cDataType", 1);  /* TYPE_DOUBLE */
     sset_float(vm, o, NJ_C_CHANNELINFO_I, "cScale", 1.0f);
     sset_float(vm, o, NJ_C_CHANNELINFO_I, "cAccuracy", 0.0f);
-    sset_double(vm, o, NJ_C_CHANNELINFO_I, "cSmallest", d->min_values[index]);
-    sset_double(vm, o, NJ_C_CHANNELINFO_I, "cLargest", d->max_values[index]);
-    sset_double(vm, o, NJ_C_CHANNELINFO_I, "cResolution",
-                d->resolutions[index]);
-
     ranges = nj_array_new(vm, NJ_C_MEASRANGE, 1u);
-    if (ranges) {
-        nj_ref r = nj_object_new(vm, NJ_C_MEASRANGE);
-        nj_value ctor[6];       /* smallest, largest, resolution: 2 slots each */
-        if (r) {
-            ctor[0].d = d->min_values[index];
-            ctor[1].d = d->max_values[index];
-            ctor[2].d = d->resolutions[index];
-            if (nj_call_special(vm, r, NJ_C_MEASRANGE, "<init>", "(DDD)V", ctor,
-                                NULL) != NJ_OK) {
-                nj_clear_exception(vm);
-            }
-            nj_array_set_ref(ranges, 0u, r);
-        }
-    }
+    if (!ranges) goto fail;
     sset_ref(vm, o, NJ_C_CHANNELINFO_I, "cRanges", ranges);
+    r = nj_object_new(vm, NJ_C_MEASRANGE);
+    if (!r) goto fail;
+    nj_array_set_ref(ranges, 0u, r);
+    if (range_set(vm, r, d->min_values[index], d->max_values[index],
+                  d->resolutions[index]) != NJ_OK) goto fail;
+    nj_root_release(vm, mark);
     return o;
+fail:
+    nj_root_release(vm, mark);
+    return NULL;
 }
 
 /*
@@ -373,7 +366,8 @@ static nj_ref channel_info_new(nj_vm *vm, const nj_sensor_desc *d, int index)
  */
 static nj_ref sensor_info_new(nj_vm *vm, const nj_sensor_desc *d, int index)
 {
-    nj_ref o = nj_object_new(vm, NJ_C_SENSORINFO_I);
+    /* The caller releases the root after publishing the result. */
+    nj_ref o = nj_root(vm, nj_object_new(vm, NJ_C_SENSORINFO_I));
     nj_ref infos;
     int channels = d->channels;
     int c;
@@ -397,47 +391,50 @@ static nj_ref sensor_info_new(nj_vm *vm, const nj_sensor_desc *d, int index)
     sset_int(vm, o, NJ_C_SENSORINFO_I, "sBuffer", NJ_SENSOR_BUFFER);
 
     infos = nj_array_new(vm, NJ_C_CHANNELINFO, (nj_u4)channels);
-    if (infos) {
-        for (c = 0; c < channels; c++) {
-            nj_array_set_ref(infos, (nj_u4)c, channel_info_new(vm, d, c));
-        }
-    }
+    if (!infos) return NULL;
     sset_ref(vm, o, NJ_C_SENSORINFO_I, "sInfos", infos);
+    for (c = 0; c < channels; c++) {
+        nj_ref channel = channel_info_new(vm, d, c);
+        if (!channel) return NULL;
+        nj_array_set_ref(infos, (nj_u4)c, channel);
+    }
     return o;
 }
 
-/*
- * One Data is one SAMPLE, holding one value per channel of the sensor: the
- * per-channel index on getTimestamp() and isValid() only means something that
- * way, and it is how a MIDlet reads an accelerometer - data[0].getDoubleValues()
- * is x, y and z.  getChannelInfo() answers with the first channel, which is the
- * whole answer for the single-channel sensors (a thermometer, a barometer).
- */
-static nj_ref data_new(nj_vm *vm, nj_ref infos, const double *values, nj_u4 n)
+/* Standard Connector connections expose one Data per channel. The older
+ * SensorManager extension packs all channels into one double[] per sample. */
+static nj_ref sample_data(nj_vm *vm, nj_ref conn, nj_ref infos,
+                          const double *values, nj_u4 count)
 {
-    nj_ref o = nj_object_new(vm, NJ_C_DATA_I);
-    nj_ref vals;
+    nj_u4 mark = nj_root_mark(vm);
+    int separate = strcmp(nj_ref_class_name(conn), NJ_C_URLCONN) == 0;
+    nj_u4 size = separate ? count : (count ? 1u : 0u);
+    nj_ref list = nj_root(vm, nj_array_new(vm, NJ_C_DATA, size));
+    nj_s8 timestamp;
     nj_u4 i;
 
-    if (!o) {
-        return NULL;
+    if (!list || !size) goto done;
+    timestamp = epoch_millis(vm);
+    for (i = 0; i < size; i++) {
+        nj_ref o = nj_object_new(vm, NJ_C_DATA_I);
+        nj_u4 n = separate ? 1u : count;
+        nj_ref vals;
+        if (!o) goto fail;
+        nj_array_set_ref(list, i, o);
+        sset_ref(vm, o, NJ_C_DATA_I, "dChannel", nj_array_get_ref(infos, i));
+        sset_double(vm, o, NJ_C_DATA_I, "dValue", values[i]);
+        sset_long(vm, o, NJ_C_DATA_I, "dTimestamp", timestamp);
+        vals = nj_array_new(vm, "D", n);
+        if (!vals) goto fail;
+        memcpy(nj_array_data(vals), values + i, n * sizeof(double));
+        sset_ref(vm, o, NJ_C_DATA_I, "dValues", vals);
     }
-    sset_ref(vm, o, NJ_C_DATA_I, "dChannel",
-             (infos && nj_array_length(infos) > 0u)
-                 ? nj_array_get_ref(infos, 0u) : NULL);
-    sset_double(vm, o, NJ_C_DATA_I, "dValue", n > 0u ? values[0] : 0.0);
-    sset_long(vm, o, NJ_C_DATA_I, "dTimestamp", epoch_millis(vm));
-    vals = nj_array_new(vm, "D", n);
-    if (vals) {
-        double *p = (double *)nj_array_data(vals);
-        if (p) {
-            for (i = 0u; i < n; i++) {
-                p[i] = values[i];
-            }
-        }
-    }
-    sset_ref(vm, o, NJ_C_DATA_I, "dValues", vals);
-    return o;
+done:
+    nj_root_release(vm, mark);
+    return list;
+fail:
+    nj_root_release(vm, mark);
+    return NULL;
 }
 
 /* Read the newest sample of an open connection into `out`.  Returns the number
@@ -500,6 +497,7 @@ static nj_status find_common(nj_vm *vm, nj_value *args, nj_value *ret,
     char context[24];
     nj_sensor_desc descs[NJ_SENSOR_MAX_DESCRIPTORS];
     nj_ref out[NJ_SENSOR_MAX_DESCRIPTORS];
+    nj_u4 mark = nj_root_mark(vm);
     int n, i, count = 0;
 
     quantity[0] = '\0';
@@ -522,12 +520,15 @@ static nj_status find_common(nj_vm *vm, nj_value *args, nj_value *ret,
             continue;
         }
         out[count] = sensor_info_new(vm, &descs[i], i);
-        if (out[count]) {
-            count++;
+        if (!out[count]) {
+            nj_root_release(vm, mark);
+            return NJ_ERR;
         }
+        count++;
     }
 
     ret->r = nj_array_new(vm, NJ_C_SENSORINFO, (nj_u4)count);
+    nj_root_release(vm, mark);
     if (!ret->r) {
         return NJ_ERR;
     }
@@ -547,15 +548,8 @@ NJFN(sensor_find_quantity_context)
     return find_common(vm, args, ret, 1);
 }
 
-/*
- * Open a connection.  The SensorInfo the MIDlet passes was built by an earlier
- * findSensors(), so this re-asks the port for the descriptor list and matches
- * on the URL: a device that has since lost the sensor refuses here, which is
- * the honest answer.
- */
-NJFN(sensor_get_connection)
+static nj_status open_info(nj_vm *vm, nj_ref info, nj_value *ret, int per_channel)
 {
-    nj_ref info = args[0].r;
     char url[NJ_SENSOR_MAX_URL];
     int index;
     int made;
@@ -594,20 +588,45 @@ NJFN(sensor_get_connection)
      * (SensorInfo,int) constructor is now simply not part of the object's
      * shape - see the state field below.
      */
-    conn = nj_object_new(vm, NJ_C_SENSCONN_I);
+    conn = nj_object_new(vm, per_channel ? NJ_C_URLCONN : NJ_C_SENSCONN_I);
     if (!conn) {
         port_close(vm, handle);
         return NJ_ERR;
     }
     sset_ref(vm, conn, NJ_C_SENSCONN_I, "kInfo", info);
     sset_ref(vm, conn, NJ_C_SENSCONN_I, "kInfos", infos);
-    sset_ref(vm, conn, NJ_C_SENSCONN_I, "kUrl", s_new_str(vm, url));
+    sset_ref(vm, conn, NJ_C_SENSCONN_I, "kUrl",
+             sget_ref(vm, info, NJ_C_SENSORINFO_I, "sUrl"));
     sset_long(vm, conn, NJ_C_SENSCONN_I, "kHandle", (nj_s8)(intptr_t)handle);
     sset_int(vm, conn, NJ_C_SENSCONN_I, "kState", 1);       /* STATE_OPENED */
     sset_long(vm, conn, NJ_C_SENSCONN_I, "kPeriod", 100);   /* 10 Hz default */
     sset_long(vm, conn, NJ_C_SENSCONN_I, "kLast", port_millis(vm));
     ret->r = conn;
     return NJ_OK;
+}
+
+NJFN(sensor_get_connection)
+{
+    return open_info(vm, args[0].r, ret, 0);
+}
+
+/* Resolve the exact URL returned by SensorInfo.getUrl() against the current
+ * port list. Never open an arbitrary or truncated URL in a port hook. */
+nj_status nj_sensor_open_url(nj_vm *vm, const char *url, nj_value *ret)
+{
+    nj_sensor_desc descs[NJ_SENSOR_MAX_DESCRIPTORS];
+    int n = port_list(vm, descs, NJ_SENSOR_MAX_DESCRIPTORS);
+    int i;
+    for (i = 0; i < n; i++) {
+        if (descs[i].url && strcmp(descs[i].url, url) == 0) {
+            nj_u4 mark = nj_root_mark(vm);
+            nj_ref info = sensor_info_new(vm, &descs[i], i);
+            nj_status status = info ? open_info(vm, info, ret, 1) : NJ_ERR;
+            nj_root_release(vm, mark);
+            return status;
+        }
+    }
+    return nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException", url);
 }
 
 /*
@@ -710,27 +729,43 @@ NJFN(info_condition_push)
     return NJ_OK;
 }
 
-/*
- * The properties a port can actually answer.  JSR 256 says a device returns
- * null for a property it does not have; inventing a vendor or a version string
- * would be a lie a MIDlet might print to a user.
- */
-NJFN(info_get_property)
+/* Both descriptors occur in compiled MIDlets. The original String API
+ * reports unknown properties as null. The JSR 256 Object API exposes a
+ * numeric sampling rate and rejects names absent from getPropertyNames(). */
+static nj_status sensor_property(nj_vm *vm, nj_value *args, nj_value *ret,
+                                 int legacy)
 {
-    char name[40];
-    nj_s4 max_rate = sget_int(vm, NJ_THIS(args), NJ_C_SENSORINFO_I, "sMaxRate");
-
+    nj_s4 hz = sget_int(vm, NJ_THIS(args), NJ_C_SENSORINFO_I, "sMaxRate");
     if (!args[0].r) {
         return nj_throw(vm, "java/lang/NullPointerException",
                         "the property name is null");
     }
-    nj_string_to_utf8(args[0].r, name, (int)sizeof name);
-    if (strcmp(name, "maxSamplingRate") == 0 && max_rate > 0) {
-        ret->r = nj_string_new_from_int(vm, max_rate);
-        return NJ_OK;
+    if (hz > 0 && nj_string_equals_utf8(args[0].r, "maxSamplingRate")) {
+        nj_value rate;
+        if (legacy) {
+            ret->r = nj_string_new_from_int(vm, hz);
+            return ret->r ? NJ_OK : NJ_ERR;
+        }
+        rate.f = (float)hz;
+        return nj_call_static(vm, "java/lang/Float", "valueOf",
+                              "(F)Ljava/lang/Float;", &rate, ret);
+    }
+    if (!legacy) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "unknown sensor property");
     }
     ret->r = NULL;
     return NJ_OK;
+}
+
+NJFN(info_get_property)
+{
+    return sensor_property(vm, args, ret, 0);
+}
+
+NJFN(info_get_property_string)
+{
+    return sensor_property(vm, args, ret, 1);
 }
 
 NJFN(info_get_property_names)
@@ -781,7 +816,55 @@ NJFN(cinfo_get_name)
     return NJ_OK;
 }
 
+/* Unit.getUnit(symbol) and ChannelInfo.getUnit() must agree on identity.
+ * Keep the list on the VM so a new static slot cannot shift every field
+ * in old snapshots. No Unit objects are allocated at startup. */
+static nj_status unit_for_symbol(nj_vm *vm, nj_ref symbol, nj_value *ret)
+{
+    nj_ref unit;
+    nj_u4 length;
+    if (!symbol) return nj_throw(vm, "java/lang/NullPointerException", "null unit");
+    length = nj_string_length(symbol);
+    if (!length) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException", "empty unit");
+    }
+    for (unit = vm->sensor_units; unit;
+         unit = sget_ref(vm, unit, NJ_C_UNIT, "next")) {
+        nj_ref other = sget_ref(vm, unit, NJ_C_UNIT, "symbol");
+        if (other == symbol || (nj_string_length(other) == length &&
+            memcmp(nj_string_chars(other), nj_string_chars(symbol),
+                   (nj_size)length * sizeof(nj_u2)) == 0)) {
+            ret->r = unit;
+            return NJ_OK;
+        }
+    }
+    unit = nj_object_new(vm, NJ_C_UNIT);
+    if (!unit) return NJ_ERR;
+    sset_ref(vm, unit, NJ_C_UNIT, "symbol", symbol);
+    sset_ref(vm, unit, NJ_C_UNIT, "next", vm->sensor_units);
+    vm->sensor_units = unit;
+    ret->r = unit;
+    return NJ_OK;
+}
+
+NJFN(unit_get)
+{
+    return unit_for_symbol(vm, args[0].r, ret);
+}
+
+NJFN(unit_string)
+{
+    ret->r = sget_ref(vm, NJ_THIS(args), NJ_C_UNIT, "symbol");
+    return NJ_OK;
+}
+
 NJFN(cinfo_get_unit)
+{
+    nj_ref symbol = sget_ref(vm, NJ_THIS(args), NJ_C_CHANNELINFO_I, "cUnit");
+    return unit_for_symbol(vm, symbol, ret);
+}
+
+NJFN(cinfo_get_unit_string)
 {
     ret->r = sget_ref(vm, NJ_THIS(args), NJ_C_CHANNELINFO_I, "cUnit");
     return NJ_OK;
@@ -794,6 +877,14 @@ NJFN(cinfo_get_data_type)
 }
 
 NJFN(cinfo_get_scale)
+{
+    /* The port already supplies doubles in the named unit. The decimal
+     * exponent is zero, equivalent to the legacy multiplier of 1.0f. */
+    ret->i = 0;
+    return NJ_OK;
+}
+
+NJFN(cinfo_get_scale_float)
 {
     ret->f = sget_float(vm, NJ_THIS(args), NJ_C_CHANNELINFO_I, "cScale");
     return NJ_OK;
@@ -811,48 +902,49 @@ NJFN(cinfo_get_ranges)
     return NJ_OK;
 }
 
-/* The spec's constructor takes floats; both shapes are registered because a
- * builtin class has one signature per name, and a MIDlet written against the
- * javadoc emits (FFF)V while one written against a decompiled runtime may not. */
-NJFN(mrange_init)   /* (DDD)V */
+NJFN(mrange_init)
 {
-    sset_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rSmallest", args[0].d);
-    sset_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rLargest", args[1].d);
-    sset_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rResolution", args[2].d);
-    return NJ_OK;
+    /* JVM doubles occupy two consecutive argument slots. */
+    return range_set(vm, NJ_THIS(args), args[0].d, args[2].d, args[4].d);
 }
 
-NJFN(mrange_init_f) /* (FFF)V */
+NJFN(mrange_init_f)
 {
-    sset_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rSmallest",
-                (double)args[0].f);
-    sset_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rLargest",
-                (double)args[1].f);
-    sset_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rResolution",
-                (double)args[2].f);
-    return NJ_OK;
+    return range_set(vm, NJ_THIS(args), args[0].f, args[1].f, args[2].f);
 }
 
 NJFN(mrange_smallest)
 {
-    /* The spec calls these float; the range is stored as a double
-     * because that is the shape the port describes hardware in. */
+    ret->d = sget_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rSmallest");
+    return NJ_OK;
+}
+
+NJFN(mrange_smallest_f)
+{
     ret->f = (float)sget_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rSmallest");
     return NJ_OK;
 }
 
 NJFN(mrange_largest)
 {
-    /* The spec calls these float; the range is stored as a double
-     * because that is the shape the port describes hardware in. */
+    ret->d = sget_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rLargest");
+    return NJ_OK;
+}
+
+NJFN(mrange_largest_f)
+{
     ret->f = (float)sget_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rLargest");
     return NJ_OK;
 }
 
 NJFN(mrange_resolution)
 {
-    /* The spec calls these float; the range is stored as a double
-     * because that is the shape the port describes hardware in. */
+    ret->d = sget_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rResolution");
+    return NJ_OK;
+}
+
+NJFN(mrange_resolution_f)
+{
     ret->f = (float)sget_double(vm, NJ_THIS(args), NJ_C_MEASRANGE, "rResolution");
     return NJ_OK;
 }
@@ -1025,17 +1117,9 @@ static nj_status conn_get_data(nj_vm *vm, nj_value *args, nj_value *ret,
         n = (nj_u4)got;
     }
 
-    /* A read is a snapshot, so the result holds at most one sample: bufferSize
-     * is a limit, and there is no queue behind it. */
-    list = nj_array_new(vm, NJ_C_DATA, n > 0u ? 1u : 0u);
-    if (!list) {
-        return NJ_ERR;
-    }
-    if (n > 0u) {
-        nj_array_set_ref(list, 0u, data_new(vm, infos, values, n));
-    }
+    list = sample_data(vm, conn, infos, values, n);
     ret->r = list;
-    return NJ_OK;
+    return list ? NJ_OK : NJ_ERR;
 }
 
 NJFN(conn_get_data_short)
@@ -1459,11 +1543,11 @@ void nj_sensor_frame(nj_vm *vm)
         if ((nj_u4)got < count) {
             count = (nj_u4)got;
         }
-        list = nj_array_new(vm, NJ_C_DATA, 1u);
+        list = sample_data(vm, conn, infos, values, count);
         if (!list) {
+            nj_clear_exception(vm);
             continue;
         }
-        nj_array_set_ref(list, 0u, data_new(vm, infos, values, count));
         {
             nj_value a[4];
             a[0].r = conn;
@@ -1585,7 +1669,8 @@ nj_status nj_sensor_late_init(nj_vm *vm)
  * interface declares the methods abstract (a MIDlet only reads the contract)
  * and the object declares the same names concrete, because this runtime
  * resolves a method from the class the call is made on.  Writing the list once
- * and expanding it twice keeps the two from drifting.
+ * and expanding it twice keeps the two from drifting. Keep the old methods
+ * first so existing snapshots retain their method indices (nj_save.c).
  */
 #define X_SENSORINFO(X) \
     X("getUrl", "()Ljava/lang/String;") \
@@ -1600,7 +1685,8 @@ nj_status nj_sensor_late_init(nj_vm *vm)
     X("isConditionPushSupported", "()Z") \
     X("getProperty", "(Ljava/lang/String;)Ljava/lang/String;") \
     X("getPropertyNames", "()[Ljava/lang/String;") \
-    X("getDescription", "()Ljava/lang/String;")
+    X("getDescription", "()Ljava/lang/String;") \
+    X("getProperty", "(Ljava/lang/String;)Ljava/lang/Object;")
 
 #define X_CHANNELINFO(X) \
     X("getName", "()Ljava/lang/String;") \
@@ -1608,7 +1694,9 @@ nj_status nj_sensor_late_init(nj_vm *vm)
     X("getScale", "()F") \
     X("getUnit", "()Ljava/lang/String;") \
     X("getAccuracy", "()F") \
-    X("getMeasurementRanges", "()[Ljavax/microedition/sensor/MeasurementRange;")
+    X("getMeasurementRanges", "()[Ljavax/microedition/sensor/MeasurementRange;") \
+    X("getScale", "()I") \
+    X("getUnit", "()Ljavax/microedition/sensor/Unit;")
 
 #define X_DATA(X) \
     X("getChannelInfo", "()Ljavax/microedition/sensor/ChannelInfo;") \
@@ -1731,6 +1819,15 @@ static const nj_builtin_method sensorinfo_methods[] = { X_SENSORINFO(ABST) };
 
 /* --- MeasurementRange and SensorManager ---------------------------- */
 
+static const nj_builtin_field unit_fields[] = {
+    { "symbol", "Ljava/lang/String;", NJ_ACC_PRIVATE | NJ_ACC_FINAL },
+    { "next", D_UNIT, NJ_ACC_PRIVATE | NJ_ACC_FINAL }
+};
+static const nj_builtin_method unit_methods[] = {
+    { "getUnit", "(Ljava/lang/String;)" D_UNIT, NJ_ACC_PUBLIC | NJ_ACC_STATIC },
+    { "toString", "()Ljava/lang/String;", NJ_ACC_PUBLIC }
+};
+
 static const nj_builtin_field measrange_fields[] = {
     { "rSmallest", "D", NJ_ACC_FINAL },
     { "rLargest", "D", NJ_ACC_FINAL },
@@ -1742,7 +1839,10 @@ static const nj_builtin_method measrange_methods[] = {
     { "<init>", "(DDD)V", NJ_ACC_PUBLIC },
     { "getSmallestValue", "()F", NJ_ACC_PUBLIC },
     { "getLargestValue", "()F", NJ_ACC_PUBLIC },
-    { "getResolution", "()F", NJ_ACC_PUBLIC }
+    { "getResolution", "()F", NJ_ACC_PUBLIC },
+    { "getSmallestValue", "()D", NJ_ACC_PUBLIC },
+    { "getLargestValue", "()D", NJ_ACC_PUBLIC },
+    { "getResolution", "()D", NJ_ACC_PUBLIC }
 };
 
 static const nj_builtin_method sensormgr_methods[] = {
@@ -1836,6 +1936,9 @@ const nj_builtin_class nj_lib_sensor_classes[] = {
     { NJ_C_SENSORINFO, "java/lang/Object", NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       sensorinfo_fields, (nj_u2)(sizeof(sensorinfo_fields) / sizeof(sensorinfo_fields[0])),
       sensorinfo_methods, (nj_u2)(sizeof(sensorinfo_methods) / sizeof(sensorinfo_methods[0])) },
+    { NJ_C_UNIT, "java/lang/Object", NJ_ACC_PUBLIC,
+      unit_fields, (nj_u2)(sizeof(unit_fields) / sizeof(unit_fields[0])),
+      unit_methods, (nj_u2)(sizeof(unit_methods) / sizeof(unit_methods[0])) },
     { NJ_C_MEASRANGE, "java/lang/Object", NJ_ACC_PUBLIC,
       measrange_fields, (nj_u2)(sizeof(measrange_fields) / sizeof(measrange_fields[0])),
       measrange_methods, (nj_u2)(sizeof(measrange_methods) / sizeof(measrange_methods[0])) },
@@ -1850,9 +1953,11 @@ const nj_builtin_class nj_lib_sensor_classes[] = {
     { NJ_C_DATA_I, "java/lang/Object", NJ_ACC_PUBLIC | NJ_ACC_FINAL,
       dataimpl_fields, (nj_u2)(sizeof(dataimpl_fields) / sizeof(dataimpl_fields[0])),
       dataimpl_methods, (nj_u2)(sizeof(dataimpl_methods) / sizeof(dataimpl_methods[0])) },
-    { NJ_C_SENSCONN_I, "javax/microedition/sensor/SensorConnection", NJ_ACC_PUBLIC | NJ_ACC_FINAL,
+    { NJ_C_SENSCONN_I, NJ_C_SENSCONN, NJ_ACC_PUBLIC,
       sensconnimpl_fields, (nj_u2)(sizeof(sensconnimpl_fields) / sizeof(sensconnimpl_fields[0])),
       sensconnimpl_methods, (nj_u2)(sizeof(sensconnimpl_methods) / sizeof(sensconnimpl_methods[0])) },
+    /* Preserve the original connection layout in snapshots. */
+    { NJ_C_URLCONN, NJ_C_SENSCONN_I, NJ_ACC_FINAL, NULL, 0u, NULL, 0u },
     { NJ_C_CHANNEL_I, "java/lang/Object", NJ_ACC_PUBLIC | NJ_ACC_FINAL,
       channelimpl_fields, (nj_u2)(sizeof(channelimpl_fields) / sizeof(channelimpl_fields[0])),
       channelimpl_methods, (nj_u2)(sizeof(channelimpl_methods) / sizeof(channelimpl_methods[0])) }
@@ -1881,22 +1986,31 @@ const nj_native_entry nj_lib_sensor_table[] = {
     NAT(NJ_C_SENSORINFO_I, "isAvailable", "()Z", info_is_available),
     NAT(NJ_C_SENSORINFO_I, "isAvailabilityPushSupported", "()Z", info_availability_push),
     NAT(NJ_C_SENSORINFO_I, "isConditionPushSupported", "()Z", info_condition_push),
-    NAT(NJ_C_SENSORINFO_I, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", info_get_property),
+    NAT(NJ_C_SENSORINFO_I, "getProperty", "(Ljava/lang/String;)Ljava/lang/Object;", info_get_property),
+    NAT(NJ_C_SENSORINFO_I, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", info_get_property_string),
     NAT(NJ_C_SENSORINFO_I, "getPropertyNames", "()[Ljava/lang/String;", info_get_property_names),
     NAT(NJ_C_SENSORINFO_I, "getDescription", "()Ljava/lang/String;", info_get_description),
 
     NAT(NJ_C_CHANNELINFO_I, "getName", "()Ljava/lang/String;", cinfo_get_name),
-    NAT(NJ_C_CHANNELINFO_I, "getUnit", "()Ljava/lang/String;", cinfo_get_unit),
+    NAT(NJ_C_CHANNELINFO_I, "getUnit", "()Ljavax/microedition/sensor/Unit;", cinfo_get_unit),
+    NAT(NJ_C_CHANNELINFO_I, "getUnit", "()Ljava/lang/String;", cinfo_get_unit_string),
     NAT(NJ_C_CHANNELINFO_I, "getDataType", "()I", cinfo_get_data_type),
-    NAT(NJ_C_CHANNELINFO_I, "getScale", "()F", cinfo_get_scale),
+    NAT(NJ_C_CHANNELINFO_I, "getScale", "()I", cinfo_get_scale),
+    NAT(NJ_C_CHANNELINFO_I, "getScale", "()F", cinfo_get_scale_float),
     NAT(NJ_C_CHANNELINFO_I, "getAccuracy", "()F", cinfo_get_accuracy),
     NAT(NJ_C_CHANNELINFO_I, "getMeasurementRanges", "()[Ljavax/microedition/sensor/MeasurementRange;", cinfo_get_ranges),
 
+    NAT(NJ_C_UNIT, "getUnit", "(Ljava/lang/String;)" D_UNIT, unit_get),
+    NAT(NJ_C_UNIT, "toString", "()Ljava/lang/String;", unit_string),
+
     NAT(NJ_C_MEASRANGE, "<init>", "(FFF)V", mrange_init_f),
     NAT(NJ_C_MEASRANGE, "<init>", "(DDD)V", mrange_init),
-    NAT(NJ_C_MEASRANGE, "getSmallestValue", "()F", mrange_smallest),
-    NAT(NJ_C_MEASRANGE, "getLargestValue", "()F", mrange_largest),
-    NAT(NJ_C_MEASRANGE, "getResolution", "()F", mrange_resolution),
+    NAT(NJ_C_MEASRANGE, "getSmallestValue", "()D", mrange_smallest),
+    NAT(NJ_C_MEASRANGE, "getSmallestValue", "()F", mrange_smallest_f),
+    NAT(NJ_C_MEASRANGE, "getLargestValue", "()D", mrange_largest),
+    NAT(NJ_C_MEASRANGE, "getLargestValue", "()F", mrange_largest_f),
+    NAT(NJ_C_MEASRANGE, "getResolution", "()D", mrange_resolution),
+    NAT(NJ_C_MEASRANGE, "getResolution", "()F", mrange_resolution_f),
 
     NAT(NJ_C_DATA_I, "getChannelInfo", "()Ljavax/microedition/sensor/ChannelInfo;", data_get_channel_info),
     NAT(NJ_C_DATA_I, "getDoubleValues", "()[D", data_get_double_values),

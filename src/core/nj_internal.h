@@ -741,6 +741,7 @@ struct nj_vm {
      * MIDlet listens, so a program with no sensors never pays for it.
      */
     nj_ref     sensor_conns;
+    nj_ref     sensor_units;   /* canonical JSR 256 Unit objects */
 
     /*
      * The Bluetooth jobs an inquiry or a service search is waiting on, held

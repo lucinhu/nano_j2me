@@ -1201,7 +1201,7 @@ CLASSES = {
             "int getMaxBufferSize()", "boolean isAvailable()",
             "boolean isAvailabilityPushSupported()",
             "boolean isConditionPushSupported()",
-            "java.lang.String getProperty(java.lang.String)",
+            "java.lang.Object getProperty(java.lang.String)",
             "java.lang.String[] getPropertyNames()",
             "java.lang.String getDescription()",
         ],
@@ -1226,16 +1226,23 @@ CLASSES = {
         "interface": True,
         "constants": {"TYPE_DOUBLE": "1", "TYPE_INT": "2", "TYPE_OBJECT": "4"},
         "methods": [
-            "java.lang.String getName()", "int getDataType()", "float getScale()",
-            "java.lang.String getUnit()", "float getAccuracy()",
+            "java.lang.String getName()", "int getDataType()", "int getScale()",
+            "javax.microedition.sensor.Unit getUnit()", "float getAccuracy()",
             "javax.microedition.sensor.MeasurementRange[] getMeasurementRanges()",
+        ],
+    },
+    "javax/microedition/sensor/Unit": {
+        "methods": [
+            "private Unit()",
+            "public static javax.microedition.sensor.Unit getUnit(java.lang.String)",
+            "public java.lang.String toString()",
         ],
     },
     "javax/microedition/sensor/MeasurementRange": {
         "methods": [
-            "public MeasurementRange(float, float, float)",
-            "public float getSmallestValue()", "public float getLargestValue()",
-            "public float getResolution()",
+            "public MeasurementRange(double, double, double)",
+            "public double getSmallestValue()", "public double getLargestValue()",
+            "public double getResolution()",
         ],
     },
     "javax/microedition/sensor/Data": {

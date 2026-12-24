@@ -1558,37 +1558,23 @@ typedef struct j2me_file {
     int     writable;
 } j2me_file;
 
-/*
- * javax.microedition.io.Connector.
- *
- * Only file:// is meaningful here, and even that needs a FileConnection
- * implementation that a bare-metal target has no use for.  Everything raises
- * ConnectionNotFoundException naming the URL, which is what the specification
- * requires for an unsupported scheme and what a developer needs to see: a game
- * that gets a silently empty stream from an http:// URL is far harder to
- * diagnose than one that throws at the point of failure.
- *
- * A port that does have a socket stack installs its own implementation the
- * same way the codec registry works - by declaring these methods itself.
- */
-NJFN(connector_open)
+/* Connector.open() dispatches by scheme. Stream helpers share this
+ * dispatch but must never open a sensor handle. */
+static nj_status connector_open_common(nj_vm *vm, nj_ref url, nj_value *ret,
+                                       int allow_sensor)
 {
-    nj_ref url = NJ_ARG_REF(args, 0);
     char u[256];
+    int length;
 
     if (!url) {
         return nj_throw(vm, "java/lang/NullPointerException", NULL);
     }
-    u[0] = '\0';
-    (void)nj_string_to_utf8(url, u, (int)sizeof(u));
-
-    /*
-     * file:// is the one scheme this runtime can honour on its own, and it is
-     * a real one: JSR 75 is how a MIDlet reads a ROM, a level pack or its own
-     * save data.  Everything else is refused BY NAME - a game handed a
-     * silently empty stream from an http:// URL is far harder to diagnose
-     * than one that throws where it asked.
-     */
+    length = nj_string_to_utf8(url, u, (int)sizeof(u));
+    /* A SensorConnection is a Connection, but never a stream. */
+    if (allow_sensor && length < (int)sizeof(u) &&
+        strncmp(u, "sensor:", 7u) == 0) {
+        return nj_sensor_open_url(vm, u, ret);
+    }
     if (strncmp(u, "file://", 7u) == 0) {
         ret->r = nj_fc_new(vm, u);
         return ret->r ? NJ_OK : NJ_ERR;
@@ -1652,10 +1638,20 @@ NJFN(connector_open)
     return nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException", u);
 }
 
+NJFN(connector_open)
+{
+    return connector_open_common(vm, NJ_ARG_REF(args, 0), ret, 0);
+}
+
+NJFN(connector_open_url)
+{
+    return connector_open_common(vm, NJ_ARG_REF(args, 0), ret, 1);
+}
+
 NJFN(connector_open_stream)
 {
     nj_s4 mode = NJ_ARG_INT(args, 1);
-    nj_status status = NJ_CALL(connector_open, vm, th, args, ret);
+    nj_status status = NJ_CALL(connector_open_url, vm, th, args, ret);
     nj_field *field;
 
     if (status != NJ_OK || !ret->r) {
@@ -3371,7 +3367,7 @@ const nj_native_entry nj_lib_io_table[] = {
     { NJ_C_OSW, "write", "(Ljava/lang/String;II)V", wr_write_str_range },
     { NJ_C_OSW, "flush", "()V", osw_stream_flush },
     { NJ_C_OSW, "close", "()V", osw_stream_close },
-    { "javax/microedition/io/Connector", "open", "(Ljava/lang/String;)Ljavax/microedition/io/Connection;", connector_open },
+    { "javax/microedition/io/Connector", "open", "(Ljava/lang/String;)Ljavax/microedition/io/Connection;", connector_open_url },
     { NJ_C_ISR, "<init>", "(L" NJ_C_ISTREAM ";)V", isr_init },
     { NJ_C_ISR, "<init>", "(L" NJ_C_ISTREAM ";Ljava/lang/String;)V", isr_init_encoding },
 

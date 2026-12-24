@@ -605,6 +605,7 @@ nj_status nj_socket_late_init(nj_vm *vm);
  * nj_sensor_late_init() writes the interfaces' static final values, for the
  * same reason the rest of the package has one.
  */
+nj_status nj_sensor_open_url(nj_vm *vm, const char *url, nj_value *ret);
 void nj_sensor_frame(nj_vm *vm);
 void nj_sensor_shutdown(nj_vm *vm);
 nj_status nj_sensor_late_init(nj_vm *vm);

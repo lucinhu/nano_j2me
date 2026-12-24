@@ -37,6 +37,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/src" "$WORK/classes/META-INF"
 
 cat > "$WORK/src/SensorDemo.java" <<'JAVA'
+import javax.microedition.io.Connector;
 import javax.microedition.lcdui.Canvas;
 import javax.microedition.lcdui.Display;
 import javax.microedition.lcdui.Font;
@@ -52,6 +53,7 @@ import javax.microedition.sensor.MeasurementRange;
 import javax.microedition.sensor.SensorConnection;
 import javax.microedition.sensor.SensorInfo;
 import javax.microedition.sensor.SensorManager;
+import javax.microedition.sensor.Unit;
 
 /*
  * Every step prints through System.out (which both the headless runner and
@@ -138,12 +140,20 @@ public class SensorDemo extends MIDlet {
             screen.log("url " + info.getUrl());
             screen.log("quantity " + info.getQuantity() + " context "
                        + info.getContextType() + " model " + info.getModel());
-            /* The sampling rate is a property in JSR 256, not an accessor:
-             * PROP_MAX_RATE reads back as text. */
-            screen.log("rate " + info.getProperty(SensorInfo.PROP_MAX_RATE)
-                       + " available " + info.isAvailable() + " conn "
-                       + info.getConnectionType());
-            screen.log("vendor " + info.getProperty(SensorInfo.PROP_VENDOR));
+            Object rate = info.getProperty(SensorInfo.PROP_MAX_RATE);
+            screen.log("rate " + (int)((Float)rate).floatValue()
+                       + " available " + info.isAvailable()
+                       + " conn " + info.getConnectionType());
+            try {
+                info.getProperty("noSuchProperty");
+            } catch (IllegalArgumentException expected) {
+                screen.log("unknown property rejected");
+            }
+            try {
+                info.getProperty(null);
+            } catch (NullPointerException expected) {
+                screen.log("null property rejected");
+            }
             screen.log("props " + (info.getPropertyNames() == null ? -1
                                    : info.getPropertyNames().length));
             screen.log("buffer " + info.getMaxBufferSize());
@@ -151,9 +161,38 @@ public class SensorDemo extends MIDlet {
             screen.log("channels " + (ch == null ? -1 : ch.length));
             if (ch != null && ch.length > 0) {
                 MeasurementRange[] mr = ch[0].getMeasurementRanges();
+                int exponent = ch[0].getScale();
+                Unit unit = ch[0].getUnit();
                 screen.log("channel " + ch[0].getName() + " unit "
-                           + ch[0].getUnit() + " type " + ch[0].getDataType()
-                           + " scale " + num(ch[0].getScale()));
+                           + unit.toString() + " type " + ch[0].getDataType()
+                           + " scale " + exponent);
+                screen.log("same unit " + (unit == Unit.getUnit(new String(unit.toString()))));
+                try {
+                    Unit.getUnit("");
+                } catch (IllegalArgumentException expected) {
+                    screen.log("empty unit rejected");
+                }
+                try {
+                    Unit.getUnit(null);
+                } catch (NullPointerException expected) {
+                    screen.log("null unit rejected");
+                }
+                // Each argument occupies two JVM slots. None fit in a float.
+                MeasurementRange precise = new MeasurementRange(-1.0000000001,
+                        2.0000000002, 0.0000000003);
+                screen.log("double range " + (precise.getSmallestValue() == -1.0000000001
+                           && precise.getLargestValue() == 2.0000000002
+                           && precise.getResolution() == 0.0000000003));
+                try {
+                    new MeasurementRange(2.0, 1.0, 0.0);
+                } catch (IllegalArgumentException expected) {
+                    screen.log("inverted range rejected");
+                }
+                try {
+                    new MeasurementRange(0.0, 1.0, -0.1);
+                } catch (IllegalArgumentException expected) {
+                    screen.log("negative resolution rejected");
+                }
                 if (mr != null && mr.length > 0) {
                     screen.log("range " + num(mr[0].getSmallestValue()) + ".."
                                + num(mr[0].getLargestValue()) + " res "
@@ -162,6 +201,24 @@ public class SensorDemo extends MIDlet {
             }
         } catch (Throwable t) {
             screen.log("info FAILED " + t);
+        }
+        try {
+            SensorConnection byUrl = (SensorConnection) Connector.open(info.getUrl());
+            Data[] axes = byUrl.getData(1);
+            screen.log("url axes " + axes.length + " "
+                       + axes[0].getChannelInfo().getName() + " "
+                       + axes[1].getChannelInfo().getName() + " "
+                       + axes[2].getChannelInfo().getName() + " "
+                       + num(axes[1].getDoubleValues()[0]));
+            byUrl.close();
+            try {
+                Connector.open(info.getUrl() + ";unknown=1", Connector.READ, false);
+            } catch (Throwable expected) {
+                if (expected instanceof java.io.IOException)
+                    screen.log("unknown url rejected");
+            }
+        } catch (Throwable t) {
+            screen.log("url FAILED " + t);
         }
         try {
             conn = SensorManager.getSensorConnection(info);
