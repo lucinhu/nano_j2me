@@ -1,14 +1,15 @@
 # Libretro submission bundle
 
-Updated 2026-12-20. The [library page](https://docs.libretro.com/library/nano_j2me/)
+Updated 2026-12-25. The [library page](https://docs.libretro.com/library/nano_j2me/)
 is live. [Core info #2204](https://github.com/libretro/libretro-super/pull/2204)
-is pending. See the [submission record](../../LIBRETRO_SUBMISSION.md#upstream-status-2026-12-20)
+was merged on 2026-12-24; Core Downloader availability is not yet verified.
+See the [submission record](../../LIBRETRO_SUBMISSION.md#upstream-status-2026-12-25)
 for the release comparison and Buildbot checks.
 
 | Repository | Contents | Record |
 | --- | --- | --- |
 | libretro/docs | The [prepared 0.6.3 page](nano_j2me.md), navigation, core list, licenses and related cores. The archived patch targets the pre-merge tree at `2ccb1c33`. | [#1239](PR-libretro-docs.md) |
-| libretro/libretro-super | [Core information](nano_j2me_libretro.info) for `dist/info/`. The prepared patch applies to master `c1bf9485`. | [#2204](PR-libretro-super.md) |
+| libretro/libretro-super | [Core information](nano_j2me_libretro.info) for `dist/info/`. The prepared patch applies to master `c1bf9485`; PR merged 2026-12-24. | [#2204](PR-libretro-super.md) |
 
 The snapshots describe v0.6.3 and include the JAD, network, Bluetooth, sensor
 and rumble options. Release packages use the metadata under

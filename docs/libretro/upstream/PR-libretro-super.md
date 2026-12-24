@@ -1,7 +1,7 @@
 # libretro/libretro-super#2204 — core information
 
 PR: https://github.com/libretro/libretro-super/pull/2204
-State: OPEN, MERGEABLE/CLEAN
+State: MERGED 2026-12-24T16:15:20Z (snapshot below from 2026-12-20)
 Title: `info: add nano_j2me (Mobile - J2ME)`
 Branch: `lucinhu/libretro-super:add-nano_j2me` @ `c79b6434902c4382f9bebac40ee465f249d7d48c`
 Base: `libretro-super` master `93f0b2ea66d1a1ea335c18d6009245958cc3e4a0` (rebased 2026-12-17)
@@ -34,4 +34,4 @@ The source repository provides Linux, MinGW and Android CMake jobs with `CORENAM
 - [x] no `.info` keys outside the conventional set
 - [x] metadata reflects the current release (`0.5.68`)
 - [x] branch rebased and PR body updated
-- [ ] maintainer review, CI checks and merge
+- [x] maintainer review, CI checks and merge (merged 2026-12-24T16:15:20Z)
