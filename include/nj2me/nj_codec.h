@@ -266,6 +266,14 @@ extern const nj_codec nj_codec_png_software;
 extern const nj_codec nj_codec_gif_software;
 
 /*
+ * The software BMP decoder (src/gfx/nj_bmp.c), unless NJ_ENABLE_BMP is 0.
+ * BMP is not a MIDP format, but corpus games ship Windows artwork with a .png
+ * or .bmp name; without this provider the MIDlet gets an
+ * IllegalArgumentException from Image.createImage and paints a null Image.
+ */
+extern const nj_codec nj_codec_bmp_software;
+
+/*
  * The software baseline JPEG decoder (src/gfx/nj_jpeg.c), when
  * NJ_ENABLE_JPEG is 1.  Otherwise this is a stub whose accepts() returns 0,
  * so a JPEG simply reports "no decoder" instead of being mis-detected.
@@ -278,6 +286,14 @@ extern const nj_codec nj_codec_jpeg_software;
  * without a VM.
  */
 nj_image *nj_gif_decode(const void *data, nj_u4 size,
+                        void *(*alloc)(void *ud, nj_size n), void *ud,
+                        void (*dealloc)(void *ud, void *p), const char **err);
+
+/*
+ * The BMP decode entry point (src/gfx/nj_bmp.c).  The provider descriptor is
+ * built from it and codec tests drive it directly, without a VM.
+ */
+nj_image *nj_bmp_decode(const void *data, nj_u4 size,
                         void *(*alloc)(void *ud, nj_size n), void *ud,
                         void (*dealloc)(void *ud, void *p), const char **err);
 
@@ -295,9 +311,9 @@ nj_image *nj_jpeg_decode(const nj_codec_req *req);
  * build without any JPEG decoder explains itself. */
 extern const nj_codec nj_codec_jpeg_unavailable;
 
-/* The same idea for the other containers this runtime can be built without,
- * plus BMP, which has no built-in decoder in any configuration.  Each one
- * sniffs its own magic and fails with a sentence that names the format, so a
+/* The same idea for the other containers this runtime can be built without
+ * (including BMP when NJ_ENABLE_BMP is 0).  Each one sniffs its own magic and
+ * fails with a sentence that names the format, so a
  * build with the decoder cut out says "no PNG decoder in this build" instead
  * of "unrecognised image format" - and a platform provider registered at
  * NJ_CODEC_PRIO_PLATFORM shadows it. */

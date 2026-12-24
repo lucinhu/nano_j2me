@@ -86,11 +86,11 @@ was changed silently.
 1. **`FileConnection.truncate(n)` with `n` greater than the file size is a
    silent no-op.**  `src/midp/nj_lib_fc.c:760` documents and implements "JSR 75
    never extends a file": it only calls `ftruncate()` when the new length is
-   smaller, and returns normally otherwise.  JSR 75's `truncate` javadoc
-   defines `IllegalArgumentException` for a length larger than the file
-   (as well as for a negative one).  `tests/test_fs.c` and
-   `docs/COMPATIBILITY.md` currently assert the no-op as intended behaviour, so
-   changing it is a compatibility decision, not a bug fix.
+   smaller, and returns normally otherwise.  *(Correction, 2026-12-25: the
+   official JSR 75 javadoc says a byte offset at or beyond the current file
+   size returns without changing the file; only a negative offset raises
+   `IllegalArgumentException`.  The no-op is the specified behaviour, not a
+   deviation.)*
 2. **`FileConnection.totalSize()`, `usedSize()` and `directorySize()` are
    absent.**  The built-in class table (`src/midp/nj_lib_fc.c:1250-1276`) and
    the implementations expose `fileSize()` and `availableSize()` only; a
@@ -98,6 +98,10 @@ was changed silently.
    of the JSR-75 `FileConnection` interface (the rest of the interface is
    complete: `README`-level list above).  Implementing them needs a volume
    stat (`statvfs`) and, for `directorySize()`, a bounded recursive walk.
+   *(Resolved 2026-12-25: all three are implemented, along with `isOpen()`,
+   `setFileConnection()` and the permission setters, with a saved-state
+   migration for the old FileConnection method layout.  See
+   `2026-12-25-bmp-and-fileconnection.md`.)*
 
 `fc_rename()` refusing an existing target is stricter than POSIX replace but is
 what JSR-75 specifies, and the title works around it; it is deliberately left

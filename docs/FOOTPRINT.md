@@ -470,6 +470,7 @@ and not of a `.so`; the Android library carries all of them.
 | `NJ_ENABLE_PNG` | `nj_png.o` | 5,000 | 519 | PNG, every colour type and `tRNS` |
 | `NJ_ENABLE_JPEG` | `nj_jpeg.o` | 6,844 | 36 | baseline JPEG |
 | `NJ_ENABLE_GIF` | `nj_gif.o` | 2,940 | ~0 | GIF (first frame) |
+| `NJ_ENABLE_BMP` | `nj_bmp.o` | 3,606 | 149 | BMP, uncompressed and RLE, palette, masks and alpha |
 | `NJ_ENABLE_INFLATE` | `nj_inflate.o` | 7,176 | 2,968 | DEFLATE: every zip entry, and PNG's IDAT |
 | `NJ_ENABLE_WAV` | (inside `nj_lib_media.o`) | — | — | the RIFF reader |
 | `NJ_ENABLE_AMR` | `nj_amr.o` | 8,856 + 26,836 rodata | 0 | AMR-NB, all eight modes |
@@ -480,8 +481,9 @@ and not of a `.so`; the Android library carries all of them.
 
 The built-in decoders and a platform's are not exclusive: cut the built-in one
 and the provider installed through `nj_port.install_codecs` answers instead of
-a refusal, which is how the Android port reads BMP and WebP - two formats this
-runtime has never had a decoder for.
+a refusal. BMP is built in (`NJ_ENABLE_BMP`, on by default, 3,606 bytes of text
+at `gcc -Os`); the Android port's provider still supplies WebP, which has no
+built-in decoder, and BMP when `NJ_ENABLE_BMP=0`.
 
 ### What the sensor package costs
 

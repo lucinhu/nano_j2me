@@ -262,7 +262,7 @@
  *   PNG      nj_png.c            nj_codec provider, priority PLATFORM
  *   JPEG     nj_jpeg.c           nj_codec provider
  *   GIF      nj_gif.c            nj_codec provider
- *   BMP      none                nj_codec provider only (Android: BitmapFactory)
+ *   BMP      nj_bmp.c            nj_codec provider
  *   DEFLATE  nj_inflate.c        nj_port.inflate (Android: zlib)
  *   ZIP/JAR  nj_zip.c            the container itself is always the runtime's;
  *                                only DEFLATE is replaceable
@@ -290,6 +290,13 @@
  */
 #ifndef NJ_ENABLE_GIF
 #  define NJ_ENABLE_GIF 1
+#endif
+/*
+ * BMP, on by default: not mandated by MIDP, but corpus games often carry
+ * Windows BMP files under .png/.bmp names and otherwise fail to load artwork.
+ */
+#ifndef NJ_ENABLE_BMP
+#  define NJ_ENABLE_BMP 1
 #endif
 /*
  * The built-in DEFLATE decompressor (src/zip/nj_inflate.c), on by default.

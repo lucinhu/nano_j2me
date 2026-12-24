@@ -178,6 +178,7 @@ public class FsDemo extends MIDlet {
             /* Connector.WRITE is write-only: reads must refuse too. */
             FileConnection wo = (FileConnection) Connector.open(
                     "file:///root/a.txt", Connector.WRITE);
+            say("wo_isopen", "" + wo.isOpen());
             try { say("wo_exists", "" + wo.exists()); }
             catch (Exception e) { say("wo_exists", e.getClass().getName()); }
             try { say("wo_size", "" + wo.fileSize()); }
@@ -201,11 +202,13 @@ public class FsDemo extends MIDlet {
         try {
             FileConnection dir =
                 (FileConnection) Connector.open("file:///root/sub/");
+            say("dir_isopen_before", "" + dir.isOpen());
             say("dir_name", "[" + dir.getName() + "]");
             say("dir_path", "[" + dir.getPath() + "]");
             try { say("dir_size", "" + dir.fileSize()); }
             catch (Exception e) { say("dir_size", e.getClass().getName()); }
             dir.close();
+            say("dir_isopen_after", "" + dir.isOpen());
             FileConnection dirNoSlash =
                 (FileConnection) Connector.open("file:///root/sub");
             say("dir_name_noslash", "[" + dirNoSlash.getName() + "]");
@@ -216,13 +219,27 @@ public class FsDemo extends MIDlet {
                 (FileConnection) Connector.open("file:///root/a.txt");
             say("file_name", "[" + file.getName() + "]");
             say("avail", "" + (file.availableSize() != file.fileSize()));
+            say("volume_positive", "" + (file.totalSize() > 0L
+                    && file.usedSize() >= 0L && file.availableSize() >= 0L
+                    && file.usedSize() <= file.totalSize()
+                    && file.availableSize() <= file.totalSize()));
             file.close();
+
+            FileConnection sizeDir =
+                (FileConnection) Connector.open("file:///root/sub/");
+            say("dir_directorySize", "" + sizeDir.directorySize(false));
+            say("dir_directorySize_tree", "" + sizeDir.directorySize(true));
+            say("dir_total_positive", "" + (sizeDir.totalSize() > 0L));
+            say("dir_used_nonnegative", "" + (sizeDir.usedSize() >= 0L));
+            sizeDir.close();
 
             FileConnection missing = (FileConnection) Connector.open(
                     "file:///root/sub/missing-meta.txt", Connector.READ);
             say("missing_size", "" + missing.fileSize());
             say("missing_time_zero", "" + (missing.lastModified() == 0L));
             say("missing_canread", "" + missing.canRead());
+            say("missing_directorySize", "" + missing.directorySize(true));
+            say("missing_total", "" + missing.totalSize());
             missing.close();
 
             FileConnection newDir =
@@ -256,9 +273,120 @@ public class FsDemo extends MIDlet {
             FileConnection missingDir = (FileConnection) Connector.open(
                     "file:///root/sub/missing-dir/");
             say("missing_dir_isdir", "" + missingDir.isDirectory());
+            try { say("missing_dir_size", "" + missingDir.directorySize(true)); }
+            catch (Exception e) { say("missing_dir_size", e.getClass().getName()); }
             missingDir.close();
+
+            FileConnection fileDirectorySize =
+                (FileConnection) Connector.open("file:///root/a.txt");
+            try { say("file_directorySize", "" + fileDirectorySize.directorySize(true)); }
+            catch (Exception e) {
+                say("file_directorySize", e.getClass().getName());
+            }
+            fileDirectorySize.close();
         } catch (Throwable t) {
             say("metadata_failed", "" + t);
+        }
+    }
+
+    private void testNavigation() {
+        try {
+            FileConnection d =
+                (FileConnection) Connector.open("file:///root/sub/");
+            d.setFileConnection("inner.txt");
+            say("nav_child", d.getURL() + " name=" + d.getName()
+                + " dir=" + d.isDirectory());
+            try {
+                d.setFileConnection("..");
+                say("nav_from_file", "accepted");
+            } catch (Exception e) {
+                say("nav_from_file", e.getClass().getName());
+            }
+            d.close();
+
+            FileConnection nd =
+                (FileConnection) Connector.open("file:///root/sub/nav/");
+            nd.mkdir();
+            nd.close();
+            FileConnection p =
+                (FileConnection) Connector.open("file:///root/sub/");
+            p.setFileConnection("nav/");
+            say("nav_listed_dir", p.getURL() + " name=" + p.getName()
+                + " dir=" + p.isDirectory());
+            p.setFileConnection("..");
+            say("nav_parent", p.getURL() + " name=[" + p.getName()
+                + "] dir=" + p.isDirectory());
+            p.setFileConnection("..");
+            say("nav_root", p.getURL() + " name=[" + p.getName()
+                + "] dir=" + p.isDirectory());
+            try {
+                p.setFileConnection("..");
+                say("nav_root_parent", "accepted");
+            } catch (Exception e) {
+                say("nav_root_parent", e.getClass().getName());
+            }
+            p.close();
+            FileConnection del =
+                (FileConnection) Connector.open("file:///root/sub/nav/");
+            del.delete();
+            del.close();
+
+            FileConnection q =
+                (FileConnection) Connector.open("file:///root/sub/");
+            try { q.setFileConnection(null); say("nav_null", "accepted"); }
+            catch (Exception e) { say("nav_null", e.getClass().getName()); }
+            try { q.setFileConnection("../a.txt"); say("nav_path", "accepted"); }
+            catch (Exception e) { say("nav_path", e.getClass().getName()); }
+            try { q.setFileConnection("no-such"); say("nav_missing", "accepted"); }
+            catch (Exception e) { say("nav_missing", e.getClass().getName()); }
+            try { q.setFileConnection("inner.txt/"); say("nav_file_slash", "accepted"); }
+            catch (Exception e) { say("nav_file_slash", e.getClass().getName()); }
+            q.close();
+            try {
+                q.setFileConnection("inner.txt");
+                say("nav_closed", "accepted");
+            } catch (Exception e) { say("nav_closed", e.getClass().getName()); }
+        } catch (Throwable t) {
+            say("nav_failed", "" + t);
+        }
+    }
+
+    private void testPermissions() {
+        try {
+            FileConnection p =
+                (FileConnection) Connector.open("file:///root/sub/perm.txt");
+            if (!p.exists()) { p.create(); }
+            p.setReadable(false);
+            say("perm_canread_false", "" + p.canRead());
+            p.setReadable(true);
+            say("perm_canread_true", "" + p.canRead());
+            p.setWritable(false);
+            say("perm_canwrite_false", "" + p.canWrite());
+            p.setWritable(true);
+            say("perm_canwrite_true", "" + p.canWrite());
+            p.setHidden(true);
+            say("perm_hidden", "" + p.isHidden());
+            p.close();
+
+            FileConnection ro = (FileConnection) Connector.open(
+                    "file:///root/sub/perm.txt", Connector.READ);
+            try { ro.setReadable(false); say("perm_ro_set", "accepted"); }
+            catch (Exception e) { say("perm_ro_set", e.getClass().getName()); }
+            ro.close();
+            FileConnection missing = (FileConnection) Connector.open(
+                    "file:///root/sub/no-perm.txt");
+            try { missing.setReadable(false); say("perm_missing", "accepted"); }
+            catch (Exception e) { say("perm_missing", e.getClass().getName()); }
+            try { missing.setHidden(false); say("perm_missing_hidden", "accepted"); }
+            catch (Exception e) { say("perm_missing_hidden", e.getClass().getName()); }
+            missing.close();
+
+            FileConnection del = (FileConnection) Connector.open(
+                    "file:///root/sub/perm.txt");
+            del.delete();
+            del.close();
+        } catch (Throwable t) {
+            say("perm_failed", "" + t);
         }
     }
 
@@ -355,6 +483,8 @@ public class FsDemo extends MIDlet {
             /* After the listing above, so the root entry counts stay fixed. */
             testClosedAndModes();
             testMetadata();
+            testNavigation();
+            testPermissions();
 
             /* A closed connection refuses further work. */
             FileConnection c = (FileConnection) Connector.open("file:///root/a.txt");

@@ -403,10 +403,12 @@ static nj_u4 hash_u32(nj_u4 h, nj_u4 v)
     return hash_bytes(h, b, 4u);
 }
 
-/* JSR 256 added overloads at the end of five builtin method tables. Older
- * snapshots retain their exact field layout and method indices. Only these
- * known prefixes are eligible, and the saved ABI hash still has to match. */
-static int sensor_method_prefix(const nj_class *c, nj_u2 saved)
+/* New standard methods are appended to builtin method tables so older
+ * snapshots retain their exact field layout and method indices (JSR 256 added
+ * overloads to five sensor tables, and JSR 75 added isOpen/totalSize/usedSize
+ * to FileConnection). Only these known prefixes are eligible, and the saved
+ * ABI hash still has to match. */
+static int legacy_method_prefix(const nj_class *c, nj_u2 saved)
 {
     if (c->data || !c->name) return 0;
     if (saved == 6 && c->method_count == 8)
@@ -415,6 +417,8 @@ static int sensor_method_prefix(const nj_class *c, nj_u2 saved)
     if (saved == 13 && c->method_count == 14)
         return strcmp(c->name, "javax/microedition/sensor/SensorInfo") == 0 ||
                strcmp(c->name, "javax/microedition/sensor/SensorInfoImpl") == 0;
+    if (saved == 29 && c->method_count == 32)
+        return strcmp(c->name, "javax/microedition/io/file/FileConnection") == 0;
     return saved == 5 && c->method_count == 8 &&
            strcmp(c->name, "javax/microedition/sensor/MeasurementRange") == 0;
 }
@@ -2220,7 +2224,7 @@ static int nj_load_blob(nj_vm *vm, const nj_u1 *blob, nj_size buffer_len,
 
             if (map[i]->field_count != fcount ||
                 (map[i]->method_count != mcount &&
-                 !sensor_method_prefix(map[i], mcount)) ||
+                 !legacy_method_prefix(map[i], mcount)) ||
                 (nj_u2)map[i]->is_array != is_arr) {
                 if (getenv("NJ_SAVE_DEBUG")) {
                     fprintf(stderr, "  class %s: saved inst=%u f=%u m=%u arr=%u"

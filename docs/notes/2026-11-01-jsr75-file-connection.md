@@ -46,8 +46,8 @@ answers 0 for a missing file; `fc_availableSize()` uses `statvfs()`
 * `list(null)` raises the same way the default filter would (a mismatch with
   the reference, pinned by an existing test).
 * Dotfiles are listed.
-* `setFileConnection()` is not implemented; it is not part of the surface the
-  collected titles use.
+* `setFileConnection()` was not implemented; it is not part of the surface the
+  collected titles use. (Implemented 2026-12-25; see the addendum below.)
 
 ## One API not added: `isOpen()`
 
@@ -84,3 +84,15 @@ the world as root leaves a root-owned tree, so the app's uid cannot even stat
 `files/fs`; after `chown -R <uid>:<uid> files/fs` (and, on API 26+,
 `restorecon -R files/fs` for the SELinux MLS label) the world lists and loads
 normally.  Evidence: `.local-tools/debug-runs/mc-bugs-r2-storage-artifact/`.
+
+## Addendum (2026-12-25)
+
+`isOpen()`, `totalSize()` and `usedSize()` are now implemented and appended to
+the builtin class table; `setFileConnection()`, `setReadable()`,
+`setWritable()` and `setHidden()` are implemented as well, and
+`directorySize()` returns -1 for a missing target as the JSR 75 javadoc
+specifies.  The saved-state loader accepts the old 29-method FileConnection
+layout (32 now) through `legacy_method_prefix()`; snapshots from before the
+earlier 28 -> 29 `directorySize` insertion still refuse.  `tests/test_fs.c`
+now has 194 checks.  Details and the BMP work from the same pass are in
+`2026-12-25-bmp-and-fileconnection.md`.

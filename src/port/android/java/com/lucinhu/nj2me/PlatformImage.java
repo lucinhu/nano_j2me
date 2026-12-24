@@ -8,7 +8,8 @@
  * The runtime ships its own PNG and JPEG decoders and they are what every
  * desktop build uses, but Android's are the ones with the silicon behind them:
  * libjpeg-turbo in the framework, a hardware WebP path on many SoCs, and the
- * GIF and BMP readers the runtime does not have at all.  A sprite sheet is the
+ * GIF and BMP readers used when those built-ins are compiled out (WebP has no
+ * built-in decoder at all).  A sprite sheet is the
  * largest thing a J2ME game decodes, so this is where the port hands the bytes
  * over and takes the pixels back.
  *

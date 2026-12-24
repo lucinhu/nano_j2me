@@ -460,6 +460,50 @@ static void test_sensor_snapshots(const nj_port *port, const nj_u1 *jar, nj_u4 l
     }
 }
 
+/* JSR 75 appended isOpen/totalSize/usedSize to FileConnection.  A snapshot
+ * written while the table had 29 methods must still load (the added methods
+ * sit at the end), but an unknown shorter table is not a legacy format. */
+static void test_fileconnection_snapshots(const nj_port *port, const nj_u1 *jar,
+                                          nj_u4 len)
+{
+    nj_vm *source = nj_vm_create(port, HEAP_BYTES);
+    nj_vm *target = nj_vm_create(port, HEAP_BYTES);
+    nj_app *a = NULL, *b = NULL;
+    nj_u1 *blob = NULL;
+    nj_size size = 0;
+    nj_class *fc;
+    int legacy;
+
+    CHECK(source && target, "FileConnection snapshot setup");
+    if (!source || !target) goto done;
+    CHECK(start_fixture(source, jar, len, &a), "FileConnection snapshot starts");
+    fc = nj_class_find(source, "javax/microedition/io/file/FileConnection");
+    CHECK(fc && fc->method_count == 32, "FileConnection has the appended methods");
+    if (!fc || fc->method_count != 32) goto done;
+
+    for (legacy = 1; legacy >= 0; legacy--) {
+        fc->method_count = legacy ? 29 : 28;
+        CHECK(nj_vm_save_mem(source, &blob, &size) == NJ_OK,
+              "FileConnection legacy snapshot saves");
+        b = nj_app_open(target, jar, len);
+        if (legacy) {
+            CHECK(b && nj_vm_load_mem(target, blob, size) == NJ_OK,
+                  "29-method FileConnection snapshot loads into the 32-method VM");
+        } else {
+            CHECK(b && nj_vm_load_mem(target, blob, size) != NJ_OK,
+                  "an unknown FileConnection method count is refused");
+        }
+        if (b) { nj_app_close(target, b); b = NULL; }
+        free(blob); blob = NULL; size = 0;
+    }
+done:
+    free(blob);
+    if (b) nj_app_close(target, b);
+    if (a) nj_app_close(source, a);
+    nj_vm_destroy(target);
+    nj_vm_destroy(source);
+}
+
 /* A desktop caller can select a heap larger than the embedded default.
  * Its snapshot must round-trip, without expanding a smaller caller's budget. */
 static void test_large_heap(const nj_port *port, const nj_u1 *jar, nj_u4 jar_len)
@@ -2121,6 +2165,7 @@ after_vm_b:
 
     test_reordered_classes(&port, jar, jar_len);
     test_sensor_snapshots(&port, jar, jar_len);
+    test_fileconnection_snapshots(&port, jar, jar_len);
     test_large_heap(&port, jar, jar_len);
     test_restored_media(&port, jar, jar_len);
 #if NJ_ENABLE_MEDIA && NJ_ENABLE_AMR

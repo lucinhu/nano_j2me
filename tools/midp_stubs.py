@@ -1133,6 +1133,7 @@ CLASSES = {
             "public boolean canWrite()",
             "public void create() throws java.io.IOException",
             "public void delete() throws java.io.IOException",
+            "public long directorySize(boolean) throws java.io.IOException",
             "public boolean exists()",
             "public long fileSize() throws java.io.IOException",
             "public String getName()",
@@ -1140,6 +1141,7 @@ CLASSES = {
             "public String getURL()",
             "public boolean isDirectory()",
             "public boolean isHidden()",
+            "public boolean isOpen()",
             "public long lastModified() throws java.io.IOException",
             # list() returns directory entries WITH A TRAILING SLASH and file
             # entries without one - that is how a game tells them apart, since
@@ -1157,7 +1159,9 @@ CLASSES = {
             "public void setHidden(boolean) throws java.io.IOException",
             "public void setReadable(boolean) throws java.io.IOException",
             "public void setWritable(boolean) throws java.io.IOException",
+            "public long totalSize()",
             "public void truncate(long) throws java.io.IOException",
+            "public long usedSize()",
         ],
     },
     "javax/microedition/media/PlayerListener": {

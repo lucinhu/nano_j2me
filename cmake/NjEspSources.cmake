@@ -84,6 +84,7 @@ set(NJ_EMBEDDED_SOURCES
     "${NJ_ROOT}/src/gfx/nj_png.c"
     "${NJ_ROOT}/src/gfx/nj_jpeg.c"
     "${NJ_ROOT}/src/gfx/nj_gif.c"
+    "${NJ_ROOT}/src/gfx/nj_bmp.c"
     "${NJ_ROOT}/src/gfx/nj_codec.c"
     "${NJ_ROOT}/src/zip/nj_inflate.c"
     "${NJ_ROOT}/src/zip/nj_zip.c"

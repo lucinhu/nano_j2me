@@ -2,7 +2,8 @@
 #
 # make_platformimg_jar.sh - build tests/fixtures/platformdemo.jar
 #
-# A MIDlet that feeds the runtime three assets IT HAS NO DECODER FOR:
+# A MIDlet that feeds the runtime five assets through its two platform-hook
+# entry points (Image.createImage(byte[]) and Manager.createPlayer()):
 #
 #   pic.bmp   a 32x32 24-bit BMP, left half red, right half blue
 #   pic.webp  the same picture as WebP
@@ -11,21 +12,26 @@
 #   tone.mp3  half a second of MP3
 #   tone.amr  half a second of AMR-NB
 #
-# and prints what it got.  On the desktop build all three are refused, because
-# src/gfx has no BMP decoder, no WebP decoder and src/midp has no MP3 decoder.
-# On Android all three succeed, because the port hands them to BitmapFactory
-# and MediaCodec - which is the whole point of the platform codec hooks, and
-# the only way to test them without a phone in the loop.
+# and prints what it got.  A default build decodes BMP, PNG, MP3 and AMR
+# itself; only WebP has no built-in decoder, so that is the one desktop
+# refusal unless the built-ins are cut.  On Android all five succeed: formats
+# with a built-in decoder use it, and the port's BitmapFactory/MediaCodec
+# providers answer for WebP and for every built-in compiled out with
+# --no-png/--no-jpeg/--no-gif/--no-bmp/--no-amr (or
+# NJ_EXTRA_DEFS=-DNJ_ENABLE_MP3=0).  That is how the platform hooks are
+# exercised without a phone in the loop.
 #
-# So the same jar is a positive test on Android and a negative test on the
-# desktop, and both answers are expected:
+# A default desktop run and the expected Android answer:
 #
 #   build/nj2me --port headless --run-frames 20 tests/fixtures/platformdemo.jar
-#     -> PLATFORM pic.bmp FAILED ... / pic.webp FAILED ... / tone.mp3 FAILED ...
-#        tone.amr decodes here (the runtime has its own AMR decoder)
+#     -> PLATFORM pic.bmp OK 32x32 ffff0000 ff0000ff
+#        PLATFORM pic.webp FAILED ... unrecognised image format
+#        PLATFORM pic.png OK 32x32 ffff0000 ff0000ff
+#        PLATFORM tone.mp3 OK duration=600816 played=130612
+#        PLATFORM tone.amr OK duration=520000 played=520000
 #   (on the emulator)
-#     -> PLATFORM pic.bmp OK 32x32 ff0000 ff / pic.webp OK ... / tone.mp3 OK ...
-#        and with --no-amr, tone.amr OK too - the platform decoder answered
+#     -> PLATFORM pic.bmp OK / pic.webp OK / pic.png OK / tone.mp3 OK / tone.amr OK
+#        (cut the built-ins to make the platform provider answer each one)
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

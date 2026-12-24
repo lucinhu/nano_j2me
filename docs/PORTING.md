@@ -1026,7 +1026,7 @@ builds and runs against an app that has none of the Java classes:
 
 | Hook | Implementation |
 |---|---|
-| `install_codecs` | `PlatformImage.java` wraps `BitmapFactory`, so BMP and WebP (which this runtime cannot read at all) decode on Android. It is registered at priority `-1`, *below* the built-in providers, because BitmapFactory mishandles palette PNGs with `tRNS` and the built-in PNG decoder does not |
+| `install_codecs` | `PlatformImage.java` wraps `BitmapFactory`, so WebP (which this runtime has no built-in decoder for) and BMP when `NJ_ENABLE_BMP=0` decode on Android. It is registered at priority `-1`, *below* the built-in providers, because BitmapFactory mishandles palette PNGs with `tRNS` and the built-in PNG decoder does not |
 | `inflate` / `inflate_raw` | the platform's `zlib`, driven with `Z_FINISH` into a buffer of the declared size |
 | `audio_decode` | `PlatformAudio.java` drives `MediaCodec` directly — **not** `MediaExtractor`, which on the API 36 emulator fails with `Service media.extractor didn't start` in an app process |
 | `midi_open` … | `MidiPlayer.java` hands the file to the platform's own General MIDI synthesizer (Sonivox, behind `MediaPlayer`) |
@@ -1038,32 +1038,36 @@ builds and runs against an app that has none of the Java classes:
 account: one MIDlet that feeds the runtime five assets — `pic.bmp`, `pic.webp`,
 `pic.png`, `tone.mp3` and `tone.amr` — through `Image.createImage(byte[])` and
 `Manager.createPlayer()`, and prints one `PLATFORM <name> OK/FAILED` line each.
-The same JAR is a positive test on Android and a negative one on the desktop,
-and both answers are the expected ones:
+On Android all five decode; a default desktop build decodes four itself and
+only WebP refuses:
 
 ```
 (desktop, headless)
-PLATFORM pic.bmp   FAILED java.io.IOException: cannot decode image: 3126 bytes starting 42 4d 36 0c
+PLATFORM pic.bmp   OK     32x32 ffff0000 ff0000ff
+PLATFORM pic.webp  FAILED java.lang.IllegalArgumentException: cannot decode image: 46 bytes starting 52 49 46 46: unrecognised image format
 PLATFORM pic.png   OK     32x32 ffff0000 ff0000ff
+PLATFORM tone.mp3  OK     duration=600816 played=130612
 PLATFORM tone.amr  OK     duration=520000 played=520000
 (Android, API 36 and API 21)
 PLATFORM pic.bmp OK / pic.webp OK / pic.png OK / tone.mp3 OK / tone.amr OK
 ```
 
-The Android line was measured three times: once with everything built in, once
-with `tools/build_android_apk.sh --no-amr --no-inflate --no-wav --no-gif`, and
-once with `--no-png --no-jpeg --no-gif`. Every one of the five answers still
-comes from the platform in all three — the JAR itself is inflated by the
-platform's `zlib` through `inflate_raw`, AMR is decoded by `MediaCodec`, and the
-pictures go through `BitmapFactory` even when all three built-in image decoders
-are compiled out. That last run is the one that matters for `install_codecs`:
-priority `-1` only keeps the built-in in front while it exists.
+The Android line was originally measured three times: once with everything
+built in, once with `tools/build_android_apk.sh --no-amr --no-inflate --no-wav
+--no-gif`, and once with `--no-png --no-jpeg --no-gif`. Those runs predate the
+built-in BMP and MP3 decoders. To attribute all five answers to the platform
+now, cut those too (`--no-bmp`, and `NJ_EXTRA_DEFS=-DNJ_ENABLE_MP3=0`): the JAR
+itself is inflated by the platform's `zlib` through `inflate_raw`, AMR is
+decoded by `MediaCodec`, and the pictures go through `BitmapFactory` when the
+built-in image decoders are compiled out. That last arrangement is the one
+that matters for `install_codecs`: priority `-1` only keeps the built-in in
+front while it exists.
 
-A decoder that is compiled out says so **by name**: the MIDlet's `IOException`
-now carries the provider's reason, so
+A decoder that is compiled out says so **by name**: the MIDlet's
+`IllegalArgumentException` now carries the provider's reason, so
 
 ```
-PLATFORM pic.png FAILED java.io.IOException: cannot decode image: 102 bytes
+PLATFORM pic.png FAILED java.lang.IllegalArgumentException: cannot decode image: 102 bytes
   starting 89 50 4e 47: this build has no PNG decoder; install one with
   nj_codec_register() (see include/nj2me/nj_codec.h)
 ```

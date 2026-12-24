@@ -4,7 +4,8 @@
 #
 #     tools/build_android.sh [--abi arm64-v8a] [--api 21] [--out DIR] [--no-midi]
 #                              [--opt 0|1|2|3|s|g|z] [--no-png] [--no-jpeg]
-#                              [--no-gif] [--no-inflate] [--no-wav] [--no-amr]
+#                              [--no-gif] [--no-bmp] [--no-inflate]
+#                              [--no-wav] [--no-amr]
 #                              [--gles2] [--vulkan] [--fsr2-sdk PREFIX]
 #
 # --fsr2-sdk enables AMD FSR2 for --abi arm64-v8a --api 28 (or later).
@@ -59,7 +60,7 @@ while [ $# -gt 0 ]; do
         --fsr2-sdk)
             if [ -z "${2:-}" ]; then echo "--fsr2-sdk needs an SDK prefix" >&2; exit 2; fi
             FSR2_SDK="$2"; shift 2 ;;
-        --no-png|--no-jpeg|--no-gif|--no-inflate|--no-wav|--no-amr)
+        --no-png|--no-jpeg|--no-gif|--no-bmp|--no-inflate|--no-wav|--no-amr)
             NO_CODECS="$NO_CODECS ${1#--no-}"; shift ;;
         -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -236,7 +237,8 @@ if [ "${NJ_ANDROID_JIT:-0}" = "1" ]; then
         FEATURE_DEFS="$FEATURE_DEFS -DNJ_JIT_METHOD_ARENA_BYTES=${NJ_ANDROID_JIT_ARENA}"
 fi
 
-# --no-png / --no-jpeg / --no-gif / --no-inflate / --no-wav / --no-amr: cut one
+# --no-png / --no-jpeg / --no-gif / --no-bmp / --no-inflate / --no-wav / --no-amr:
+# cut one
 # built-in decoder out of the library.  On Android that is a real choice rather
 # than a loss, because the port installs the platform's own decoders behind the
 # built-ins (BitmapFactory for images, zlib for DEFLATE, MediaCodec for audio),
@@ -249,6 +251,7 @@ for _c in $NO_CODECS; do
         png)     FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_PNG=0" ;;
         jpeg)    FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_JPEG=0" ;;
         gif)     FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_GIF=0" ;;
+        bmp)     FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_BMP=0" ;;
         inflate) FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_INFLATE=0" ;;
         wav)     FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_WAV=0" ;;
         amr)     FEATURE_DEFS="$FEATURE_DEFS -DNJ_ENABLE_AMR=0" ;;

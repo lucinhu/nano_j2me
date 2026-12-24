@@ -22,14 +22,17 @@
  * WHAT IS IMPLEMENTED, AND WHAT REFUSES
  * ---------------------------------------------------------------------------
  * Reading is complete: exists, isDirectory, getName/Path/URL, fileSize,
- * lastModified, canRead, list() in both forms, openInputStream, setFileConnection.
+ * lastModified, canRead, list() in both forms, openInputStream, and
+ * setFileConnection for walking between a directory and a child or its parent.
  *
- * create, mkdir, delete, truncate and openOutputStream are implemented too -
- * a game that saves a high score to a file should be able to.
+ * create, mkdir, delete, truncate, openOutputStream and the isOpen/totalSize/
+ * usedSize queries are implemented too - a game that saves a high score to a
+ * file should be able to, and one that checks free space needs the volume's
+ * numbers.  setReadable/setWritable use chmod where the host has it;
+ * setHidden is accepted and ignored because this runtime does not expose a
+ * hidden attribute (JSR 75 permits that only where the filesystem has none).
  *
- * Everything else refuses BY NAME.  setReadable/setWritable/setHidden are not
- * implemented and say so, because a silent no-op would tell a game its file
- * permission changed when nothing happened.
+ * Everything else refuses BY NAME.
  *
  * openInputStream retains a sandbox-resolved path and position, reopening the
  * file for each read so large world files do not consume the Java heap.
@@ -263,6 +266,36 @@ static int fc_stat(nj_vm *vm, const char *path, int *is_dir, nj_u4 *size, nj_s8 
     return 0;
 #endif
 }
+
+#if NJ_USE_LIBC && !defined(_WIN32)
+/* One statvfs for totalSize()/usedSize()/availableSize().  Each is -1 when
+ * the host cannot answer; they are separate fields of the same call, not
+ * separate lookups that could disagree with each other. */
+static int fc_volume_sizes(const char *host, nj_s8 *total, nj_s8 *avail,
+                           nj_s8 *used)
+{
+#if defined(__ANDROID__) && defined(NJ_ANDROID_LEGACY) && NJ_ANDROID_LEGACY
+    struct statfs vfs;
+    if (statfs(host, &vfs) != 0) {
+        return 0;
+    }
+    if (total) *total = (nj_s8)vfs.f_blocks * (nj_s8)vfs.f_bsize;
+    if (avail) *avail = (nj_s8)vfs.f_bavail * (nj_s8)vfs.f_bsize;
+    if (used)  *used  = ((nj_s8)vfs.f_blocks - (nj_s8)vfs.f_bfree)
+                        * (nj_s8)vfs.f_bsize;
+#else
+    struct statvfs vfs;
+    if (statvfs(host, &vfs) != 0) {
+        return 0;
+    }
+    if (total) *total = (nj_s8)vfs.f_blocks * (nj_s8)vfs.f_frsize;
+    if (avail) *avail = (nj_s8)vfs.f_bavail * (nj_s8)vfs.f_frsize;
+    if (used)  *used  = ((nj_s8)vfs.f_blocks - (nj_s8)vfs.f_bfree)
+                        * (nj_s8)vfs.f_frsize;
+#endif
+    return 1;
+}
+#endif
 
 static nj_status fc_throw_closed(nj_vm *vm)
 {
@@ -548,14 +581,16 @@ NJFN(fc_directorySize)
     if (st != NJ_OK) return st;
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
-        !fc_stat(vm, host, &is_dir, NULL, NULL))
-        return nj_throw(vm, "java/io/IOException", "directorySize on a missing path");
+        !fc_stat(vm, host, &is_dir, NULL, NULL)) {
+        /* JSR 75: -1 when the directory does not exist or is inaccessible;
+         * IOException is reserved for calling this on a file. */
+        ret->j = -1;
+        return NJ_OK;
+    }
     if (!is_dir)
         return nj_throw(vm, "java/io/IOException", "directorySize on a file");
     total = fc_dir_size_walk(vm, host, NJ_ARG_INT(args, 0) ? 1 : 0, 0);
-    if (total < 0)
-        return nj_throw(vm, "java/io/IOException", "cannot read the directory");
-    ret->j = total;
+    ret->j = total < 0 ? -1 : total;
     return NJ_OK;
 }
 
@@ -599,6 +634,48 @@ NJFN(fc_availableSize)
 #endif
     ret->j = -1;
     return NJ_OK;
+}
+
+/*
+ * totalSize()/usedSize(): the volume's capacity and the bytes in use, in
+ * bytes, or -1 when the host cannot report them.  JSR 75 defines usedSize as
+ * used memory on the file system, not the size of the target file.
+ */
+static nj_status fc_volume_query(nj_vm *vm, nj_value *args, nj_value *ret,
+                                 int which)
+{
+    nj_status st = fc_require_read(vm, NJ_THIS(args));
+
+#if NJ_USE_LIBC && !defined(_WIN32)
+    if (st == NJ_OK) {
+        char path[NJ_FC_PATHMAX];
+        char host[NJ_FC_PATHMAX];
+        nj_ref url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
+        nj_s8 total = -1, avail = -1, used = -1;
+
+        if (nj_string_to_utf8(url, path, (int)sizeof(path)) > 0 &&
+            fc_resolve(vm, path, host, sizeof(host)) == 0 &&
+            fc_volume_sizes(host, &total, &avail, &used)) {
+            ret->j = which == 0 ? total : used;
+            return NJ_OK;
+        }
+    }
+#endif
+    if (st != NJ_OK) {
+        return st;
+    }
+    ret->j = -1;
+    return NJ_OK;
+}
+
+NJFN(fc_totalSize)
+{
+    return fc_volume_query(vm, args, ret, 0);
+}
+
+NJFN(fc_usedSize)
+{
+    return fc_volume_query(vm, args, ret, 1);
 }
 
 NJFN(fc_lastModified)
@@ -663,6 +740,80 @@ NJFN(fc_canRead)  { return fc_permissions(vm, args, ret, 0); }
 NJFN(fc_canWrite) { return fc_permissions(vm, args, ret, 1); }
 NJFN(fc_isHidden) { return fc_permissions(vm, args, ret, 2); }
 
+/* setReadable/setWritable/setHidden.  The attribute is changed immediately
+ * where the host exposes it; a filesystem without the attribute answers
+ * without changing anything, as JSR 75 allows.  The target must still exist
+ * and the connection must allow writes, so a closed or read-only connection
+ * gets the same exception as the other mutators. */
+static nj_status fc_set_permission(nj_vm *vm, nj_value *args, int which)
+{
+    char path[NJ_FC_PATHMAX];
+    char host[NJ_FC_PATHMAX];
+    nj_ref url;
+    int is_dir = 0;
+    int want = NJ_ARG_INT(args, 0) ? 1 : 0;
+    nj_status st = fc_require_write(vm, NJ_THIS(args));
+
+    if (st != NJ_OK) {
+        return st;
+    }
+    url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
+    if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
+        fc_resolve(vm, path, host, sizeof(host)) != 0 ||
+        !fc_stat(vm, host, &is_dir, NULL, NULL)) {
+        return nj_throw(vm, "java/io/IOException",
+                        "the target does not exist or is not accessible");
+    }
+    if (which == 2) {
+        /* No hidden attribute is exposed; JSR 75 makes this call a no-op on
+         * filesystems that do not support hidden files. */
+        (void)want;
+        return NJ_OK;
+    }
+#if NJ_USE_LIBC && !defined(_WIN32)
+    {
+        struct stat s;
+        mode_t bits = which == 0
+            ? (S_IRUSR | S_IRGRP | S_IROTH)
+            : (S_IWUSR | S_IWGRP | S_IWOTH);
+        mode_t mode;
+        if (stat(host, &s) != 0) {
+            return nj_throw(vm, "java/io/IOException", "cannot inspect the file");
+        }
+        mode = s.st_mode & 07777;
+        mode = want ? (mode | bits) : (mode & ~bits);
+        if (chmod(host, mode) != 0) {
+            return nj_throw(vm, "java/io/IOException",
+                            "cannot change file permissions");
+        }
+    }
+#else
+    (void)want;
+#endif
+    return NJ_OK;
+}
+
+NJFN(fc_setReadable)
+{
+    return fc_set_permission(vm, args, 0);
+}
+
+NJFN(fc_setWritable)
+{
+    return fc_set_permission(vm, args, 1);
+}
+
+NJFN(fc_setHidden)
+{
+    return fc_set_permission(vm, args, 2);
+}
+
+NJFN(fc_isOpen)
+{
+    ret->i = fget_int(vm, NJ_THIS(args), F_CLOSED, "Z") ? 0 : 1;
+    return NJ_OK;
+}
+
 NJFN(fc_close)
 {
     if (fget_int(vm, NJ_THIS(args), F_CLOSED, "Z")) {
@@ -674,24 +825,96 @@ NJFN(fc_close)
 
 NJFN(fc_setFileConnection)
 {
+    char host[NJ_FC_PATHMAX];
+    char urlbuf[NJ_FC_PATHMAX];
+    char newurl[NJ_FC_PATHMAX];
+    char namebuf[NJ_FC_PATHMAX];
+    nj_ref url;
     nj_ref name = NJ_ARG_REF(args, 0);
+    nj_ref updated;
+    nj_size url_len, last, auth, base, name_len;
+    const char *slash;
+    int is_dir = 0;
+    int target_dir = 0;
 
+    if (!name) {
+        return nj_throw(vm, "java/lang/NullPointerException", NULL);
+    }
     if (fget_int(vm, NJ_THIS(args), F_CLOSED, "Z")) {
         return fc_throw_closed(vm);
     }
-    if (!name) {
+    name_len = nj_string_to_utf8(name, namebuf, (int)sizeof(namebuf));
+    if (name_len <= 0) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "setFileConnection(null)");
+                        "empty file name");
     }
     /*
-     * MIDP moves to a CHILD of the current connection, or to the parent when
-     * the argument is "..".  Both are refusals here rather than rewrites when
-     * they would leave the root: walking up from the root is the escape this
-     * whole file exists to prevent.
+     * A child name is one path component.  A directory returned by list()
+     * carries a trailing '/', so that one spelling is accepted for a
+     * directory; every other slash/backslash/colon is a path specification.
      */
-    return nj_throw(vm, "java/io/IOException",
-                    "setFileConnection is not implemented: it would change the "
-                    "connection's target after it was validated");
+    slash = strchr(namebuf, '/');
+    if (strcmp(namebuf, ".") == 0 || strchr(namebuf, '\\') ||
+        strchr(namebuf, ':') ||
+        (slash && !(slash[1] == '\0' && slash != namebuf &&
+                    strchr(slash + 1, '/') == NULL))) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "file name contains a path specification");
+    }
+    url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
+    if (nj_string_to_utf8(url, urlbuf, (int)sizeof(urlbuf)) <= 0 ||
+        fc_resolve(vm, urlbuf, host, sizeof(host)) != 0 ||
+        !fc_stat(vm, host, &is_dir, NULL, NULL) || !is_dir) {
+        return nj_throw(vm, "java/io/IOException",
+                        "the current connection is not a directory");
+    }
+    if (strcmp(namebuf, "..") == 0) {
+        url_len = strlen(urlbuf);
+        while (url_len > 0 && urlbuf[url_len - 1] == '/') {
+            url_len--;
+        }
+        last = url_len;
+        while (last > 0 && urlbuf[last - 1] != '/') {
+            last--;
+        }
+        auth = strncmp(urlbuf, "file:///root", 12) == 0 ? 12
+             : (strncmp(urlbuf, "file://localhost/root", 21) == 0 ? 21 : 0);
+        if (auth == 0 || last <= (nj_size)auth || last >= (nj_size)sizeof(newurl)) {
+            return nj_throw(vm, "java/io/IOException",
+                            "cannot move above the file system root");
+        }
+        memcpy(newurl, urlbuf, (size_t)last);
+        newurl[last] = '\0';
+    } else {
+        url_len = strlen(urlbuf);
+        base = url_len + ((url_len > 0 && urlbuf[url_len - 1] != '/') ? 1u : 0u);
+        if (base + name_len >= (nj_size)sizeof(newurl)) {
+            return nj_throw(vm, "java/io/IOException", "file name is too long");
+        }
+        memcpy(newurl, urlbuf, (size_t)url_len);
+        if (base != url_len) {
+            newurl[url_len] = '/';
+        }
+        memcpy(newurl + base, namebuf, (size_t)name_len + 1u);
+    }
+    if (fc_resolve(vm, newurl, host, sizeof(host)) != 0) {
+        return nj_throw(vm, "java/io/IOException", "path is not accessible");
+    }
+    if (!fc_stat(vm, host, &target_dir, NULL, NULL)) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "target does not exist");
+    }
+    if (namebuf[name_len - 1] == '/' && !target_dir) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "target is not a directory");
+    }
+    updated = nj_string_new(vm, newurl);
+    if (!updated) {
+        return nj_throw_oom(vm);
+    }
+    fset_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;", updated);
+    fset_int(vm, NJ_THIS(args), F_ISDIR, "Z", target_dir);
+    return NJ_OK;
 }
 
 NJFN(fc_openInputStream)
@@ -1396,7 +1619,10 @@ static const nj_builtin_method fc_methods[] = {
     M("setHidden",          "(Z)V", 0),
     M("truncate",           "(J)V", 0),
     M("rename",             "(Ljava/lang/String;)V", 0),
-    M("openOutputStream",   "(J)Ljava/io/OutputStream;", 0)
+    M("openOutputStream",   "(J)Ljava/io/OutputStream;", 0),
+    M("isOpen",             "()Z", 0),
+    M("totalSize",          "()J", 0),
+    M("usedSize",           "()J", 0)
 };
 
 static const nj_builtin_method fsr_methods[] = {
@@ -1453,12 +1679,15 @@ const nj_native_entry nj_lib_fc_table[] = {
     { NJ_C_FC, "delete",  "()V", fc_delete },
     { NJ_C_FC, "setFileConnection", "(Ljava/lang/String;)V", fc_setFileConnection },
     { NJ_C_FC, "availableSize", "()J", fc_availableSize },
+    { NJ_C_FC, "totalSize", "()J", fc_totalSize },
+    { NJ_C_FC, "usedSize", "()J", fc_usedSize },
+    { NJ_C_FC, "isOpen", "()Z", fc_isOpen },
     { NJ_C_FC, "openOutputStream",   "()Ljava/io/OutputStream;", fc_openOutputStream },
     { NJ_C_FC, "openDataInputStream",  "()Ljava/io/DataInputStream;", fc_openDataInputStream },
     { NJ_C_FC, "openDataOutputStream", "()Ljava/io/DataOutputStream;", fc_openDataOutputStream },
-    { NJ_C_FC, "setReadable", "(Z)V", fc_not_impl },
-    { NJ_C_FC, "setWritable", "(Z)V", fc_not_impl },
-    { NJ_C_FC, "setHidden",   "(Z)V", fc_not_impl },
+    { NJ_C_FC, "setReadable", "(Z)V", fc_setReadable },
+    { NJ_C_FC, "setWritable", "(Z)V", fc_setWritable },
+    { NJ_C_FC, "setHidden",   "(Z)V", fc_setHidden },
     { NJ_C_FC, "truncate",    "(J)V", fc_truncate },
     { NJ_C_FC, "rename", "(Ljava/lang/String;)V", fc_rename },
     { NJ_C_FC, "openOutputStream", "(J)Ljava/io/OutputStream;", fc_openOutputStream_offset },

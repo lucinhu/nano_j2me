@@ -3933,9 +3933,10 @@ static nj_status android_inflate_raw(void *ud, const nj_u1 *in, nj_u4 in_len,
  * Images, from BitmapFactory.
  *
  * BitmapFactory decodes PNG, JPEG, GIF (first frame), BMP and WebP on every
- * API level this port supports.  BMP and WebP are formats the runtime has no
- * decoder for at all, so on Android they simply work; PNG, JPEG and GIF are
- * already covered.
+ * API level this port supports.  The runtime has no WebP decoder, so that
+ * format always comes from the platform; BMP comes from the built-in decoder
+ * now that it has one, and from BitmapFactory when NJ_ENABLE_BMP=0.  PNG, JPEG
+ * and GIF are already covered by the built-ins.
  *
  * It is registered one step BELOW the built-in providers (priority -1 against
  * their 0) and that is deliberate: Android's own PNG path is known to mishandle

@@ -436,8 +436,8 @@ const nj_codec nj_codec_png_software = {
 /* "This build cannot decode that" providers                           */
 /* ------------------------------------------------------------------ */
 /*
- * One per container the runtime can be built without, plus BMP, which has no
- * built-in decoder in any configuration.  They sit at NJ_CODEC_PRIO_FALLBACK,
+ * One per container the runtime can be built without (PNG, JPEG, GIF, BMP).
+ * They sit at NJ_CODEC_PRIO_FALLBACK,
  * so a platform provider wins, and they exist so that a MIDlet is told WHICH
  * format is missing instead of being told its artwork is unrecognisable: a
  * game that is told the truth can fall back to another asset, and a log line
@@ -574,10 +574,15 @@ void nj_codecs_register_builtins(nj_vm *vm)
                             NJ_CODEC_PRIO_FALLBACK);
 #endif
     /*
-     * BMP has no built-in decoder in ANY configuration: the runtime never had
-     * one, so this provider is what a MIDlet sees when a port does not supply
-     * one.  It is registered last so a platform provider wins by priority.
+     * BMP is on by default like GIF.  When cut out, the unavailable provider
+     * stays as the lowest-priority explanation; a platform provider still
+     * wins by priority in either configuration.
      */
+#if NJ_ENABLE_BMP
+    (void)nj_codec_register(vm, &nj_codec_bmp_software,
+                            NJ_CODEC_PRIO_BUILTIN);
+#else
     (void)nj_codec_register(vm, &nj_codec_bmp_unavailable,
                             NJ_CODEC_PRIO_FALLBACK);
+#endif
 }

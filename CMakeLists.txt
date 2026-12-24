@@ -103,6 +103,9 @@ set(NJ_ENABLE_PNG   1 CACHE STRING "Built-in PNG decoder")
 # GIF is a MIDP 1.0 requirement and 34 corpus titles ship one, but a port whose
 # platform decodes it (Android's BitmapFactory) can leave it out.
 set(NJ_ENABLE_GIF   1 CACHE STRING "Built-in GIF decoder")
+# BMP is not a MIDP format, but corpus games ship Windows BMP artwork with a
+# .png/.bmp name; the built-in decoder is small and lets them draw it.
+set(NJ_ENABLE_BMP   1 CACHE STRING "Built-in BMP decoder")
 # DEFLATE: every compressed JAR entry and every PNG IDAT goes through it.  A
 # port with zlib of its own implements nj_port.inflate_raw/nj_port.inflate and
 # turns this off; a build with it off can still open a JAR of stored entries.
@@ -330,6 +333,7 @@ set(NJ_SOURCES
   src/gfx/nj_jpeg.c
   src/gfx/nj_codec.c
   src/gfx/nj_gif.c
+  src/gfx/nj_bmp.c
   # ---- compression ----
   src/zip/nj_inflate.c
   src/zip/nj_zip.c
@@ -441,6 +445,7 @@ target_compile_definitions(nj2me PUBLIC
   NJ_ENABLE_FONT_CJK_AA=${NJ_ENABLE_FONT_CJK_AA}
   NJ_ENABLE_PNG=${NJ_ENABLE_PNG}
   NJ_ENABLE_GIF=${NJ_ENABLE_GIF}
+  NJ_ENABLE_BMP=${NJ_ENABLE_BMP}
   NJ_ENABLE_INFLATE=${NJ_ENABLE_INFLATE}
   NJ_ENABLE_WAV=${NJ_ENABLE_WAV}
   NJ_ENABLE_JPEG=${NJ_ENABLE_JPEG}
@@ -560,4 +565,5 @@ endif()
 
 message(STATUS "nano_j2me ${PROJECT_VERSION}: "
                "JPEG=${NJ_ENABLE_JPEG} PNG=${NJ_ENABLE_PNG} "
+               "GIF=${NJ_ENABLE_GIF} BMP=${NJ_ENABLE_BMP} "
                "pixfmt=${NJ_PIXFMT} tests=${NJ_BUILD_TESTS}")

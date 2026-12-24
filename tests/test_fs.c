@@ -31,7 +31,7 @@ static void ok(int cond, const char *what)
     }
 }
 
-typedef struct capture { char buf[8192]; size_t n; } capture;
+typedef struct capture { char buf[32768]; size_t n; } capture;
 
 static void cap_log(void *user, int level, const char *msg)
 {
@@ -380,6 +380,8 @@ int main(int argc, char **argv)
         ok(field(&cap, "wo_exists", v, sizeof(v)) &&
            strstr(v, "IllegalModeException") != NULL,
            "Connector.WRITE refuses exists() with IllegalModeException");
+        ok(field(&cap, "wo_isopen", v, sizeof(v)) && strcmp(v, "true") == 0,
+           "isOpen() works on a write-only connection without reading");
         ok(field(&cap, "wo_size", v, sizeof(v)) &&
            strstr(v, "IllegalModeException") != NULL,
            "Connector.WRITE refuses fileSize() with IllegalModeException");
@@ -388,6 +390,8 @@ int main(int argc, char **argv)
            "Connector.WRITE refuses list() with IllegalModeException");
 
         /* ---- names, sizes and metadata on missing targets ---- */
+        ok(field(&cap, "dir_isopen_before", v, sizeof(v)) &&
+           strcmp(v, "true") == 0, "isOpen() is true while the connection is open");
         ok(field(&cap, "dir_name", v, sizeof(v)) && strcmp(v, "[sub/]") == 0,
            "a directory's getName() carries the trailing slash");
         ok(field(&cap, "dir_name_noslash", v, sizeof(v)) && strcmp(v, "[sub/]") == 0,
@@ -396,14 +400,35 @@ int main(int argc, char **argv)
            "a file's getName() has no trailing slash");
         ok(field(&cap, "dir_size", v, sizeof(v)) && strcmp(v, "java.io.IOException") == 0,
            "fileSize() on a directory raises IOException");
+        ok(field(&cap, "dir_isopen_after", v, sizeof(v)) &&
+           strcmp(v, "false") == 0, "isOpen() is false after close()");
         ok(field(&cap, "missing_size", v, sizeof(v)) && strcmp(v, "-1") == 0,
            "fileSize() returns -1 for a missing file instead of throwing");
         ok(field(&cap, "missing_time_zero", v, sizeof(v)) && strcmp(v, "true") == 0,
            "lastModified() returns 0 for a missing target");
         ok(field(&cap, "missing_canread", v, sizeof(v)) && strcmp(v, "false") == 0,
            "canRead() is false for a missing target");
+        ok(field(&cap, "missing_directorySize", v, sizeof(v)) &&
+           strcmp(v, "-1") == 0,
+           "directorySize() returns -1 for a missing directory");
+        ok(field(&cap, "missing_total", v, sizeof(v)) &&
+           strcmp(v, "-1") == 0,
+           "totalSize() returns -1 when the target's volume is inaccessible");
         ok(field(&cap, "avail", v, sizeof(v)) && strcmp(v, "true") == 0,
            "availableSize() is the volume's free space, not the file's size");
+        ok(field(&cap, "volume_positive", v, sizeof(v)) &&
+           strcmp(v, "true") == 0,
+           "totalSize()/usedSize()/availableSize() agree on the same volume");
+        ok(field(&cap, "dir_total_positive", v, sizeof(v)) &&
+           strcmp(v, "true") == 0, "totalSize() is positive for an existing volume");
+        ok(field(&cap, "dir_used_nonnegative", v, sizeof(v)) &&
+           strcmp(v, "true") == 0, "usedSize() is non-negative on the volume");
+        ok(field(&cap, "dir_directorySize", v, sizeof(v)) &&
+           strcmp(v, "21") == 0,
+           "directorySize(false) sums the files directly in the directory");
+        ok(field(&cap, "dir_directorySize_tree", v, sizeof(v)) &&
+           strcmp(v, "21") == 0,
+           "directorySize(true) includes the same files with no subdirs present");
         ok(field(&cap, "mkdir_new", v, sizeof(v)) && strcmp(v, "true") == 0,
            "mkdir() creates a missing directory");
         ok(field(&cap, "mkdir_existing", v, sizeof(v)) &&
@@ -424,6 +449,79 @@ int main(int argc, char **argv)
            "isDirectory() is true for an existing directory");
         ok(field(&cap, "missing_dir_isdir", v, sizeof(v)) && strcmp(v, "false") == 0,
            "isDirectory() is false when the target does not exist");
+        ok(field(&cap, "missing_dir_size", v, sizeof(v)) && strcmp(v, "-1") == 0,
+           "directorySize() on a connection with no target returns -1");
+        ok(field(&cap, "file_directorySize", v, sizeof(v)) &&
+           strcmp(v, "java.io.IOException") == 0,
+           "directorySize() on a file raises IOException");
+
+        /* ---- setFileConnection: child, parent, root and bad paths ---- */
+        ok(field(&cap, "nav_child", v, sizeof(v)) &&
+           strcmp(v, "file:///root/sub/inner.txt name=inner.txt dir=false") == 0,
+           "setFileConnection(child) updates the URL and directory flag");
+        ok(field(&cap, "nav_from_file", v, sizeof(v)) &&
+           strcmp(v, "java.io.IOException") == 0,
+           "setFileConnection requires the current target to be a directory");
+        ok(field(&cap, "nav_listed_dir", v, sizeof(v)) &&
+           strcmp(v, "file:///root/sub/nav/ name=nav/ dir=true") == 0,
+           "setFileConnection accepts the trailing slash from list()");
+        ok(field(&cap, "nav_parent", v, sizeof(v)) &&
+           strcmp(v, "file:///root/sub/ name=[sub/] dir=true") == 0,
+           "setFileConnection(\"..\") moves to the parent directory");
+        ok(field(&cap, "nav_root", v, sizeof(v)) &&
+           strcmp(v, "file:///root/ name=[] dir=true") == 0,
+           "setFileConnection(\"..\") reaches the root with an empty name");
+        ok(field(&cap, "nav_root_parent", v, sizeof(v)) &&
+           strcmp(v, "java.io.IOException") == 0,
+           "setFileConnection(\"..\") cannot escape the file system root");
+        ok(field(&cap, "nav_null", v, sizeof(v)) &&
+           strcmp(v, "java.lang.NullPointerException") == 0,
+           "setFileConnection(null) raises NullPointerException");
+        ok(field(&cap, "nav_path", v, sizeof(v)) &&
+           strcmp(v, "java.lang.IllegalArgumentException") == 0,
+           "setFileConnection rejects a path specification");
+        ok(field(&cap, "nav_missing", v, sizeof(v)) &&
+           strcmp(v, "java.lang.IllegalArgumentException") == 0,
+           "setFileConnection rejects a target that does not exist");
+        ok(field(&cap, "nav_file_slash", v, sizeof(v)) &&
+           strcmp(v, "java.lang.IllegalArgumentException") == 0,
+           "setFileConnection rejects a trailing slash on a file");
+        ok(field(&cap, "nav_closed", v, sizeof(v)) &&
+           strcmp(v, "javax.microedition.io.file.ConnectionClosedException") == 0,
+           "setFileConnection on a closed connection raises ConnectionClosedException");
+
+        /* ---- permissions: setReadable/setWritable/setHidden ---- */
+#if defined(_WIN32)
+        ok(field(&cap, "perm_canread_false", v, sizeof(v)) &&
+           strcmp(v, "true") == 0,
+           "setReadable is ignored where the filesystem has no read attribute");
+        ok(field(&cap, "perm_canwrite_false", v, sizeof(v)) &&
+           strcmp(v, "true") == 0,
+           "setWritable is ignored where the filesystem has no write attribute");
+#else
+        ok(field(&cap, "perm_canread_false", v, sizeof(v)) &&
+           strcmp(v, "false") == 0,
+           "setReadable(false) clears the read permission bits");
+        ok(field(&cap, "perm_canwrite_false", v, sizeof(v)) &&
+           strcmp(v, "false") == 0,
+           "setWritable(false) clears the write permission bits");
+#endif
+        ok(field(&cap, "perm_canread_true", v, sizeof(v)) &&
+           strcmp(v, "true") == 0, "setReadable(true) restores read permission");
+        ok(field(&cap, "perm_canwrite_true", v, sizeof(v)) &&
+           strcmp(v, "true") == 0, "setWritable(true) restores write permission");
+        ok(field(&cap, "perm_hidden", v, sizeof(v)) &&
+           strcmp(v, "false") == 0,
+           "setHidden is accepted and isHidden reflects the unsupported attribute");
+        ok(field(&cap, "perm_ro_set", v, sizeof(v)) &&
+           strcmp(v, "javax.microedition.io.file.IllegalModeException") == 0,
+           "Connector.READ refuses setReadable with IllegalModeException");
+        ok(field(&cap, "perm_missing", v, sizeof(v)) &&
+           strcmp(v, "java.io.IOException") == 0,
+           "setReadable on a missing target raises IOException");
+        ok(field(&cap, "perm_missing_hidden", v, sizeof(v)) &&
+           strcmp(v, "java.io.IOException") == 0,
+           "setHidden on a missing target raises IOException");
 
         if (fails) { break; }
     }

@@ -9,6 +9,9 @@ nj_add_test(test_codec     tests/test_codec.c)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gif.c)
   nj_add_test(test_gif tests/test_gif.c)
 endif()
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bmp.c)
+  nj_add_test(test_bmp tests/test_bmp.c)
+endif()
 
 # Malformed class files must produce a clean error, not a crash and not a
 # hang.  Small case count so it stays a smoke test; run the tool directly with
