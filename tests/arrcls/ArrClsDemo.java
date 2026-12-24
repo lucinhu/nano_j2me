@@ -54,6 +54,16 @@ public class ArrClsDemo extends MIDlet {
         }
     }
 
+    private static String typeOf(Object value) {
+        if (value instanceof byte[]) {
+            return "byte[]";
+        }
+        if (value instanceof char[]) {
+            return "char[]";
+        }
+        return "other";
+    }
+
     protected void startApp() {
         /* 1. An array the MIDlet allocated has a class, so the answer was
          *    always a NoSuchMethodError naming "[B". */
@@ -62,6 +72,8 @@ public class ArrClsDemo extends MIDlet {
         /* 2. An array the RUNTIME allocated has no class at all.  The same
          *    question, the same answer - and no crash. */
         tryToString("native", "abc".getBytes());
+        say("native.type", typeOf("abc".getBytes()));
+        say("chars.type", typeOf("abc".toCharArray()));
 
         /* 3. The empty string. */
         sayBool("sw.empty", "abc".startsWith(""));

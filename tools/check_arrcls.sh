@@ -71,6 +71,8 @@ field("heap.threw", "none", "new byte[3].toString() does not throw")
 field("heap.text", "[B@", "an array prints its type and its identity hash")
 field("native.threw", "none", "getBytes().toString() does not throw")
 field("native.text", "[B@", "the classless array prints like the other one")
+field("native.type", "byte[]", "getBytes() still answers instanceof byte[]")
+field("chars.type", "char[]", "toCharArray() answers instanceof char[]")
 
 # 2. The empty string.
 field("sw.empty", "true", "every string starts with the empty string")

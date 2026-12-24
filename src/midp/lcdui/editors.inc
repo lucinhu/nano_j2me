@@ -582,7 +582,7 @@ static nj_status cg_ensure(nj_vm *vm, nj_ref self, int need)
         }
         ns = nj_object_array_new(vm, "java/lang/String", cap);
         ni = nj_object_array_new(vm, NJ_C_IMAGE, cap);
-        nf = nj_new_array(vm, NULL, cap, NJ_ARRAY_T_BOOLEAN);
+        nf = nj_array_new_of(vm, "[Z", cap);
         if (!ns || !ni || !nf) {
             return nj_throw_oom(vm);
         }

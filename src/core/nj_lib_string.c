@@ -1039,7 +1039,7 @@ NJFN(str_compareTo)
 NJFN(str_toCharArray)
 {
     nj_ref s = NJ_THIS(args);
-    nj_ref a = nj_new_array(vm, NULL, nj_string_len(s), NJ_ARRAY_T_CHAR);
+    nj_ref a = nj_array_new_of(vm, "[C", nj_string_len(s));
     if (!a) {
         return nj_throw_oom(vm);
     }
@@ -1075,7 +1075,7 @@ NJFN(str_getChars)
 NJFN(str_getBytes)
 {
     nj_ref s = NJ_THIS(args);
-    nj_ref a = nj_new_array(vm, NULL, nj_string_len(s), NJ_ARRAY_T_BYTE);
+    nj_ref a = nj_array_new_of(vm, "[B", nj_string_len(s));
     nj_u4 i;
     if (!a) {
         return nj_throw_oom(vm);
@@ -1155,7 +1155,7 @@ NJFN(str_getBytes_enc)
         return NJ_ERR;
     }
     need = (kind == 1) ? utf8_count(c, n) : n;
-    a = nj_new_array(vm, NULL, need, NJ_ARRAY_T_BYTE);
+    a = nj_array_new_of(vm, "[B", need);
     if (!a) {
         return nj_throw_oom(vm);
     }
@@ -1332,7 +1332,7 @@ static nj_status sb_ensure(nj_vm *vm, nj_ref sb, nj_u4 need)
         if (cap < need) {
             cap = need;
         }
-        na = nj_new_array(vm, NULL, cap, NJ_ARRAY_T_CHAR);
+        na = nj_array_new_of(vm, "[C", cap);
         if (!na) {
             return nj_throw_oom(vm);
         }
@@ -1405,7 +1405,7 @@ static nj_status sb_init_capacity(nj_vm *vm, nj_ref sb, nj_u4 capacity)
     if (capacity > 0x7fffffffu) {
         return nj_throw_oom(vm);
     }
-    arr = nj_new_array(vm, NULL, capacity, NJ_ARRAY_T_CHAR);
+    arr = nj_array_new_of(vm, "[C", capacity);
     if (!arr) {
         return nj_throw_oom(vm);
     }

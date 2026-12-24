@@ -279,7 +279,7 @@ nj_status nj_string_set_chars(nj_vm *vm, nj_ref s, const nj_u2 *chars, nj_u4 len
     if (!vm || !s || s->kind != NJ_OBJ_STRING) {
         return NJ_ERR;
     }
-    arr = nj_new_array(vm, NULL, len, NJ_ARRAY_T_CHAR);
+    arr = nj_array_new_of(vm, "[C", len);
     if (!arr) {
         return NJ_ERR_NOMEM;
     }
