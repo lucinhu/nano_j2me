@@ -298,6 +298,68 @@ public class SiemensDemo extends Canvas implements Runnable {
         com.siemens.mp.media.Manager.getSupportedProtocols(null);
         com.siemens.mp.media.Manager.getSupportedContentTypes(null);
         com.siemens.mp.media.Manager.playTone(60, 10, 100);
+
+        // Vodafone device control and listener interfaces.
+        com.vodafone.v10.system.device.DeviceControl dc =
+                com.vodafone.v10.system.device.DeviceControl
+                        .getDefaultDeviceControl();
+        expect(dc != null, "DeviceControl singleton");
+        expect(dc == com.vodafone.v10.system.device.DeviceControl
+                .getDefaultDeviceControl(), "DeviceControl same singleton");
+        expect(com.vodafone.v10.system.device.DeviceControl.BATTERY == 1,
+                "DeviceControl.BATTERY");
+        expect(com.vodafone.v10.system.device.DeviceControl
+                .EIGHT_DIRECTIONS == 6, "DeviceControl.EIGHT_DIRECTIONS");
+        expect(com.vodafone.v10.system.device.MailListener.SMS == 1,
+                "MailListener.SMS");
+        expect(com.vodafone.v10.system.device.MailListener.WEB == 4,
+                "MailListener.WEB");
+        expect(dc.getDeviceState(
+                com.vodafone.v10.system.device.DeviceControl.BATTERY) == 100,
+                "DeviceControl battery state");
+        expect(dc.getDeviceState(
+                com.vodafone.v10.system.device.DeviceControl
+                        .FIELD_INTENSITY) == 100,
+                "DeviceControl intensity state");
+        expect(dc.getDeviceState(
+                com.vodafone.v10.system.device.DeviceControl.KEY_STATE) == 0,
+                "DeviceControl key state");
+        expect(!dc.getKeyRepeatState(1), "DeviceControl key repeat");
+        expect(!dc.isDeviceActive(1), "DeviceControl isDeviceActive");
+        expect(dc.setDeviceActive(
+                com.vodafone.v10.system.device.DeviceControl.VIBRATION, true),
+                "DeviceControl vibration");
+        expect(dc.setDeviceActive(
+                com.vodafone.v10.system.device.DeviceControl.BACK_LIGHT, true),
+                "DeviceControl backlight");
+        expect(dc.setDeviceActive(
+                com.vodafone.v10.system.device.DeviceControl
+                        .EIGHT_DIRECTIONS, false),
+                "DeviceControl directions");
+        dc.blink(0xff0000, 1, 2);
+        expect(!dc.setKeyRepeatState(1, true),
+                "DeviceControl setKeyRepeatState");
+        com.vodafone.v10.system.device.DeviceControl.setMailListener(null);
+        com.vodafone.v10.system.device.DeviceControl
+                .setRingStateListener(null);
+        com.vodafone.v10.system.device.DeviceControl
+                .setScheduledAlarmListener(null);
+        com.vodafone.v10.system.device.DeviceControl
+                .setTelephonyListener(null);
+        boolean badState = false;
+        try {
+            dc.getDeviceState(99);
+        } catch (IllegalStateException expected) {
+            badState = true;
+        }
+        expect(badState, "DeviceControl bad state");
+        boolean badActive = false;
+        try {
+            dc.setDeviceActive(99, true);
+        } catch (IllegalStateException expected) {
+            badActive = true;
+        }
+        expect(badActive, "DeviceControl bad active");
     }
 
     public void run() {

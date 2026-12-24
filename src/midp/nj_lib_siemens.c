@@ -1201,6 +1201,11 @@ NJFN(siemens_light_off) { (void)args; (void)ret; return NJ_OK; }
 #define NJ_C_SIVODSND  "com/vodafone/v10/sound/Sound"
 #define NJ_C_SIVODSPL  "com/vodafone/v10/sound/SoundPlayer"
 #define NJ_C_SIVODTRK  "com/vodafone/v10/sound/SoundTrack"
+#define NJ_C_SIVODDC   "com/vodafone/v10/system/device/DeviceControl"
+#define NJ_C_SIVODML   "com/vodafone/v10/system/device/MailListener"
+#define NJ_C_SIVODRSL  "com/vodafone/v10/system/device/RingStateListener"
+#define NJ_C_SIVODSAL  "com/vodafone/v10/system/device/ScheduledAlarmListener"
+#define NJ_C_SIVODTL   "com/vodafone/v10/system/device/TelephonyListener"
 #define NJ_C_SIMOTVIB  "com/mot/iden/multimedia/Vibrator"
 #define NJ_C_SISAMAUD  "com/samsung/util/AudioClip"
 #define NJ_C_JPLAYER   "javax/microedition/media/Player"
@@ -3722,6 +3727,66 @@ NJFN(siemens_vod_track_set_volume)
     si_set_int(vm, NJ_THIS(args), NJ_C_SIVODTRK, "volume", NJ_ARG_INT(args, 0));
     return NJ_OK;
 }
+NJFN(siemens_vod_dc_init) { (void)args; return NJ_OK; }
+NJFN(siemens_vod_dc_get_default)
+{
+    nj_field *f = nj_field_lookup(vm, NJ_C_SIVODDC, "_nj_instance",
+                                  "L" NJ_C_SIVODDC ";", 1);
+    nj_ref inst = f ? nj_field_read_ref(vm, NULL, f) : NULL;
+
+    if (!inst) {
+        inst = nj_object_new(vm, NJ_C_SIVODDC);
+        if (!inst) return nj_throw_oom(vm);
+        (void)nj_call_special(vm, inst, NJ_C_SIVODDC, "<init>", "()V",
+                              NULL, NULL);
+        if (f) nj_field_write_ref(vm, NULL, f, inst);
+    }
+    ret->r = inst;
+    return NJ_OK;
+}
+NJFN(siemens_vod_dc_noop) { (void)args; return NJ_OK; }
+NJFN(siemens_vod_dc_get_device_state)
+{
+    nj_s4 d = NJ_ARG_INT(args, 0);
+    switch (d) {
+    case 1: /* BATTERY */
+    case 2: /* FIELD_INTENSITY */
+        ret->i = 100;
+        return NJ_OK;
+    case 3: /* KEY_STATE */
+        ret->i = 0;
+        return NJ_OK;
+    default:
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "Invalid device No for getDeviceState");
+    }
+}
+NJFN(siemens_vod_dc_false)
+{
+    (void)args;
+    ret->i = 0;
+    return NJ_OK;
+}
+NJFN(siemens_vod_dc_set_active)
+{
+    nj_s4 d = NJ_ARG_INT(args, 0);
+    nj_s4 active = NJ_ARG_INT(args, 1) != 0;
+    switch (d) {
+    case 4: /* VIBRATION */
+        if (vm->port && vm->port->vibrate) {
+            vm->port->vibrate(vm->port->ud, active ? 2000 : 0);
+        }
+        ret->i = 1;
+        return NJ_OK;
+    case 5: /* BACK_LIGHT */
+    case 6: /* EIGHT_DIRECTIONS */
+        ret->i = 1;
+        return NJ_OK;
+    default:
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "Invalid device No for setDeviceActive");
+    }
+}
 NJFN(siemens_mot_vibrate)
 {
     (void)args;
@@ -4296,6 +4361,59 @@ static const nj_builtin_method svodtrk_methods[] = {
     M("setVolume", "(I)V", NJ_ACC_PUBLIC)
 };
 
+static const nj_builtin_field svoddc_fields[] = {
+    { "BATTERY", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "FIELD_INTENSITY", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "KEY_STATE", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "VIBRATION", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "BACK_LIGHT", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "EIGHT_DIRECTIONS", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "_nj_instance", "L" NJ_C_SIVODDC ";",
+      NJ_ACC_PUBLIC | NJ_ACC_STATIC }
+};
+
+static const nj_builtin_method svoddc_methods[] = {
+    M("<init>", "()V", NJ_ACC_PUBLIC),
+    M("getDefaultDeviceControl", "()L" NJ_C_SIVODDC ";",
+      NJ_ACC_PUBLIC | NJ_ACC_STATIC),
+    M("setMailListener", "(L" NJ_C_SIVODML ";)V",
+      NJ_ACC_PUBLIC | NJ_ACC_STATIC),
+    M("setRingStateListener", "(L" NJ_C_SIVODRSL ";)V",
+      NJ_ACC_PUBLIC | NJ_ACC_STATIC),
+    M("setScheduledAlarmListener", "(L" NJ_C_SIVODSAL ";)V",
+      NJ_ACC_PUBLIC | NJ_ACC_STATIC),
+    M("setTelephonyListener", "(L" NJ_C_SIVODTL ";)V",
+      NJ_ACC_PUBLIC | NJ_ACC_STATIC),
+    M("blink", "(III)V", NJ_ACC_PUBLIC),
+    M("getDeviceState", "(I)I", NJ_ACC_PUBLIC),
+    M("getKeyRepeatState", "(I)Z", NJ_ACC_PUBLIC),
+    M("isDeviceActive", "(I)Z", NJ_ACC_PUBLIC),
+    M("setDeviceActive", "(IZ)Z", NJ_ACC_PUBLIC),
+    M("setKeyRepeatState", "(IZ)Z", NJ_ACC_PUBLIC)
+};
+
+static const nj_builtin_field svodml_fields[] = {
+    { "SMS", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "MMS", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "CBS", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL },
+    { "WEB", "I", NJ_ACC_PUBLIC | NJ_ACC_STATIC | NJ_ACC_FINAL }
+};
+static const nj_builtin_method svodml_methods[] = {
+    M("received", "(I)V", NJ_ACC_PUBLIC | NJ_ACC_ABSTRACT)
+};
+static const nj_builtin_method svodrsl_methods[] = {
+    M("ringStarted", "()V", NJ_ACC_PUBLIC | NJ_ACC_ABSTRACT),
+    M("ringStopped", "()V", NJ_ACC_PUBLIC | NJ_ACC_ABSTRACT)
+};
+static const nj_builtin_method svodsal_methods[] = {
+    M("notice", "(Ljava/lang/String;)V",
+      NJ_ACC_PUBLIC | NJ_ACC_ABSTRACT)
+};
+static const nj_builtin_method svodtl_methods[] = {
+    M("ring", "()V", NJ_ACC_PUBLIC | NJ_ACC_ABSTRACT),
+    M("hungup", "()V", NJ_ACC_PUBLIC | NJ_ACC_ABSTRACT)
+};
+
 static const nj_builtin_method smotvib_methods[] = {
     M("vibrateFor", "(I)V", NJ_ACC_PUBLIC | NJ_ACC_STATIC)
 };
@@ -4460,6 +4578,29 @@ const nj_builtin_class nj_lib_siemens_classes[] = {
       (nj_u2)(sizeof(svodtrk_fields) / sizeof(svodtrk_fields[0])),
       svodtrk_methods,
       (nj_u2)(sizeof(svodtrk_methods) / sizeof(svodtrk_methods[0])) },
+    { NJ_C_SIVODDC, "java/lang/Object", NJ_ACC_PUBLIC,
+      svoddc_fields,
+      (nj_u2)(sizeof(svoddc_fields) / sizeof(svoddc_fields[0])),
+      svoddc_methods,
+      (nj_u2)(sizeof(svoddc_methods) / sizeof(svoddc_methods[0])) },
+    { NJ_C_SIVODML, NULL,
+      NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
+      svodml_fields,
+      (nj_u2)(sizeof(svodml_fields) / sizeof(svodml_fields[0])),
+      svodml_methods,
+      (nj_u2)(sizeof(svodml_methods) / sizeof(svodml_methods[0])) },
+    { NJ_C_SIVODRSL, NULL,
+      NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
+      NULL, 0u, svodrsl_methods,
+      (nj_u2)(sizeof(svodrsl_methods) / sizeof(svodrsl_methods[0])) },
+    { NJ_C_SIVODSAL, NULL,
+      NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
+      NULL, 0u, svodsal_methods,
+      (nj_u2)(sizeof(svodsal_methods) / sizeof(svodsal_methods[0])) },
+    { NJ_C_SIVODTL, NULL,
+      NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
+      NULL, 0u, svodtl_methods,
+      (nj_u2)(sizeof(svodtl_methods) / sizeof(svodtl_methods[0])) },
     { NJ_C_SIMOTVIB, "java/lang/Object", NJ_ACC_PUBLIC,
       NULL, 0u, smotvib_methods,
       (nj_u2)(sizeof(smotvib_methods) / sizeof(smotvib_methods[0])) },
@@ -4710,6 +4851,24 @@ const nj_native_entry nj_lib_siemens_table[] = {
       "(Lcom/vodafone/v10/sound/Sound;)V", siemens_vod_track_set_sound },
     { NJ_C_SIVODTRK, "removeSound", "()V", siemens_vod_track_remove_sound },
     { NJ_C_SIVODTRK, "setVolume", "(I)V", siemens_vod_track_set_volume },
+    { NJ_C_SIVODDC, "<init>", "()V", siemens_vod_dc_init },
+    { NJ_C_SIVODDC, "getDefaultDeviceControl", "()L" NJ_C_SIVODDC ";",
+      siemens_vod_dc_get_default },
+    { NJ_C_SIVODDC, "setMailListener", "(L" NJ_C_SIVODML ";)V",
+      siemens_vod_dc_noop },
+    { NJ_C_SIVODDC, "setRingStateListener", "(L" NJ_C_SIVODRSL ";)V",
+      siemens_vod_dc_noop },
+    { NJ_C_SIVODDC, "setScheduledAlarmListener", "(L" NJ_C_SIVODSAL ";)V",
+      siemens_vod_dc_noop },
+    { NJ_C_SIVODDC, "setTelephonyListener", "(L" NJ_C_SIVODTL ";)V",
+      siemens_vod_dc_noop },
+    { NJ_C_SIVODDC, "blink", "(III)V", siemens_vod_dc_noop },
+    { NJ_C_SIVODDC, "getDeviceState", "(I)I",
+      siemens_vod_dc_get_device_state },
+    { NJ_C_SIVODDC, "getKeyRepeatState", "(I)Z", siemens_vod_dc_false },
+    { NJ_C_SIVODDC, "isDeviceActive", "(I)Z", siemens_vod_dc_false },
+    { NJ_C_SIVODDC, "setDeviceActive", "(IZ)Z", siemens_vod_dc_set_active },
+    { NJ_C_SIVODDC, "setKeyRepeatState", "(IZ)Z", siemens_vod_dc_false },
     { NJ_C_SIMOTVIB, "vibrateFor", "(I)V", siemens_mot_vibrate },
     { NJ_C_SISAMAUD, "<init>", "(ILjava/lang/String;)V",
       siemens_samsung_aud_init },
@@ -4796,6 +4955,16 @@ nj_status nj_siemens_late_init(nj_vm *vm)
     si_const_int_desc(vm, NJ_C_SISAMAUD, "TYPE_MMF", "I", 1);
     si_const_int_desc(vm, NJ_C_SISAMAUD, "TYPE_MP3", "I", 2);
     si_const_int_desc(vm, NJ_C_SISAMAUD, "TYPE_MIDI", "I", 3);
+    si_const_int_desc(vm, NJ_C_SIVODDC, "BATTERY", "I", 1);
+    si_const_int_desc(vm, NJ_C_SIVODDC, "FIELD_INTENSITY", "I", 2);
+    si_const_int_desc(vm, NJ_C_SIVODDC, "KEY_STATE", "I", 3);
+    si_const_int_desc(vm, NJ_C_SIVODDC, "VIBRATION", "I", 4);
+    si_const_int_desc(vm, NJ_C_SIVODDC, "BACK_LIGHT", "I", 5);
+    si_const_int_desc(vm, NJ_C_SIVODDC, "EIGHT_DIRECTIONS", "I", 6);
+    si_const_int_desc(vm, NJ_C_SIVODML, "SMS", "I", 1);
+    si_const_int_desc(vm, NJ_C_SIVODML, "MMS", "I", 2);
+    si_const_int_desc(vm, NJ_C_SIVODML, "CBS", "I", 3);
+    si_const_int_desc(vm, NJ_C_SIVODML, "WEB", "I", 4);
     {
         static const char *const mime_types[] = {
             "audio/mmf", "audio/mp3", "audio/midi"

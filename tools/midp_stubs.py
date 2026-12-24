@@ -2034,6 +2034,43 @@ CLASSES = {
             "public void setVolume(int)",
         ],
     },
+    "com/vodafone/v10/system/device/DeviceControl": {
+        "constants": {
+            "BATTERY": "1", "FIELD_INTENSITY": "2", "KEY_STATE": "3",
+            "VIBRATION": "4", "BACK_LIGHT": "5", "EIGHT_DIRECTIONS": "6",
+        },
+        "methods": [
+            "public DeviceControl()",
+            "public static synchronized com.vodafone.v10.system.device.DeviceControl getDefaultDeviceControl()",
+            "public static void setMailListener(com.vodafone.v10.system.device.MailListener)",
+            "public static void setRingStateListener(com.vodafone.v10.system.device.RingStateListener)",
+            "public static void setScheduledAlarmListener(com.vodafone.v10.system.device.ScheduledAlarmListener)",
+            "public static void setTelephonyListener(com.vodafone.v10.system.device.TelephonyListener)",
+            "public void blink(int, int, int)",
+            "public int getDeviceState(int)",
+            "public boolean getKeyRepeatState(int)",
+            "public boolean isDeviceActive(int)",
+            "public boolean setDeviceActive(int, boolean)",
+            "public boolean setKeyRepeatState(int, boolean)",
+        ],
+    },
+    "com/vodafone/v10/system/device/MailListener": {
+        "interface": True,
+        "constants": {"SMS": "1", "MMS": "2", "CBS": "3", "WEB": "4"},
+        "methods": ["void received(int)"],
+    },
+    "com/vodafone/v10/system/device/RingStateListener": {
+        "interface": True,
+        "methods": ["void ringStarted()", "void ringStopped()"],
+    },
+    "com/vodafone/v10/system/device/ScheduledAlarmListener": {
+        "interface": True,
+        "methods": ["void notice(String)"],
+    },
+    "com/vodafone/v10/system/device/TelephonyListener": {
+        "interface": True,
+        "methods": ["void ring()", "void hungup()"],
+    },
     "com/mot/iden/multimedia/Vibrator": {
         "methods": ["public static void vibrateFor(int)"],
     },
