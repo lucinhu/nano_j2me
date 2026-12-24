@@ -337,26 +337,71 @@ void nj_app_close(nj_vm *vm, nj_app *app)
 /* ------------------------------------------------------------------ */
 /* Resources                                                           */
 /* ------------------------------------------------------------------ */
+/*
+ * Some Windows-built JARs ask for their entries with backslashes
+ * ("resource:GameAPI_Demo\res\title.bin", or getResourceAsStream() with the
+ * same spelling).  JAR entry names always use '/', so try the normalized
+ * spelling first and keep the literal spelling as a fallback for archives
+ * that really store backslashes in entry names.
+ */
+static const char *app_normalize_resource(const char *name, char *buf,
+                                          size_t cap)
+{
+    size_t i = 0u;
+    size_t j = 0u;
+
+    if (strchr(name, '\\') == NULL) {
+        return name;
+    }
+    while (name[i] != '\0' && j + 1u < cap) {
+        buf[j++] = (name[i] == '\\') ? '/' : name[i];
+        i++;
+    }
+    if (name[i] != '\0') {
+        return name;
+    }
+    buf[j] = '\0';
+    return buf;
+}
+
 int nj_app_has_resource(nj_app *app, const char *name)
 {
-    const char *n = name;
+    char norm[512];
+    const char *n;
+    const char *raw;
 
     if (!app || !app->zip || !name) {
         return 0;
     }
+    raw = name;
+    if (*raw == '/') {
+        raw++;
+    }
+    n = app_normalize_resource(raw, norm, sizeof norm);
     if (*n == '/') {
         n++;
     }
     if (nj_zip_find(app->zip, n)) {
         return 1;
     }
-    return nj_zip_find_ci(app->zip, n) != NULL;
+    if (nj_zip_find_ci(app->zip, n) != NULL) {
+        return 1;
+    }
+    if (n != raw) {
+        if (nj_zip_find(app->zip, raw)) {
+            return 1;
+        }
+        return nj_zip_find_ci(app->zip, raw) != NULL;
+    }
+    return 0;
 }
 
 void *nj_app_resource(nj_vm *vm, nj_app *app, const char *name, nj_u4 *out_len)
 {
     const nj_zip_entry *e;
-    const char *n = name;
+    char norm[512];
+    const char *raw;
+    const char *n;
     nj_u4 want;
     nj_u1 *buf;
 
@@ -366,12 +411,23 @@ void *nj_app_resource(nj_vm *vm, nj_app *app, const char *name, nj_u4 *out_len)
     if (!vm || !app || !app->zip || !name) {
         return NULL;
     }
+    raw = name;
+    if (*raw == '/') {
+        raw++;
+    }
+    n = app_normalize_resource(raw, norm, sizeof norm);
     if (*n == '/') {
         n++;
     }
     e = nj_zip_find(app->zip, n);
     if (!e) {
         e = nj_zip_find_ci(app->zip, n);
+    }
+    if (!e && n != raw) {
+        e = nj_zip_find(app->zip, raw);
+        if (!e) {
+            e = nj_zip_find_ci(app->zip, raw);
+        }
     }
     if (!e || e->uncomp_size == 0u) {
         return NULL;

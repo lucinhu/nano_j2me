@@ -74,6 +74,8 @@
 #define NJ_F_IMG_HEIGHT  "imgHeight"   /* I  */
 #define NJ_F_IMG_PIXELS  "imgPixels"   /* [I */
 #define NJ_F_IMG_MUTABLE "imgMutable"  /* Z  - created via createImage(w,h) */
+/* Runtime-only marker for Siemens 2bpp transparent bitmaps. */
+#define NJ_F_IMG_2BPP    "_siemens2bpp" /* Z */
 
 /* Graphics */
 #define NJ_F_G_TARGET    "gTarget"     /* Image or null => the display buffer */

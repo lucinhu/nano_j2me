@@ -95,6 +95,7 @@
 #define F_IMG_H    NJ_F_IMG_HEIGHT
 #define F_IMG_PX   NJ_F_IMG_PIXELS
 #define F_IMG_MUT  NJ_F_IMG_MUTABLE
+#define F_IMG_2BPP NJ_F_IMG_2BPP
 
 #define F_G_TGT    NJ_F_G_TARGET
 #define F_G_TX     NJ_F_G_TX
@@ -337,7 +338,8 @@ static const nj_builtin_field image_fields[] = {
     FLD(F_IMG_W,    D_INT,    0),
     FLD(F_IMG_H,    D_INT,    0),
     FLD(F_IMG_PX,   D_INTARR, 0),
-    FLD(F_IMG_MUT,  D_BOOL,   0)
+    FLD(F_IMG_MUT,  D_BOOL,   0),
+    FLD(F_IMG_2BPP, D_BOOL,   0)
 };
 
 static const nj_builtin_method image_methods[] = {

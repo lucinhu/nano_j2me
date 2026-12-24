@@ -73,6 +73,20 @@ static nj_field *siemens_f(nj_vm *vm, const char *cls, const char *name,
     return nj_field_lookup(vm, cls, name, desc, is_static);
 }
 
+static int si_image_is_2bpp(nj_vm *vm, nj_ref img)
+{
+    nj_field *f = siemens_f(vm, NJ_C_IMAGE, NJ_F_IMG_2BPP, "Z", 0);
+    return (f && img) ? (nj_iget(vm, img, f) != 0) : 0;
+}
+
+static void si_image_set_2bpp(nj_vm *vm, nj_ref img, int on)
+{
+    nj_field *f = siemens_f(vm, NJ_C_IMAGE, NJ_F_IMG_2BPP, "Z", 0);
+    if (f && img) {
+        nj_iput(vm, img, f, on ? 1 : 0);
+    }
+}
+
 static nj_ref siemens_vector_new(nj_vm *vm)
 {
     nj_u4 mark;
@@ -890,10 +904,6 @@ NJFN(siemens_ximg_init)
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "ExtendedImage needs an image");
     }
-    if (w % 8 != 0) {
-        return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "ExtendedImage width is not divisible by 8");
-    }
     mark = nj_root_mark(vm);
     self = nj_root(vm, self);
     img = nj_root(vm, img);
@@ -918,6 +928,9 @@ NJFN(siemens_ximg_init)
     if (f) {
         nj_field_write_ref(vm, self, f, copy ? copy : img);
     }
+    if (copy && si_image_is_2bpp(vm, img)) {
+        si_image_set_2bpp(vm, copy, 1);
+    }
     nj_root_release(vm, mark);
     return NJ_OK;
 }
@@ -932,12 +945,20 @@ NJFN(siemens_ximg_get_image)
 NJFN(siemens_ximg_clear)
 {
     nj_ref self = NJ_THIS(args), img = ximg_image(vm, self);
-    nj_u4 fill = NJ_ARG_INT(args, 0) == 0 ? 0xFFFFFFFFu : 0xFF000000u;
+    nj_s4 color = NJ_ARG_INT(args, 0);
+    nj_u4 fill;
     nj_u4 *px;
     int w = 0, h = 0, n, k;
 
     if (!img || !nj_midp_image_size(vm, img, &w, &h)) {
         return NJ_OK;
+    }
+    if (si_image_is_2bpp(vm, img)) {
+        int c = color & 3;
+        fill = c == 0 ? 0x00FFFFFFu :
+               c == 1 ? 0xFFFFFFFFu : 0xFF000000u;
+    } else {
+        fill = (color & 1) ? 0xFF000000u : 0xFFFFFFFFu;
     }
     px = nj_midp_image_pixels(vm, img);
     if (!px) {
@@ -999,14 +1020,16 @@ NJFN(siemens_ximg_blit)
 }
 
 static int ximg_bounds(nj_vm *vm, nj_ref self, int *w, int *h, nj_u4 **px,
-                       nj_u4 *mark_out)
+                       nj_u4 *mark_out, int *is2_out)
 {
     nj_ref img = ximg_image(vm, self);
     nj_u4 mark = nj_root_mark(vm);
     int ok = 0;
+    int is2 = 0;
 
     img = nj_root(vm, img);
     if (img && nj_midp_image_size(vm, img, w, h)) {
+        is2 = si_image_is_2bpp(vm, img);
         *px = nj_midp_image_pixels(vm, img);
         if (*px) {
             ok = 1;
@@ -1016,6 +1039,9 @@ static int ximg_bounds(nj_vm *vm, nj_ref self, int *w, int *h, nj_u4 **px,
         nj_root_release(vm, mark);
     }
     *mark_out = mark;
+    if (is2_out) {
+        *is2_out = is2;
+    }
     return ok;
 }
 
@@ -1023,22 +1049,27 @@ NJFN(siemens_ximg_get_pixel)
 {
     nj_ref self = NJ_THIS(args);
     nj_s4 x = NJ_ARG_INT(args, 0), y = NJ_ARG_INT(args, 1);
-    int w = 0, h = 0;
+    int w = 0, h = 0, is2 = 0;
     nj_u4 *px, mark;
     nj_u4 p;
 
-    if (x < 0 || y < 0 || !ximg_bounds(vm, self, &w, &h, &px, &mark)) {
+    if (!ximg_bounds(vm, self, &w, &h, &px, &mark, &is2)) {
         ret->i = 0;
         return NJ_OK;
     }
-    if (x >= w || y >= h) {
+    if (x < 0 || y < 0 || x >= w || y >= h) {
         nj_root_release(vm, mark);
         ret->i = 0;
         return NJ_OK;
     }
     p = px[y * w + x];
     nj_root_release(vm, mark);
-    ret->i = (p & 0xFFFFFFu) == 0xFFFFFFu ? 0 : 1;
+    if (is2) {
+        ret->i = (p & 0xFF000000u) == 0 ? 0 :
+                 (p & 0xFFFFFFu) == 0xFFFFFFu ? 1 : 2;
+    } else {
+        ret->i = (p & 0xFFFFFFu) == 0xFFFFFFu ? 0 : 1;
+    }
     return NJ_OK;
 }
 
@@ -1046,18 +1077,26 @@ NJFN(siemens_ximg_set_pixel)
 {
     nj_ref self = NJ_THIS(args);
     nj_s4 x = NJ_ARG_INT(args, 0), y = NJ_ARG_INT(args, 1);
-    nj_s4 v = NJ_ARG_INT(args, 2) & 0xFF;
-    int w = 0, h = 0;
+    nj_s4 v = NJ_ARG_INT(args, 2);
+    int w = 0, h = 0, is2 = 0;
     nj_u4 *px, mark;
+    nj_u4 p;
 
-    if (x < 0 || y < 0 || !ximg_bounds(vm, self, &w, &h, &px, &mark)) {
+    if (!ximg_bounds(vm, self, &w, &h, &px, &mark, &is2)) {
         return NJ_OK;
     }
-    if (x >= w || y >= h) {
+    if (x < 0 || y < 0 || x >= w || y >= h) {
         nj_root_release(vm, mark);
         return NJ_OK;
     }
-    px[y * w + x] = v == 0 ? 0xFFFFFFFFu : 0xFF000000u;
+    if (is2) {
+        int c = v & 3;
+        p = c == 0 ? 0x00FFFFFFu :
+            c == 1 ? 0xFFFFFFFFu : 0xFF000000u;
+    } else {
+        p = (v & 1) ? 0xFF000000u : 0xFFFFFFFFu;
+    }
+    px[y * w + x] = p;
     nj_root_release(vm, mark);
     return NJ_OK;
 }
@@ -1068,41 +1107,51 @@ NJFN(siemens_ximg_get_pixels)
     nj_s4 x = NJ_ARG_INT(args, 1), y = NJ_ARG_INT(args, 2);
     nj_s4 bw = NJ_ARG_INT(args, 3), bh = NJ_ARG_INT(args, 4);
     int iw = 0, ih = 0, row, col;
+    int is2 = 0;
     nj_u4 *px, mark;
     nj_u1 *out;
-    nj_u4 len, need;
+    nj_u4 len;
 
     if (!arr) {
         return nj_throw(vm, "java/lang/NullPointerException", "pixels");
     }
-    if (x < 0 || y < 0 || bw < 0 || bh < 0 ||
-        (x & 7) != 0 || (bw & 7) != 0) {
+    if (((unsigned)x & 7u) != 0 || ((unsigned)bw & 7u) != 0) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "unaligned bitmap block");
+                        "x and width must be multiples of 8.");
     }
-    if (!ximg_bounds(vm, self, &iw, &ih, &px, &mark)) {
+    if (!ximg_bounds(vm, self, &iw, &ih, &px, &mark, &is2)) {
         return NJ_OK;
     }
     len = nj_array_length(arr);
     out = (nj_u1 *)nj_array_data(arr);
-    need = (nj_u4)(bw / 8) * (nj_u4)bh;
-    if (need > len) {
-        nj_root_release(vm, mark);
-        return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException",
-                        "pixels buffer too small");
-    }
-    for (row = 0; row < bh; row++) {
-        for (col = 0; col < bw; col++) {
-            int xx = x + col, yy = y + row;
-            nj_u1 bit = 0;
-            if (xx < iw && yy < ih && xx >= 0 && yy >= 0 &&
-                (px[yy * iw + xx] & 0xFFFFFFu) != 0xFFFFFFu) {
-                bit = 1;
-            }
-            if (bit) {
-                out[(row * (bw / 8)) + col / 8] |= (nj_u1)(0x80u >> (col & 7));
-            } else {
-                out[(row * (bw / 8)) + col / 8] &= (nj_u1)~(0x80u >> (col & 7));
+    if (bw > 0 && bh > 0) {
+        for (row = 0; row < bh; row++) {
+            for (col = 0; col < bw; col++) {
+                int xx = x + col, yy = y + row;
+                nj_u4 p = 0;
+                nj_u4 bit_off = (nj_u4)row * (nj_u4)bw + (nj_u4)col;
+                nj_u4 byte_idx = is2 ? bit_off / 4u : bit_off / 8u;
+                unsigned bit_idx = is2 ? (unsigned)(bit_off & 3u) :
+                                        (unsigned)(bit_off & 7u);
+                nj_u1 val;
+                if (byte_idx >= len) {
+                    continue;
+                }
+                if (xx >= 0 && yy >= 0 && xx < iw && yy < ih) {
+                    p = px[yy * iw + xx];
+                }
+                if (is2) {
+                    val = (p & 0xFF000000u) == 0 ? 0u :
+                          (p & 0xFFFFFFu) == 0xFFFFFFu ? 1u : 2u;
+                    out[byte_idx] = (nj_u1)((out[byte_idx] &
+                        (nj_u1)~(3u << (6u - bit_idx * 2u))) |
+                        (nj_u1)(val << (6u - bit_idx * 2u)));
+                } else {
+                    val = (p & 0xFFFFFFu) == 0xFFFFFFu ? 0u : 1u;
+                    out[byte_idx] = (nj_u1)((out[byte_idx] &
+                        (nj_u1)~(1u << (7u - bit_idx))) |
+                        (nj_u1)(val << (7u - bit_idx)));
+                }
             }
         }
     }
@@ -1116,38 +1165,55 @@ NJFN(siemens_ximg_set_pixels)
     nj_s4 x = NJ_ARG_INT(args, 1), y = NJ_ARG_INT(args, 2);
     nj_s4 bw = NJ_ARG_INT(args, 3), bh = NJ_ARG_INT(args, 4);
     int iw = 0, ih = 0, row, col;
+    int is2 = 0;
     nj_u4 *px, mark;
     nj_u1 *in;
-    nj_u4 len, need;
+    nj_u4 len;
 
     if (!arr) {
-        return nj_throw(vm, "java/lang/NullPointerException", "pixels");
+        return NJ_OK;
     }
-    if (x < 0 || y < 0 || bw < 0 || bh < 0 ||
-        (x & 7) != 0 || (bw & 7) != 0) {
+    if (((unsigned)x & 7u) != 0 || ((unsigned)bw & 7u) != 0) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "unaligned bitmap block");
+                        "x and width must be multiples of 8.");
     }
-    if (!ximg_bounds(vm, self, &iw, &ih, &px, &mark)) {
+    if (!ximg_bounds(vm, self, &iw, &ih, &px, &mark, &is2)) {
         return NJ_OK;
     }
     len = nj_array_length(arr);
     in = (nj_u1 *)nj_array_data(arr);
-    need = (nj_u4)(bw / 8) * (nj_u4)bh;
-    if (need > len) {
-        nj_root_release(vm, mark);
-        return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException",
-                        "pixels buffer too small");
-    }
-    for (row = 0; row < bh; row++) {
-        for (col = 0; col < bw; col++) {
-            int xx = x + col, yy = y + row;
-            nj_u1 bit;
-            if (xx < 0 || yy < 0 || xx >= iw || yy >= ih) {
-                continue;
+    if (bw > 0 && bh > 0) {
+        int start_x = x < 0 ? 0 : x;
+        int start_y = y < 0 ? 0 : y;
+        int end_x = x + bw;
+        int end_y = y + bh;
+        if (end_x > iw) end_x = iw;
+        if (end_y > ih) end_y = ih;
+        if (end_x < start_x) end_x = start_x;
+        if (end_y < start_y) end_y = start_y;
+        for (row = start_y; row < end_y; row++) {
+            for (col = start_x; col < end_x; col++) {
+                int src_x = col - x, src_y = row - y;
+                nj_u4 bit_off = (nj_u4)src_y * (nj_u4)bw +
+                                (nj_u4)src_x;
+                nj_u4 byte_idx = is2 ? bit_off / 4u : bit_off / 8u;
+                unsigned bit_idx = is2 ? (unsigned)(bit_off & 3u) :
+                                        (unsigned)(bit_off & 7u);
+                nj_u4 val;
+                nj_u4 p;
+                if (byte_idx >= len) {
+                    continue;
+                }
+                if (is2) {
+                    val = (in[byte_idx] >> (6u - bit_idx * 2u)) & 3u;
+                    p = val == 0 ? 0x00FFFFFFu :
+                        val == 1 ? 0xFFFFFFFFu : 0xFF000000u;
+                } else {
+                    val = (in[byte_idx] >> (7u - bit_idx)) & 1u;
+                    p = val ? 0xFF000000u : 0xFFFFFFFFu;
+                }
+                px[row * iw + col] = p;
             }
-            bit = (nj_u1)((in[row * (bw / 8) + col / 8] >> (7 - (col & 7))) & 1);
-            px[yy * iw + xx] = bit ? 0xFF000000u : 0xFFFFFFFFu;
         }
     }
     nj_root_release(vm, mark);
@@ -2536,6 +2602,7 @@ NJFN(siemens_ui_create_transparent_bitmap)
     if (nj_has_exception(vm)) return NJ_ERR;
     img = si_image_bitmap(vm, data, w, h, 1);
     if (!img) return NJ_ERR;
+    si_image_set_2bpp(vm, img, 1);
     ret->r = img;
     return NJ_OK;
 }

@@ -104,6 +104,12 @@ public class SiemensDemo extends Canvas implements Runnable {
                 in.close();
                 String s = new String(b, 0, n).trim();
                 System.out.println("SIEMENS resource=" + s + " len=" + n);
+                InputStream nested =
+                        Connector.openInputStream("resource:sub\\demo.txt");
+                int nn = nested.read(b, 0, b.length);
+                nested.close();
+                expect("siemens-demo-nested".equals(
+                        new String(b, 0, nn).trim()), "resource backslash");
             } catch (Throwable t) {
                 System.out.println("SIEMENS resource_failed=" + t);
             }
@@ -212,8 +218,58 @@ public class SiemensDemo extends Canvas implements Runnable {
         expect(bitmap.getWidth() == 4 && bitmap.getHeight() == 2, "bitmap");
         javax.microedition.lcdui.Image tbitmap =
                 com.siemens.mp.ui.Image.createTransparentImageFromBitmap(
-                        new byte[] { (byte) 0xff, (byte) 0xff }, 4, 2);
-        expect(tbitmap.getWidth() == 4, "transparent bitmap");
+                        new byte[] { (byte) 0xff, (byte) 0xff,
+                                     (byte) 0xff, (byte) 0xff }, 8, 2);
+        expect(tbitmap.getWidth() == 8, "transparent bitmap");
+        ExtendedImage ti = new ExtendedImage(tbitmap);
+        expect(ti.getPixel(0, 0) == 2, "2bpp initial black");
+        ti.clear((byte) 1);
+        expect(ti.getPixel(0, 0) == 1, "2bpp clear white");
+        ti.setPixel(0, 0, (byte) 0);
+        ti.setPixel(1, 0, (byte) 1);
+        ti.setPixel(2, 0, (byte) 2);
+        ti.setPixel(3, 0, (byte) 3);
+        expect(ti.getPixel(0, 0) == 0
+                && ti.getPixel(1, 0) == 1
+                && ti.getPixel(2, 0) == 2
+                && ti.getPixel(3, 0) == 2, "2bpp pixel colors");
+
+        javax.microedition.lcdui.Image tb2 =
+                com.siemens.mp.ui.Image.createTransparentImageFromBitmap(
+                        new byte[] { (byte) 0x1b, (byte) 0xe4,
+                                     (byte) 0x00, (byte) 0xff }, 8, 2);
+        ExtendedImage e2 = new ExtendedImage(tb2);
+        expect(e2.getPixel(0, 0) == 0 && e2.getPixel(1, 0) == 1
+                && e2.getPixel(2, 0) == 2 && e2.getPixel(6, 0) == 1,
+                "2bpp packed pixels");
+        byte[] packed2 = new byte[4];
+        e2.getPixelBytes(packed2, 0, 0, 8, 2);
+        expect((packed2[0] & 0xff) == 0x1a
+                && (packed2[1] & 0xff) == 0xa4
+                && packed2[2] == 0 && (packed2[3] & 0xff) == 0xaa,
+                "2bpp getPixelBytes");
+        e2.clear((byte) 0);
+        e2.setPixels(new byte[] { (byte) 0x1b, (byte) 0xe4 }, 0, 0, 8, 1);
+        expect(e2.getPixel(1, 0) == 1 && e2.getPixel(2, 0) == 2
+                && e2.getPixel(5, 0) == 2 && e2.getPixel(6, 0) == 1,
+                "2bpp setPixels");
+        byte[] packed1 = new byte[4];
+        e2.getPixelBytes(packed1, 0, 0, 8, 1);
+        expect((packed1[0] & 0xff) == 0x1a
+                && (packed1[1] & 0xff) == 0xa4, "2bpp getPixelBytes partial");
+
+        ExtendedImage e1 =
+                new ExtendedImage(Image.createImage(16, 16));
+        e1.setPixels(new byte[] { (byte) 0x00, (byte) 0xff },
+                -8, 0, 16, 1);
+        expect(e1.getPixel(0, 0) == 1, "setPixels negative x");
+        e1.clear((byte) 0);
+        e1.setPixels(new byte[] { (byte) 0xff }, 0, 0, 16, 1);
+        expect(e1.getPixel(0, 0) == 1 && e1.getPixel(8, 0) == 0,
+                "setPixels short buffer");
+        byte[] one = new byte[1];
+        e1.getPixelBytes(one, 0, 0, 16, 1);
+        expect((one[0] & 0xff) == 0xff, "getPixelBytes short buffer");
         com.siemens.mp.ui.Image.mirrorImageHorizontally(bitmap);
         com.siemens.mp.ui.Image.mirrorImageVertically(bitmap);
 

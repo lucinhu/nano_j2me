@@ -8,6 +8,8 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/classes/META-INF"
 printf 'siemens-demo-resource\n' > "$WORK/classes/resdemo.txt"
+mkdir -p "$WORK/classes/sub"
+printf 'siemens-demo-nested\n' > "$WORK/classes/sub/demo.txt"
 STUBS="$(python3 "$ROOT/tools/midp_stubs.py" --quiet)"
 javac --release 8 -nowarn -classpath "$STUBS" -d "$WORK/classes" \
     "$ROOT/tests/siemensdemo/SiemensDemo.java" \
@@ -15,5 +17,5 @@ javac --release 8 -nowarn -classpath "$STUBS" -d "$WORK/classes" \
 printf 'Manifest-Version: 1.0\r\nMIDlet-Name: SiemensDemo\r\nMIDlet-1: SiemensDemo, , SiemensDemoMidlet\r\n\r\n' \
     > "$WORK/classes/META-INF/MANIFEST.MF"
 mkdir -p "$(dirname "$OUT")"
-( cd "$WORK/classes" && jar cfm "$OUT" META-INF/MANIFEST.MF *.class resdemo.txt )
+( cd "$WORK/classes" && jar cfm "$OUT" META-INF/MANIFEST.MF *.class resdemo.txt sub/demo.txt )
 echo "wrote $OUT"
