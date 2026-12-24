@@ -15,6 +15,12 @@ import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 import javax.microedition.midlet.MIDlet;
 
+import net.rim.device.api.system.Application;
+import net.rim.device.api.system.GlobalEventListener;
+import net.rim.device.api.system.KeyListener;
+import net.rim.device.api.system.KeypadListener;
+import net.rim.device.api.system.TrackwheelListener;
+
 import com.siemens.mp.color_game.Layer;
 import com.siemens.mp.color_game.LayerManager;
 import com.siemens.mp.color_game.Sprite;
@@ -137,6 +143,23 @@ public class SiemensDemo extends Canvas implements Runnable {
         expect("STARTED".equals(PlayerListener.STARTED), "PlayerListener");
         expect(AudioClip.TYPE_MIDI == 3, "AudioClip.TYPE_MIDI");
         expect(com.siemens.mp.ui.Image.COLOR_BMP_8BIT == 5, "COLOR_BMP_8BIT");
+
+        // BlackBerry/RIM listener types and Application registration.
+        expect(KeypadListener.STATUS_ALT == 1, "RIM STATUS_ALT");
+        expect(KeypadListener.STATUS_TRACKWHEEL == 1073741824,
+                "RIM STATUS_TRACKWHEEL");
+        Application app = Application.getApplication();
+        expect(app != null, "RIM getApplication");
+        RimListener rim = new RimListener();
+        app.addKeyListener(rim);
+        app.addKeyListener(rim, true);
+        app.addTrackwheelListener(rim);
+        app.addGlobalEventListener(rim);
+        app.removeKeyListener(rim);
+        app.removeTrackwheelListener(rim);
+        app.removeGlobalEventListener(rim);
+        app.invokeLater(rim);
+        expect(rim.ran, "RIM invokeLater");
 
         // Misc helpers.
         new NativeMem();
@@ -446,6 +469,29 @@ public class SiemensDemo extends Canvas implements Runnable {
             badActive = true;
         }
         expect(badActive, "DeviceControl bad active");
+    }
+
+    private static final class RimListener
+            implements KeyListener, TrackwheelListener, GlobalEventListener,
+            Runnable {
+        boolean ran;
+
+        public boolean keyChar(char key, int status, int time) { return false; }
+        public boolean keyDown(int keycode, int time) { return false; }
+        public boolean keyRepeat(int keycode, int time) { return false; }
+        public boolean keyStatus(int keycode, int time) { return false; }
+        public boolean keyUp(int keycode, int time) { return false; }
+        public boolean trackwheelClick(int status, int time) { return false; }
+        public boolean trackwheelRoll(int amount, int status, int time) {
+            return false;
+        }
+        public boolean trackwheelUnclick(int status, int time) {
+            return false;
+        }
+        public void eventOccurred(long guid, int data0, int data1,
+                                  Object object0, Object object1) {
+        }
+        public void run() { ran = true; }
     }
 
     public void run() {

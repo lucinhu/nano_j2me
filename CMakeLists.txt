@@ -290,6 +290,7 @@ set(NJ_SOURCES
   src/midp/nj_lib_pim.c
   src/midp/nj_lib_samsung.c
   src/midp/nj_lib_siemens.c
+  src/midp/nj_lib_rim.c
   src/midp/nj_lib_sprint.c
   src/midp/nj_lib_immersion.c
   src/midp/nj_lib_pki.c

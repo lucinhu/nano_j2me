@@ -918,6 +918,13 @@ extern const int nj_lib_siemens_class_count;
 extern const nj_native_entry nj_lib_siemens_table[];
 extern const int nj_lib_siemens_count;
 
+/* Built by nj_lib_rim.c: the BlackBerry/RIM listener types and Application
+ * registration calls used by a few corpus titles. */
+extern const nj_builtin_class nj_lib_rim_classes[];
+extern const int nj_lib_rim_class_count;
+extern const nj_native_entry nj_lib_rim_table[];
+extern const int nj_lib_rim_count;
+
 /* Built by nj_lib_sprint.c: the Sprint PCS `com.sprintpcs.media` and
  * `com.sprintpcs.util` carrier extensions (Pac-Man mobile archive and a
  * handful of retail titles). */
@@ -1055,6 +1062,7 @@ nj_status nj_nokia_late_init(nj_vm *vm);
 /* Sprint PCS interface constants (com.sprintpcs.media.PlayerListener). */
 nj_status nj_sprint_late_init(nj_vm *vm);
 nj_status nj_io_late_init(nj_vm *vm);
+nj_status nj_rim_late_init(nj_vm *vm);
 
 #ifdef __cplusplus
 }

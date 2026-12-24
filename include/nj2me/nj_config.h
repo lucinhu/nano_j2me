@@ -398,9 +398,11 @@
 #  define NJ_MAX_INTERNED 512
 #endif
 
-/* Maximum number of simultaneously resident classes. */
+/* Maximum number of simultaneously resident classes.
+ * 512 filled up on ordinary titles: ~270 system classes plus a ~235-class
+ * JAR leaves no room for the last classes in the archive. */
 #ifndef NJ_MAX_CLASSES
-#  define NJ_MAX_CLASSES 512
+#  define NJ_MAX_CLASSES 1024
 #endif
 
 /* Maximum number of static fields across all classes (single flat block).

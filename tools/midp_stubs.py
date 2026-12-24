@@ -2322,6 +2322,63 @@ CLASSES = {
             "public void deleteCategory(String) throws java.io.IOException, LandmarkException",
         ],
     },
+    # ---- BlackBerry/RIM compatibility (net.rim.device.api.system) ----
+    "net/rim/device/api/system/KeypadListener": {
+        "interface": True,
+        "constants": {
+            "STATUS_ALT": "1",
+            "STATUS_SHIFT": "2",
+            "STATUS_CAPS_LOCK": "4",
+            "STATUS_KEY_HELD_WHILE_ROLLING": "8",
+            "STATUS_ALT_LOCK": "16",
+            "STATUS_SHIFT_LEFT": "32",
+            "STATUS_SHIFT_RIGHT": "64",
+            "STATUS_NOT_FROM_KEYPAD": "32768",
+            "STATUS_TRACKWHEEL": "1073741824",
+            "STATUS_FOUR_WAY": "536870912",
+        },
+    },
+    "net/rim/device/api/system/KeyListener": {
+        "interface": True,
+        "extends": "net.rim.device.api.system.KeypadListener",
+        "methods": [
+            "boolean keyChar(char, int, int)",
+            "boolean keyDown(int, int)",
+            "boolean keyRepeat(int, int)",
+            "boolean keyStatus(int, int)",
+            "boolean keyUp(int, int)",
+        ],
+    },
+    "net/rim/device/api/system/TrackwheelListener": {
+        "interface": True,
+        "extends": "net.rim.device.api.system.KeypadListener",
+        "methods": [
+            "boolean trackwheelClick(int, int)",
+            "boolean trackwheelRoll(int, int, int)",
+            "boolean trackwheelUnclick(int, int)",
+        ],
+    },
+    "net/rim/device/api/system/GlobalEventListener": {
+        "interface": True,
+        "methods": [
+            "void eventOccurred(long, int, int, Object, Object)",
+        ],
+    },
+    "net/rim/device/api/system/Application": {
+        "methods": [
+            "public static Application getApplication()",
+            "public void addKeyListener(KeyListener)",
+            "public void addKeyListener(KeyListener, boolean)",
+            "public void removeKeyListener(KeyListener)",
+            "public void addTrackwheelListener(TrackwheelListener)",
+            "public void removeTrackwheelListener(TrackwheelListener)",
+            "public void addGlobalEventListener(GlobalEventListener)",
+            "public void removeGlobalEventListener(GlobalEventListener)",
+            "public void invokeLater(Runnable)",
+            "public int invokeLater(Runnable, long, boolean)",
+            "public void invokeAndWait(Runnable)",
+        ],
+    },
 }
 
 RETURNING = {
