@@ -213,6 +213,12 @@ in-game panel's **手柄映射** row points each face button, shoulder, trigger,
 Start/Select and extra button at any phone key; the D-pad and left stick keep
 the four directions, and an unmapped button is deliberately ignored.
 
+In the standard Android app, open **≡ → 画面 → 屏幕方向** during play.
+The default follows the game's aspect ratio. You can follow the system rotation
+setting or lock either landscape or portrait in either direction. The choice
+takes effect immediately and is saved per game. The game keeps its original
+canvas size and the on-screen controls rotate with the window.
+
 Some titles check which handset they are on. A built-in profile answers as a
 real phone, identity properties included:
 

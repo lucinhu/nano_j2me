@@ -120,6 +120,22 @@ public final class PadConfigTest {
                  PadConfig.defaults().blob(),
                  PadConfig.byId(PadConfig.PRESET_CLASSIC).blob());
 
+        Check.section("rotating an unsaved pad keeps keycaps square");
+        PadConfig factory = PadConfig.defaults().copy();
+        factory.fitDefault(1280, 720);
+        Check.eq("fit the new window", factory.blob(), PadConfig.classic(1280, 720).blob());
+        PadConfig.Key digit = factory.keys.get(0);
+        Check.isTrue("square digit", close(digit.w * 1280, digit.h * 720));
+        PadConfig saved = PadConfig.parse(factory.blob());
+        String arrangement = saved.blob();
+        saved.fitDefault(720, 1280);
+        Check.eq("saved geometry survives rotation", saved.blob(), arrangement);
+        factory.fitDefault(720, 1280);
+        Check.eq("return to portrait", factory.blob(), PadConfig.classic(720, 1280).blob());
+        factory.applyPreset(PadConfig.blank());
+        factory.fitDefault(1280, 720);
+        Check.eq("explicit blank stays blank", factory.keys.size(), 0);
+
         Check.section("the topmost key is the one a touch lands on");
         PadConfig c = PadConfig.blank();
         c.keys.add(new PadConfig.Key(19, 0.10f, 0.10f, 0.40f, 0.40f));

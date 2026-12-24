@@ -319,6 +319,7 @@ typedef struct android_state {
 #endif
 #if !NJ_ANDROID_LEGACY
     ANativeWindow *window;
+    int present_changed;      /* consume surface / size changes on the render thread */
 #else
     jmethodID blit_mid;            /* GameActivity.blitFrame([SII)V */
     jshortArray frame_pixels;      /* global ref, run thread writes, JNI frees */
@@ -853,12 +854,12 @@ static int android_display_init(void *ud, int *w, int *h, int *stride, void **px
      * whatever the Surface happens to be.
      */
 #if !NJ_ANDROID_LEGACY
-    if (s->window) {
+    pthread_mutex_lock(&s->lock);
+    if (s->window && (s->win_w <= 0 || s->win_h <= 0)) {
         s->win_w = ANativeWindow_getWidth(s->window);
         s->win_h = ANativeWindow_getHeight(s->window);
-        ANativeWindow_setBuffersGeometry(s->window, s->win_w, s->win_h,
-                                         WINDOW_FORMAT_RGBA_8888);
     }
+    pthread_mutex_unlock(&s->lock);
 #endif
     if (s->width <= 0) {
         s->width = NJ_SCREEN_WIDTH;
@@ -1584,7 +1585,12 @@ static void android_publish_view(android_state *s, const android_viewport *v,
                                  int bw, int bh, int density)
 {
     pthread_mutex_lock(&s->lock);
-    s->win_w = bw; s->win_h = bh;
+    /* A frame begun before surfaceChanged must not restore stale input
+     * coordinates or overwrite the UI thread's new window dimensions. */
+    if (s->present_changed) {
+        pthread_mutex_unlock(&s->lock);
+        return;
+    }
     s->view_density = density;
     s->view_scale = v->scale;
     s->view_off_x = (float)v->x; s->view_off_y = (float)v->y;
@@ -1657,6 +1663,8 @@ static int android_gl_present_frame(android_state *s, ANativeWindow *win,
 }
 #endif
 
+static int android_native_present_wanted(const nj_port *port);
+
 static void android_present_frame(void *ud, const nj_surface *frame)
 {
     android_state *s = AS(ud);
@@ -1665,6 +1673,7 @@ static void android_present_frame(void *ud, const nj_surface *frame)
     ANativeWindow_Buffer buf;
     nj_surface logical = android_screen_surface(s);
     int density = 1;
+    int present_changed, win_w, win_h;
 #if NJ_ANDROID_GLES2
     android_gl_settings gl;
     int window_changed;
@@ -1702,6 +1711,10 @@ static void android_present_frame(void *ud, const nj_surface *frame)
      */
     pthread_mutex_lock(&s->lock);
     win = s->window;
+    win_w = s->win_w;
+    win_h = s->win_h;
+    present_changed = s->present_changed;
+    s->present_changed = 0;
 #if NJ_ANDROID_GLES2
     gl = s->gl_present;
     window_changed = s->gl_window_changed;
@@ -1723,6 +1736,18 @@ static void android_present_frame(void *ud, const nj_surface *frame)
         s->gl_present_logged = 0;
     }
 #endif
+    /* Surface callbacks run on the UI thread. Recreate the swapchain here,
+     * between frames, so a resize cannot destroy an acquired image or race
+     * a queue submission. A 1x run leaves the window to GL or software. */
+    if (present_changed && s->port && s->port->hd_present_attach) {
+        nj_port *port = s->port;
+        if (win && !s->quit && win_w > 0 && win_h > 0 &&
+            android_native_present_wanted(port)) {
+            port->hd_present_attach(port->hd_present_ud, win, win_w, win_h);
+        } else if (port->hd_present_detach) {
+            port->hd_present_detach(port->hd_present_ud);
+        }
+    }
     if (!win || s->quit) {
         if (win) {
             ANativeWindow_release(win);
@@ -1750,12 +1775,12 @@ static void android_present_frame(void *ud, const nj_surface *frame)
          * whole-screen fit. */
         android_viewport v;
         if (!s->det_done) android_detect(s);
-        if (android_fit_view(s, s->win_w, s->win_h, 0, &v)) {
-            android_publish_view(s, &v, s->win_w, s->win_h, density);
+        if (android_fit_view(s, win_w, win_h, 0, &v)) {
+            android_publish_view(s, &v, win_w, win_h, density);
             if (s->port->hd_present_view &&
                 v.sx == 0 && v.sy == 0 && v.sw == s->width && v.sh == s->height) {
                 s->port->hd_present_view(s->port->hd_present_ud, v.x, v.y, v.w, v.h,
-                                         s->win_w, s->win_h);
+                                         win_w, win_h);
             }
         }
         if (s->port->hd_present_frame(s->port->hd_present_ud, frame)) {
@@ -5733,6 +5758,8 @@ void nj_port_android_set_window(nj_port *port, void *native_window)
 #if NJ_ANDROID_GLES2
     s->gl_window_changed = 1;
 #endif
+    s->present_changed = 1;
+    s->view_limits_valid = 0;
     s->window = (ANativeWindow *)native_window;
     if (s->window) {
         ANativeWindow_acquire(s->window);
@@ -5758,21 +5785,6 @@ void nj_port_android_set_window(nj_port *port, void *native_window)
      * that is presenting right now holds its own. */
     if (old) {
         ANativeWindow_release(old);
-    }
-    /* Keep a native present path (Vulkan swapchain) in step with the window.
-     * A backend without one ignores these hooks. */
-    if (port->hd_present_attach && android_native_present_wanted(port)) {
-        if (s->window && s->win_w > 0 && s->win_h > 0) {
-            if (!port->hd_present_attach(port->hd_present_ud, s->window, s->win_w, s->win_h) &&
-                port->hd_present_detach)
-                port->hd_present_detach(port->hd_present_ud);
-        } else if (port->hd_present_detach) {
-            port->hd_present_detach(port->hd_present_ud);
-        }
-    } else if (port->hd_present_detach) {
-        /* A 1x run presents in software; a swapchain here would only take the
-         * buffer queue away from that path. */
-        port->hd_present_detach(port->hd_present_ud);
     }
 #endif
 }
@@ -5802,6 +5814,12 @@ void nj_port_android_set_window_size(nj_port *port, int width, int height)
     }
     s = AS(port->ud);
     pthread_mutex_lock(&s->lock);
+#if !NJ_ANDROID_LEGACY
+    if (s->win_w != width || s->win_h != height) {
+        s->present_changed = 1;
+        s->view_limits_valid = 0;
+    }
+#endif
     s->win_w = width;
     s->win_h = height;
 #if !NJ_ANDROID_LEGACY
@@ -6241,18 +6259,6 @@ static void *android_main_thread(void *arg)
             /* 1x frames are handed to the software present path, which locks the
              * window; a swapchain would make every one of those locks fail. */
             android_log(NULL, 1, "vulkan: present path off: 1x frames present in software");
-        } else if (ready && s && s->port && s->port->hd_present_attach) {
-            ANativeWindow *win = NULL;
-            pthread_mutex_lock(&s->lock);
-            win = s->window;
-            if (win)
-                ANativeWindow_acquire(win);
-            pthread_mutex_unlock(&s->lock);
-            if (win) {
-                (void)s->port->hd_present_attach(s->port->hd_present_ud, win, s->win_w,
-                                                 s->win_h);
-                ANativeWindow_release(win);
-            }
         }
     }
 #endif

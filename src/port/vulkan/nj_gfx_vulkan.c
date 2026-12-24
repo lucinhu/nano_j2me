@@ -1370,6 +1370,10 @@ static void present_release_swapchain(nj_vk_renderer *r) {
 #if defined(__ANDROID__)
     if (!r)
         return;
+    /* The render fence covers the draw, but presentation can still be queued
+     * when Android rotates or replaces the surface. */
+    if (r->present_swapchain != VK_NULL_HANDLE)
+        vkQueueWaitIdle(r->queue);
     present_post_cleanup(r);
     if (r->present_swapchain != VK_NULL_HANDLE && r->present_destroy_swapchain)
         r->present_destroy_swapchain(r->dev, r->present_swapchain, NULL);
@@ -1411,6 +1415,11 @@ static int present_build_swapchain(nj_vk_renderer *r, int width, int height) {
         !r->present_get_images || !r->present_acquire || !r->present_queue)
         return 0;
     if (r->present_surface_caps(r->gpu, r->present_surface, &caps) != VK_SUCCESS)
+        return 0;
+    /* Both the post pass and the blit draw in Android window coordinates.
+     * Neither pre-rotates the image. Let the compositor apply the display
+     * transform, or fall back to the existing non-Vulkan presentation path. */
+    if (!(caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
         return 0;
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
         return 0;
@@ -1486,7 +1495,7 @@ static int present_build_swapchain(nj_vk_renderer *r, int width, int height) {
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    info.preTransform = caps.currentTransform;
+    info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     info.presentMode = (VkPresentModeKHR)mode;
     info.clipped = VK_TRUE;
@@ -1833,10 +1842,12 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     if (r->present_stats) { t_import = vk_prof_now() - now; now = vk_prof_now(); }
     rc = r->present_acquire(r->dev, r->present_swapchain, UINT64_MAX, r->present_semaphore,
                             VK_NULL_HANDLE, &index);
-    if (rc != VK_SUCCESS) {
+    /* A compositor rotation can report SUBOPTIMAL on every frame. The
+     * acquired image is valid and its semaphore still needs to be consumed. */
+    if (rc != VK_SUCCESS && rc != VK_SUBOPTIMAL_KHR) {
         if (r->present_attempts <= 8)
             VK_LOG("vulkan: present acquire failed (%d)", (int)rc);
-        if (rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR)
+        if (rc == VK_ERROR_OUT_OF_DATE_KHR)
             r->present_ready = 0;
         return 0;
     }
@@ -1868,6 +1879,8 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     present.pSwapchains = &r->present_swapchain;
     present.pImageIndices = &index;
     rc = r->present_queue(r->queue, &present);
+    if (rc == VK_SUBOPTIMAL_KHR)
+        rc = VK_SUCCESS; /* Presented successfully with compositor assistance. */
     if (rc != VK_SUCCESS && r->present_attempts <= 8)
         VK_LOG("vulkan: present queue failed (%d)", (int)rc);
     if (rc == VK_SUCCESS && r->present_attempts <= 8)
@@ -1890,7 +1903,7 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
         }
     }
     if (rc != VK_SUCCESS) {
-        if (rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR)
+        if (rc == VK_ERROR_OUT_OF_DATE_KHR)
             r->present_ready = 0;
         return 0;
     }

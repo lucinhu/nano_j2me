@@ -134,6 +134,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
     private String jarName = "";   /* file name: the JarStore key */
     private String jarTitle = "";
     private String statePath;      /* the snapshot to restore, or null */
+    private ScreenOrientation orientation = ScreenOrientation.GAME;
     private int screenW = JarStore.DEF_W;
     private int screenH = JarStore.DEF_H;
     private int heapMB = JarStore.DEF_HEAP_MB;
@@ -513,11 +514,9 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         vibrator = (Vibrator) getApplicationContext()
                 .getSystemService(Context.VIBRATOR_SERVICE);
 
-        /* A 320x240 game wants the phone on its side; a 240x320 one does not.
-         * Reading it off the screen size beats guessing from the jar name. */
-        setRequestedOrientation(screenW > screenH
-                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        JarStore.Entry se = JarStore.byName(this, jarName);
+        if (se != null) orientation = se.orientation;
+        setRequestedOrientation(orientation.requestFor(screenW, screenH));
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyFullscreen();
@@ -528,7 +527,6 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         if (inputManager != null) {
             inputManager.registerInputDeviceListener(inputDeviceListener, ui);
         }
-        JarStore.Entry se = JarStore.byName(this, jarName);
         if (se != null && se.speed > 0) {
             speed = se.speed;
         }
@@ -614,6 +612,15 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 return in;
             }
         });
+        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                  int ol, int ot, int or, int ob) {
+                if (r - l == or - ol && b - t == ob - ot) return;
+                // Android can resize the same SurfaceView without pausing the game.
+                positionHandle();
+                if (!viewDirty && autoLayoutIfFresh()) applyView();
+            }
+        });
         root.requestApplyInsets();
         positionHandle();
     }
@@ -693,15 +700,14 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
      *
      * <p>Only the first: as soon as the player has a picture setting of their
      * own - moved it, zoomed it, or saved anything from the editor - that is
-     * what runs, and this makes no difference at all.  The result is not
-     * written to the sidecar on purpose: it is a property of this window and
-     * this pad, and the next launch works it out again.
+     * what runs. Until then, recalculate the fit whenever the window changes.
+     * The editor can preview these values without marking them as user-set.
      */
-    private void autoLayoutIfFresh() {
+    private boolean autoLayoutIfFresh() {
         JarStore.Entry e = (jarName != null && jarName.length() > 0)
                 ? JarStore.byName(this, jarName) : null;
         if (e != null && e.viewSet) {
-            return;
+            return false;
         }
         int w = windowW();
         int h = windowH();
@@ -710,7 +716,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 (w - insetR) / (float) w, (h - insetB) / (float) h,
                 padConfig.keys);
         if (fit == null) {
-            return;
+            return false;
         }
         viewMode = fit.mode;
         viewZoom = fit.zoom;
@@ -733,6 +739,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             Log.i(TAG, "picture: " + fit.scale + "x in the pad-free band ("
                     + Math.round(fit.panX) + "," + Math.round(fit.panY) + ")");
         }
+        return true;
     }
 
     @Override
@@ -1663,6 +1670,21 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         LinearLayout quit = Md3.dangerRow(this, Md3.IC_POWER, "退出游戏", null);
 
         box.addView(Md3.header(this, "画面"));
+        box.addView(new Md3.Setting(this, "屏幕方向", ScreenOrientation.labels(),
+                orientation.ordinal(), new Md3.Pick() {
+            @Override public void set(int index) {
+                ScreenOrientation next = ScreenOrientation.values()[index];
+                if (orientation == next) return;
+                orientation = next;
+                JarStore.Entry entry = JarStore.byName(GameActivity.this, jarName);
+                if (entry != null) {
+                    entry.orientation = next;
+                    JarStore.write(GameActivity.this, entry);
+                }
+                setRequestedOrientation(next.requestFor(screenW, screenH));
+            }
+        }));
+        box.addView(Md3.divider(this));
         box.addView(adjust, Md3.gap(this, 12));
         box.addView(Md3.divider(this));
         box.addView(new Md3.Setting(this, "状态信息", DisplayControls.OFF_ON,

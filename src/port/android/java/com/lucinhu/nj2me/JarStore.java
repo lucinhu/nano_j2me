@@ -84,6 +84,7 @@ final class JarStore {
         boolean titleSet;
         int w = DEF_W;
         int h = DEF_H;
+        ScreenOrientation orientation = ScreenOrientation.GAME;
         int heapMB = DEF_HEAP_MB;
         /** Game speed in percent of real time: 100 is real time. */
         int speed = 100;
@@ -305,6 +306,8 @@ final class JarStore {
                         e.w = parseInt(v, DEF_W);
                     } else if (k.equals("h")) {
                         e.h = parseInt(v, DEF_H);
+                    } else if (k.equals("orientation")) {
+                        e.orientation = ScreenOrientation.parse(v);
                     } else if (k.equals("heap")) {
                         if (v.equalsIgnoreCase("auto")) {
                             savedHeap = 0;
@@ -365,6 +368,7 @@ final class JarStore {
              * stale one. */
             String text = (e.titleSet ? "title=" + e.title + "\ntitleset=1\n" : "")
                         + "w=" + e.w + "\nh=" + e.h
+                        + "\norientation=" + e.orientation.key
                         + "\nheap=" + e.heapMB
                         + (e.heapMB > 0 ? "\nheapset=1" : "")
                         + "\nview=" + e.viewMode

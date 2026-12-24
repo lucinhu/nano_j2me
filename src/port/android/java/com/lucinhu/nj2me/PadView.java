@@ -137,6 +137,7 @@ class PadView extends View {
     void setConfig(PadConfig cfg) {
         this.cfg = cfg;
         padPress.setConfig(cfg);
+        if (!editing) cfg.fitDefault(getWidth(), getHeight());
         applySafeArea();
         invalidate();
     }
@@ -173,6 +174,9 @@ class PadView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
+        releaseAllKeys();
+        // The editor owns its working copy after the initial layout.
+        if (!editing || oldW <= 0 || oldH <= 0) cfg.fitDefault(w, h);
         applySafeArea();
     }
 

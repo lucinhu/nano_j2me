@@ -131,6 +131,7 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
             viewPanY = entry.panY;
             detW = entry.detW;
             detH = entry.detH;
+            setRequestedOrientation(entry.orientation.requestFor(screenW, screenH));
         }
         work = PadConfig.forGame(this, jarName).copy();
         Ui.edgeToEdge(getWindow());
@@ -289,7 +290,7 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
         bar.addView(button("重置", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                work.replaceWith(PadConfig.defaults());
+                work.replaceWith(PadConfig.defaults(pad.getWidth(), pad.getHeight()));
                 refresh();
             }
         }));

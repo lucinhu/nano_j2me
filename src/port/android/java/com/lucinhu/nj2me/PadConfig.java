@@ -75,6 +75,8 @@ final class PadConfig {
      * player could see.
      */
     int preset = PRESET_CLASSIC;
+    // Only the unsaved factory pad can be regenerated when the window rotates.
+    private boolean fitToWindow;
 
     static final float GRID_STEP = 0.01f;
 
@@ -344,7 +346,15 @@ final class PadConfig {
      * one) still wins, so nobody's own pad is taken away by the change.
      */
     static PadConfig defaults() {
-        return defaults(1080, 1920);
+        PadConfig p = defaults(1080, 1920);
+        p.fitToWindow = true;
+        return p;
+    }
+
+    void fitDefault(int width, int height) {
+        if (!fitToWindow || width <= 0 || height <= 0) return;
+        keys.clear();
+        keys.addAll(defaults(width, height).keys);
     }
 
     static PadConfig defaults(int winW, int winH) {
@@ -669,6 +679,7 @@ final class PadConfig {
             keys.add(presetCfg.keys.get(i).copy());
         }
         preset = presetCfg.preset;
+        fitToWindow = false;
     }
 
     static PadConfig load(Context ctx) {
@@ -946,6 +957,7 @@ final class PadConfig {
         p.snap = snap;
         p.haptics = haptics;
         p.preset = preset;
+        p.fitToWindow = fitToWindow;
         p.menuX = menuX;
         p.menuY = menuY;
         p.menuVisible = menuVisible;
@@ -962,6 +974,7 @@ final class PadConfig {
         snap = other.snap;
         haptics = other.haptics;
         preset = other.preset;
+        fitToWindow = other.fitToWindow;
         menuX = other.menuX;
         menuY = other.menuY;
         menuVisible = other.menuVisible;
