@@ -163,6 +163,77 @@ static void test_reaping(nj_vm *vm)
     }
 }
 
+/* A libretro-style clock stands still until the frontend runs again.
+ * Model a runnable callback parked on its C stack between Java quanta. */
+static nj_u4 ticks;
+static int idles, sleeps;
+static nj_u4 clock_ms(void *ud) { (void)ud; return ticks; }
+static void idle(void *ud) { (void)ud; idles++; }
+static void sleep_ms(void *ud, nj_u4 ms)
+{
+    (void)ud;
+    sleeps++;
+    ticks += ms;
+}
+
+static void test_parked_clock(void)
+{
+    nj_port port;
+    nj_vm *vm;
+    nj_thread *owner, *worker;
+    int i;
+    memset(&port, 0, sizeof(port));
+    CHECK(nj_port_headless(&port) == NJ_OK);
+    port.millis = clock_ms;
+    port.sleep_ms = sleep_ms;
+    port.idle = idle;
+    vm = nj_vm_create(&port, 2u * 1024u * 1024u);
+    CHECK(vm != NULL);
+    if (!vm) { nj_port_shutdown(&port); return; }
+    vm->running = 1;
+    owner = nj_thread_main(vm);
+    owner->in_c_call = 1;
+    vm->in_call_pump = 1;
+
+    for (i = 0; i < 32; ++i) CHECK(nj_scheduler_step(vm) == NJ_OK);
+    CHECK(idles == 0 && sleeps == 0);
+    for (; i < 1024 && !idles; ++i) CHECK(nj_scheduler_step(vm) == NJ_OK);
+    CHECK(idles == 1); /* even a spinning callback eventually yields */
+
+    /* A clock that advances on its own needs no forced port wait. */
+    for (i = 0; i < 512; ++i) {
+        ticks++;
+        CHECK(nj_scheduler_step(vm) == NJ_OK);
+    }
+    CHECK(idles == 1);
+    nj_vm_set_deterministic(vm, 1);
+    CHECK(nj_scheduler_step(vm) == NJ_OK && idles == 2);
+    nj_vm_set_deterministic(vm, 0);
+
+    worker = nj_thread_create(vm, NULL, 0);
+    CHECK(worker != NULL);
+    if (worker) {
+        worker->in_c_call = 1;
+        (void)nj_thread_sleep(vm, worker, 8);
+        ticks++;
+        for (i = 0; i < 32; ++i) CHECK(nj_scheduler_step(vm) == NJ_OK);
+        CHECK(sleeps == 0 && worker->state == NJ_THREAD_SLEEPING);
+        for (; i < 1024 && worker->state == NJ_THREAD_SLEEPING; ++i)
+            CHECK(nj_scheduler_step(vm) == NJ_OK);
+        CHECK(worker->state == NJ_THREAD_RUNNING && sleeps == 2);
+        /* A genuinely blocked caller still waits on the first pass. */
+        (void)nj_thread_sleep(vm, worker, 12);
+        (void)nj_thread_sleep(vm, owner, 10);
+        i = sleeps;
+        CHECK(nj_scheduler_step(vm) == NJ_OK && sleeps == i + 1);
+        owner->state = NJ_THREAD_RUNNING;
+        nj_vm_set_deterministic(vm, 1);
+        CHECK(nj_scheduler_step(vm) == NJ_OK && sleeps == i + 2);
+    }
+    nj_vm_destroy(vm);
+    nj_port_shutdown(&port);
+}
+
 int main(void)
 {
     nj_port port;
@@ -171,6 +242,7 @@ int main(void)
     nj_thread *main_thread;
     nj_field *ran;
     int rounds;
+    test_parked_clock();
     memset(&port, 0, sizeof(port));
     CHECK(nj_port_headless(&port) == NJ_OK);
     vm = nj_vm_create(&port, 2u * 1024u * 1024u);

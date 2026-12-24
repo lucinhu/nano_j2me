@@ -974,6 +974,27 @@ int nj_vm_monitor_notify(nj_vm *vm, nj_ref obj, int all)
 /* ------------------------------------------------------------------ */
 /* Scheduler                                                           */
 /* ------------------------------------------------------------------ */
+/*
+ * A callback parked by vm_invoke() can continue on return from the pump.
+ * Both idle and sleep can cost a whole frontend frame on a virtual clock.
+ * Let useful work continue, still polling the other threads every quantum.
+ * If the callback is spinning on a sleeper, a bounded burst must eventually
+ * give that clock a chance to advance (明星制造梦工厂_11048). At the default
+ * quantum this permits about five million bytecodes per stalled tick.
+ * Keep deterministic pacing unchanged.
+ */
+static int pump_should_wait(nj_vm *vm, nj_s8 now)
+{
+    if (!vm->in_call_pump || vm->deterministic) return 1;
+    if (now != vm->pump_clock_ms) {
+        vm->pump_clock_ms = now;
+        vm->pump_quanta = 0u;
+    }
+    if (++vm->pump_quanta < 256u) return 0;
+    vm->pump_quanta = 0u;
+    return 1;
+}
+
 static nj_status scheduler_step(nj_vm *vm, int *out_real_work)
 {
     nj_u2 i;
@@ -1180,26 +1201,16 @@ static nj_status scheduler_step(nj_vm *vm, int *out_real_work)
         return NJ_ERR_HALT;
     }
     if (!ran) {
-        if (parked_ready && !have_earliest) {
-            /*
-             * The only thread that could move is parked inside its own C
-             * call; the pump resumes it as soon as this pass returns.  Idle
-             * instead of sleeping for a deadline (there may be none) and
-             * instead of declaring a deadlock.
-             */
-            port_idle(vm);
-        } else if (parked_ready) {
-            /*
-             * A thread parked in its C call resumes by itself, but a Java
-             * thread asleep on the clock only wakes when time moves, and
-             * port_idle() does not move it.  A paint() that spins waiting for
-             * its loader thread's sleep (明星制造梦工厂_11048) therefore never
-             * saw it wake.  Advance the clock a little; the cap keeps the
-             * parked pump from being held back noticeably.
-             */
-            nj_s8 delta = earliest - now;
-            if (delta > 0) {
-                port_sleep(vm, (nj_u4)(delta > 5 ? 5 : delta));
+        if (parked_ready) {
+            if (!pump_should_wait(vm, now)) return NJ_OK;
+            if (have_earliest) {
+                /* idle alone need not move a virtual clock. */
+                nj_s8 delta = earliest - now;
+                if (delta > 0) {
+                    port_sleep(vm, (nj_u4)(delta > 5 ? 5 : delta));
+                }
+            } else {
+                port_idle(vm);
             }
         } else if (have_earliest) {
             nj_s8 delta = earliest - now;

@@ -805,6 +805,10 @@ struct nj_vm {
      */
     int         boundary_save;
 
+    /* Host pacing only. Never part of a Java snapshot. */
+    nj_s8       pump_clock_ms;
+    nj_u2       pump_quanta;
+
     /* seeded identity hash */
     nj_u4      hash_seed;
 
