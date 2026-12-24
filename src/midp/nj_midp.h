@@ -318,6 +318,14 @@ nj_ref nj_midp_image_graphics(nj_vm *vm, nj_ref image);
 /* 1 when `o` is a Canvas or a subclass of it (GameCanvas included). */
 int nj_midp_is_canvas(nj_vm *vm, nj_ref o);
 
+/* Input and the frame runner must agree on when to resume implicit paints.
+ * At saturation even a previously observed 255-frame gap has expired. */
+static inline int nj_midp_recent_paint(const nj_vm *vm)
+{
+    return vm->app_painted && vm->app_paint_idle != 255u &&
+           vm->app_paint_idle <= vm->app_paint_period;
+}
+
 /* Request a repaint of the current Displayable on the next frame. */
 void nj_midp_repaint(nj_vm *vm);
 

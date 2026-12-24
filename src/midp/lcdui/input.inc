@@ -589,6 +589,16 @@ NJFN(d_getKeyChar)
 static int nj_midp_key_char_inner(nj_vm *vm, int key, int down, nj_u4 ch);
 static int nj_midp_pointer_inner(nj_vm *vm, int x, int y, int kind);
 
+/* A synchronous Canvas may transfer and clear a latched key in paint().
+ * An extra paint here would consume it before the game loop's own paint.
+ * Never clear a repaint requested by the callback itself. */
+static int app_paints_itself(nj_vm *vm, nj_ref d)
+{
+    if ((vm->app_painted & 2u) && isa(vm, d, NJ_C_GAMECANVAS)) return 1;
+    return (vm->app_painted & 1u) && nj_midp_recent_paint(vm) &&
+           isa(vm, d, NJ_C_CANVAS);
+}
+
 int nj_midp_key_char(nj_vm *vm, int key, int down, nj_u4 ch)
 {
     int r;
@@ -787,10 +797,7 @@ static int nj_midp_key_char_inner(nj_vm *vm, int key, int down, nj_u4 ch)
     if (vm->exception) {
         return consumed;
     }
-    /* A self-flushing GameCanvas publishes after its input-driven rendering
-     * is complete. Do not turn input delivery into an implicit buffer copy;
-     * a repaint explicitly queued by the callback remains pending. */
-    if (consumed && !((vm->app_painted & 2u) && isa(vm, d, NJ_C_GAMECANVAS))) {
+    if (consumed && !app_paints_itself(vm, d)) {
         nj_midp_repaint(vm);
     }
     return consumed;
@@ -829,9 +836,7 @@ int nj_midp_key_repeat(nj_vm *vm, int key)
                     (void)canvas_visible(vm, d);
                     (void)canvas_call(vm, d, "keyRepeated", 1, a);
                 }
-                if (!vm->exception &&
-                    !((vm->app_painted & 2u) &&
-                      isa(vm, d, NJ_C_GAMECANVAS))) {
+                if (!vm->exception && !app_paints_itself(vm, d)) {
                     nj_midp_repaint(vm);
                 }
             }
@@ -916,7 +921,7 @@ static int nj_midp_pointer_inner(nj_vm *vm, int x, int y, int kind)
             fput(vm, d, NJ_C_CANVAS, F_C_PRESSED, D_BOOL,
                  (kind == NJ_POINTER_DOWN) ? 1 : 0);
         }
-        if (!((vm->app_painted & 2u) && isa(vm, d, NJ_C_GAMECANVAS)))
+        if (!app_paints_itself(vm, d))
             nj_midp_repaint(vm);
         return 1;
     }

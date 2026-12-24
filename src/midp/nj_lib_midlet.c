@@ -773,9 +773,8 @@ nj_status nj_midp_frame(nj_vm *vm)
           (!vm->painted_in_frame ||
            vm->repaint_pending != NJ_MIDP_REPAINT_COALESCED ||
            serially_pending > 0)) ||
-         (!vm->painted_in_frame &&
-          (!vm->app_painted || vm->app_paint_idle > vm->app_paint_period ||
-           vm->app_paint_idle == 255u) && !gamecanvas_owns_frame(vm)))) {
+         (!vm->painted_in_frame && !nj_midp_recent_paint(vm) &&
+          !gamecanvas_owns_frame(vm)))) {
         (void)nj_midp_paint(vm);
     }
     /*
