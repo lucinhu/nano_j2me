@@ -42,17 +42,17 @@
 /* A minute of music.  Beyond that a title is looping, and the loop is better
  * served by the Player's own repeat than by a longer buffer. */
 
-/* Sixteen notes at once is more than any of these titles asks for; a cap is
- * what keeps the per-sample loop bounded. */
 /*
  * Thirty-two voices, not the twelve this started with: measured over the 1445
  * .mid files inside tests/games/, the median file peaks at nine notes at once
  * but 29.8% of them pass twelve, 11.8% pass sixteen and 1.6% pass twenty-four,
- * so twelve voices made nearly a third of the corpus drop notes it wrote.  An
- * inactive voice costs a compare in the mix loop, so the ceiling is nearly
- * free; the four files that pass forty-eight still steal.
+ * so twelve voices made nearly a third of the corpus drop notes it wrote.
+ * The compact mixer uses one bit per voice and visits them in slot order.
  */
 #define NJ_MIDI_VOICES 32
+#if NJ_MIDI_VOICES > 32
+#  error "Widen the compact mixer voice mask"
+#endif
 
 /*
  * Vibrato: CC1 is how deep, and 5 Hz is the rate a phone synth wobbled at.
@@ -1696,6 +1696,21 @@ static void mid_gm_block(nj_midi_stream *s, nj_u4 frame)
 }
 #endif
 
+/* Called only for a nonzero mask. */
+static nj_u4 mid_first_voice(nj_u4 bits)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return (nj_u4)__builtin_ctzl(bits);
+#else
+    nj_u4 v = 0u;
+    while ((bits & 1u) == 0u) {
+        bits >>= 1;
+        v++;
+    }
+    return v;
+#endif
+}
+
 /*
  * Render up to `want` frames into `out` (interleaved when the song pans) and
  * return how many were written.  Zero means the song is over.
@@ -1705,6 +1720,7 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
     nj_u4 i;
     nj_u4 n;
     nj_u4 v;
+    nj_u4 playing = 0u;
 
     if (s == NULL || out == NULL) {
         return 0u;
@@ -1719,6 +1735,7 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
                 }
             }
         }
+        nj_u4 previous_ctl = s->cev, previous_note = s->ev;
         nj_s4 mixL = 0;
         nj_s4 mixR = 0;
         nj_s4 bus = 0;
@@ -2019,18 +2036,28 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
             s->ev++;
         }
 
-
-        for (v = 0u; v < NJ_MIDI_VOICES; v++) {
-            nj_s4 amp = s->voices[v].amp;
+        /* Rebuild on entry (including seeks and live controls) and after
+         * events that can reassign or release slots. Dropping a finished
+         * voice from the mix must not shorten its allocation guard. */
+        if (n == 0u || previous_ctl != s->cev || previous_note != s->ev) {
+            playing = 0u;
+            for (v = 0u; v < NJ_MIDI_VOICES; v++) {
+                if (s->voices[v].active) {
+                    playing |= (nj_u4)1u << v;
+                }
+            }
+        }
+        for (nj_u4 bits = playing; bits != 0u; bits &= bits - 1u) {
+            nj_s4 amp;
             nj_u4 age;
 
-            if (!s->voices[v].active) {
-                continue;
-            }
+            v = mid_first_voice(bits);
+            amp = s->voices[v].amp;
             if (i < s->voices[v].start) {
                 continue;
             }
             if (s->voices[v].end != 0u && i >= s->voices[v].end) {
+                playing &= ~((nj_u4)1u << v);
                 continue;
             }
             if (s->voices[v].pitch_left != 0u) {
@@ -2045,14 +2072,19 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
                 /* A struck note loses amplitude as its decay runs out,
                  * whether or not the file ever sends a note off, but only
                  * down to the level its family sustains at. */
+                nj_u8 decay;
+
                 s->voices[v].decay_left--;
-                s->voices[v].amp = (nj_s4)((nj_u8)s->voices[v].amp0
-                    * (nj_u8)s->voices[v].decay_left
-                    / (nj_u8)s->voices[v].decay_span);
+                decay = (nj_u8)s->voices[v].amp0 * s->voices[v].decay_left;
+                /* Avoid a 64-bit divide on 32-bit targets when the product fits. */
+                s->voices[v].amp = (nj_s4)(decay <= UINT32_MAX
+                    ? (nj_u4)decay / s->voices[v].decay_span
+                    : decay / s->voices[v].decay_span);
                 if (s->voices[v].amp <= s->voices[v].sustain) {
                     s->voices[v].amp = s->voices[v].sustain;
                     if (s->voices[v].sustain <= 0) {
                         s->voices[v].active = 0;
+                        playing &= ~((nj_u4)1u << v);
                         continue;
                     }
                 }
