@@ -696,18 +696,21 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
     }
 
     /**
-     * The first run of a game gets a picture that is not under the pad.
-     *
-     * <p>Only the first: as soon as the player has a picture setting of their
-     * own - moved it, zoomed it, or saved anything from the editor - that is
-     * what runs. Until then, recalculate the fit whenever the window changes.
-     * The editor can preview these values without marking them as user-set.
+     * A game-specific picture wins, followed by the shared picture. Otherwise
+     * recalculate the unobstructed area each time the window or pad changes.
+     * The editor can preview that fit without making it a permanent override.
      */
     private boolean autoLayoutIfFresh() {
         JarStore.Entry e = (jarName != null && jarName.length() > 0)
                 ? JarStore.byName(this, jarName) : null;
-        if (e != null && e.viewSet) {
-            return false;
+        if (e != null && e.viewSet) return false;
+        PadConfig.Picture shared = PadConfig.Picture.load(this);
+        if (shared != null) {
+            viewMode = shared.mode;
+            viewZoom = shared.zoom;
+            viewPanX = shared.panX;
+            viewPanY = shared.panY;
+            return true;
         }
         int w = windowW();
         int h = windowH();
@@ -1749,7 +1752,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             @Override public void set(int i) {
                 padConfig.menuVisible = i == 1;
                 positionHandle();
-                PadConfig.saveForGame(GameActivity.this, jarName, padConfig);
+                PadConfig.setGameMenu(GameActivity.this, jarName, padConfig.menuVisible);
             }
         }));
         box.addView(quit, Md3.gap(this, 12));

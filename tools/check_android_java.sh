@@ -26,7 +26,7 @@ rm -rf "$out"
 mkdir -p "$out"
 
 # tests/android carries android.content stubs, so the port's classes compile
-# without an SDK on the classpath.  No test may call into them.
+# without an SDK on the classpath. Persistence tests supply their own store.
 sources=$(find tests/android -name '*.java' | LC_ALL=C sort)
 # shellcheck disable=SC2086
 if ! $JAVAC -nowarn -encoding UTF-8 -d "$out" \

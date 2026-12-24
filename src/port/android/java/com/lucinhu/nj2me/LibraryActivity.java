@@ -943,7 +943,7 @@ public class LibraryActivity extends Activity {
         box.addView(Md3.supporting(this, "已导入 " + all.size() + " 个游戏"
                 + (query.length() > 0 ? "，筛出 " + items.size() + " 个" : "")), Md3.gap(this, 6));
         box.addView(rowAction(Md3.IC_KEYS, "按键布局",
-                "默认布局，所有游戏共用", new Runnable() {
+                "默认按键和画面，单独设置的游戏除外", new Runnable() {
                     @Override
                     public void run() {
                         startActivity(new Intent(LibraryActivity.this, PadEditActivity.class));

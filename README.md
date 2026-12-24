@@ -219,6 +219,16 @@ setting or lock either landscape or portrait in either direction. The choice
 takes effect immediately and is saved per game. The game keeps its original
 canvas size and the on-screen controls rotate with the window.
 
+In the Android library, open **⋮ → 按键布局** and tap **保存** to share the
+keys, opacity and picture adjustments across games. Choose **布局 → 自定义**
+before saving to clear the virtual keys for a physical controller. If you
+leave the picture untouched, each game still fits its own canvas automatically.
+
+Open **≡ → 调整画面和按键** during play to save changes for just that game.
+Choose **布局 → 设为默认布局** to make them the shared default instead.
+**布局 → 跟随默认布局** clears that game's pad and picture overrides while
+keeping its saves and screen orientation.
+
 Some titles check which handset they are on. A built-in profile answers as a
 real phone, identity properties included:
 

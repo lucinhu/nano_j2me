@@ -684,27 +684,27 @@ final class PadConfig {
 
     static PadConfig load(Context ctx) {
         SharedPreferences sp = pref(ctx);
-        PadConfig p = parse(sp.getString("keys", null));
-        if (p == null) {
-            String named = defaultLayout(ctx);
-            if (named != null) {
-                p = loadLayout(ctx, named);
-            }
-        }
-        if (p == null) {
-            return defaults();
-        }
+        String named = defaultLayout(ctx);
+        PadConfig p = named == null ? null : loadLayout(ctx, named);
+        if (p == null) p = parse(sp.getString("keys", null));
+        if (p == null) p = defaults();
+        return withFlags(sp, p, "preset");
+    }
+
+    private static PadConfig withFlags(SharedPreferences sp, PadConfig p, String presetKey) {
         p.opacity = sp.getFloat("opacity", p.opacity);
         p.grid = sp.getBoolean("grid", p.grid);
         p.snap = sp.getBoolean("snap", p.snap);
         p.haptics = sp.getBoolean("haptics", p.haptics);
-        p.preset = sp.getInt("preset", PRESET_CUSTOM);
+        p.preset = sp.getInt(presetKey, p.fitToWindow ? PRESET_CLASSIC : PRESET_CUSTOM);
         return p;
     }
 
     /** The whole arrangement as one string, ready for a preference. */
     String blob() {
-        StringBuilder sb = new StringBuilder();
+        // Older readers skip unrecognised records. Mark new layouts so that
+        // intentionally duplicated digits are never migrated to diagonals.
+        StringBuilder sb = new StringBuilder("v2;");
         for (int i = 0; i < keys.size(); i++) {
             Key k = keys.get(i);
             sb.append(k.code).append(',').append(fmt(k.x)).append(',').append(fmt(k.y))
@@ -739,6 +739,7 @@ final class PadConfig {
             return null;
         }
         PadConfig p = new PadConfig();
+        boolean hasMenu = false;
         int i = 0;
         while (i < blob.length()) {
             int end = blob.indexOf(';', i);
@@ -753,9 +754,15 @@ final class PadConfig {
                 String[] m = rec.split(",");
                 if (m.length == 3) {
                     try {
-                        p.menuX = clamp01(Float.parseFloat(m[0].substring(5)));
-                        p.menuY = clamp01(Float.parseFloat(m[1]));
-                        p.menuVisible = Integer.parseInt(m[2]) != 0;
+                        float x = Float.parseFloat(m[0].substring(5));
+                        float y = Float.parseFloat(m[1]);
+                        int visible = Integer.parseInt(m[2]);
+                        if (x >= 0 && x <= 1 && y >= 0 && y <= 1 && (visible == 0 || visible == 1)) {
+                            p.menuX = x;
+                            p.menuY = y;
+                            p.menuVisible = visible != 0;
+                            hasMenu = true;
+                        }
                     } catch (NumberFormatException e) {
                         /* hand-edited: keep the defaults */
                     }
@@ -775,10 +782,10 @@ final class PadConfig {
                 /* a hand-edited preference is not worth crashing over */
             }
         }
-        if (p.keys.isEmpty()) {
-            return null;
-        }
-        upgradeClassicDiagonals(p.keys);
+        // 清空 intentionally writes only the menu handle. A handheld with a
+        // physical controller must be able to keep that layout after restart.
+        if (p.keys.isEmpty() && !hasMenu) return null;
+        if (!blob.startsWith("v2;")) upgradeClassicDiagonals(p.keys);
         return p;
     }
 
@@ -788,47 +795,86 @@ final class PadConfig {
         return e.putFloat("opacity", cfg.opacity)
                 .putBoolean("grid", cfg.grid)
                 .putBoolean("snap", cfg.snap)
-                .putBoolean("haptics", cfg.haptics)
-                .putInt("preset", cfg.preset);
+                .putBoolean("haptics", cfg.haptics);
     }
 
-    /** Writes this arrangement as the default the next game starts from. */
     void save(Context ctx) {
-        saveFlags(ctx.getSharedPreferences("pad", Context.MODE_PRIVATE).edit()
-                  .putString("keys", blob()), this)
-              .apply();
+        saveFlags(pref(ctx).edit(), this).remove("defaultLayout")
+                .putString("keys", blob()).putInt("preset", preset).apply();
     }
 
-    /**
-     * The layout a game should open with: the one the player arranged for this
-     * jar, or the default when this game has none.
-     */
     static PadConfig forGame(Context ctx, String jar) {
-        PadConfig own = parse(pref(ctx).getString(gameKey(jar), null));
-        if (own == null) {
-            return load(ctx);
-        }
-        own.opacity = pref(ctx).getFloat("opacity", own.opacity);
-        own.grid = pref(ctx).getBoolean("grid", own.grid);
-        own.snap = pref(ctx).getBoolean("snap", own.snap);
-        own.haptics = pref(ctx).getBoolean("haptics", own.haptics);
-        own.preset = pref(ctx).getInt("preset", PRESET_CUSTOM);
-        return own;
+        if (jar == null || jar.length() == 0) return load(ctx);
+        SharedPreferences sp = pref(ctx);
+        PadConfig own = parse(sp.getString(gameKey(jar), null));
+        PadConfig p = own == null ? load(ctx) : withFlags(sp, own, "preset:" + jar);
+        p.opacity = sp.getFloat("opacity:" + jar, p.opacity);
+        p.menuVisible = sp.getBoolean("menu:" + jar, p.menuVisible);
+        return p;
     }
 
-    /** Remembers this arrangement for one game only.  The default stays put. */
-    static void saveForGame(Context ctx, String jar, PadConfig cfg) {
+    // Toggling the handle in the game panel must not pin all of the current
+    // keys to this JAR. Future edits to the default should still reach it.
+    static void setGameMenu(Context ctx, String jar, boolean visible) {
+        if (jar != null && jar.length() > 0)
+            pref(ctx).edit().putBoolean("menu:" + jar, visible).apply();
+    }
+
+    static void saveForGame(Context ctx, String jar, PadConfig cfg, int width, int height) {
+        if (jar == null || jar.length() == 0) return;
+        PadConfig shared = load(ctx);
+        shared.fitDefault(width, height);
         SharedPreferences.Editor e = pref(ctx).edit();
-        if (jar != null && jar.length() > 0) {
-            e.putString(gameKey(jar), cfg.blob());
+        if (cfg.opacity == shared.opacity) e.remove("opacity:" + jar);
+        else e.putFloat("opacity:" + jar, cfg.opacity);
+        if (cfg.menuVisible == shared.menuVisible) e.remove("menu:" + jar);
+        else e.putBoolean("menu:" + jar, cfg.menuVisible);
+        shared.menuVisible = cfg.menuVisible;
+        String blob = cfg.blob();
+        if (blob.equals(shared.blob())) {
+            e.remove(gameKey(jar)).remove("preset:" + jar);
+        } else {
+            e.putString(gameKey(jar), blob).putInt("preset:" + jar, cfg.preset);
         }
-        saveFlags(e, cfg);
         e.apply();
     }
 
     static void forgetGame(Context ctx, String jar) {
         if (jar != null && jar.length() > 0) {
-            pref(ctx).edit().remove(gameKey(jar)).apply();
+            pref(ctx).edit().remove(gameKey(jar)).remove("menu:" + jar)
+                    .remove("opacity:" + jar).remove("preset:" + jar).apply();
+        }
+    }
+
+    /** Optional shared picture. Without an explicit choice each game auto-fits
+     * its own canvas into the space left by the current keyboard. */
+    static final class Picture {
+        final int mode;
+        final float zoom, panX, panY;
+
+        Picture(int mode, float zoom, float panX, float panY) {
+            this.mode = mode;
+            this.zoom = zoom;
+            this.panX = panX;
+            this.panY = panY;
+        }
+
+        static Picture load(Context ctx) {
+            SharedPreferences sp = pref(ctx);
+            int mode = sp.getInt("picture.mode", -1);
+            if (mode < 0 || mode > PictureFit.MODE_AUTO) return null;
+            return new Picture(mode, sp.getFloat("picture.zoom", 1f),
+                    sp.getFloat("picture.x", 0f), sp.getFloat("picture.y", 0f));
+        }
+
+        void save(Context ctx) {
+            pref(ctx).edit().putInt("picture.mode", mode).putFloat("picture.zoom", zoom)
+                    .putFloat("picture.x", panX).putFloat("picture.y", panY).apply();
+        }
+
+        static void clear(Context ctx) {
+            pref(ctx).edit().remove("picture.mode").remove("picture.zoom")
+                    .remove("picture.x").remove("picture.y").apply();
         }
     }
 
@@ -988,13 +1034,22 @@ final class PadConfig {
      * corner keys changes.
      *
      * <p>The digit block on the left is left alone - it is the same four codes
-     * and it is the reason the diagonals can afford to stop being digits.  The
-     * two blocks are told apart by x: classic() puts the right one at 0.506.
+     * and it is the reason the diagonals can afford to stop being digits.
+     * Require a second copy on the left and a fire button on the right.
+     * A right-hand number pad alone is not a classic direction cluster.
      */
     static void upgradeClassicDiagonals(List<Key> keys) {
+        int leftDigits = 0;
+        boolean rightFire = false;
+        for (Key k : keys) {
+            if (k.code2 != 0) continue;
+            if (k.x < 0.5f && k.code >= 8 && k.code <= 16) leftDigits |= 1 << k.code;
+            if (k.x >= 0.5f && k.code == 23) rightFire = true;
+        }
+        if (!rightFire) return;
         for (int i = 0; i < keys.size(); i++) {
             Key k = keys.get(i);
-            if (k.x < 0.5f || k.code2 != 0) {
+            if (k.x < 0.5f || k.code2 != 0 || (leftDigits & (1 << k.code)) == 0) {
                 continue;
             }
             switch (k.code) {

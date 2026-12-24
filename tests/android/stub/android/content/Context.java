@@ -7,8 +7,8 @@ package android.content;
  * <p>The off-device tests (tools/check_android_java.sh) run the keypad and the
  * manifest naming on a desktop JVM, where there is no SDK on the classpath.
  * {@code PadConfig} mentions a {@code Context} only in its preference
- * load/save, and no test may call either: this stub throws rather than
- * pretending to store anything.
+ * load/save. Tests of persistence supply their own in-memory store by
+ * overriding getSharedPreferences. Other tests fail on accidental access.
  */
 public class Context {
 

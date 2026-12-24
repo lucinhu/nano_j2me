@@ -47,13 +47,15 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
     private int screenH = JarStore.DEF_H;
 
     /* The game being set up, or null when the editor was opened on its own
-     * (the library's ⋮ menu): keys are global, a picture position is not. */
+     * (the library's ⋮ menu) to edit the shared keys and picture. */
     private JarStore.Entry entry;
     private String jarName;
 
     private int viewMode = PictureFit.MODE_INT;
     private float viewZoom = 1f;
     private float viewPanX, viewPanY;
+    private boolean pictureEdited;
+    private boolean resetSharedPicture;
     private int detW, detH;
     /** Published by the frame on every draw, so a drag can be clamped. */
     private float maxPanX, maxPanY;
@@ -132,6 +134,15 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
             detW = entry.detW;
             detH = entry.detH;
             setRequestedOrientation(entry.orientation.requestFor(screenW, screenH));
+        }
+        if (entry == null || !entry.viewSet) {
+            PadConfig.Picture shared = PadConfig.Picture.load(this);
+            if (shared != null) {
+                viewMode = shared.mode;
+                viewZoom = shared.zoom;
+                viewPanX = shared.panX;
+                viewPanY = shared.panY;
+            }
         }
         work = PadConfig.forGame(this, jarName).copy();
         Ui.edgeToEdge(getWindow());
@@ -291,6 +302,14 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
             @Override
             public void onClick(View v) {
                 work.replaceWith(PadConfig.defaults(pad.getWidth(), pad.getHeight()));
+                if (entry == null) {
+                    viewMode = PictureFit.MODE_INT;
+                    viewZoom = 1f;
+                    viewPanX = viewPanY = 0f;
+                    resetSharedPicture = true;
+                    pictureEdited = false;
+                    frame.invalidate();
+                }
                 refresh();
             }
         }));
@@ -401,6 +420,7 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
 
     @Override
     public void onViewGesture(float zoomFactor, float dx, float dy) {
+        pictureEdited = true;
         viewZoom *= zoomFactor;
         if (viewZoom < 0.25f) {
             viewZoom = 0.25f;
@@ -484,11 +504,13 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
                     @Override
                     public void picked(int which, AlertDialog d) {
                         if (which < modes.length) {
+                            pictureEdited = true;
                             viewMode = modes[which];
                         } else if (which == 3) {
                             nudgeDialog();
                             return;
                         } else if (which == 4) {
+                            pictureEdited = true;
                             viewZoom = 1f;
                             viewPanX = 0f;
                             viewPanY = 0f;
@@ -552,6 +574,7 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
             t.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    pictureEdited = true;
                     if (centre) {
                         viewZoom = 1f;
                         viewPanX = 0f;
@@ -589,27 +612,49 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
         toast("已改成 " + detW + "x" + detH + "，下次启动生效");
     }
 
-    private void save() {
-        if (jarName != null) {
-            PadConfig.saveForGame(this, jarName, work);
-        } else {
-            work.save(this);
+    private void saveDefault() {
+        work.save(this);
+        // An automatic fit is specific to this canvas. Only share a position
+        // that the player actually picked, leaving other games free to auto-fit.
+        if (pictureEdited || (entry != null && entry.viewSet)) {
+            new PadConfig.Picture(viewMode, viewZoom, viewPanX, viewPanY).save(this);
+        } else if (resetSharedPicture) {
+            PadConfig.Picture.clear(this);
         }
+        resetSharedPicture = false;
+        pictureEdited = false;
         if (entry != null) {
-            entry.viewMode = viewMode;
-            entry.zoom = viewZoom;
-            entry.panX = viewPanX;
-            entry.panY = viewPanY;
-            /* Saving from the editor counts as choosing the picture, even if
-             * the player only touched the keys: this screen shows the picture
-             * and the pad together, so they have seen what they are saving
-             * and the first-run fit must not move it later. */
-            entry.viewSet = true;
+            // This action takes effect even if the player leaves via Back.
+            PadConfig.forgetGame(this, jarName);
+            entry.viewSet = false;
             JarStore.write(this, entry);
-            toast("已保存：按键和画面位置");
-        } else {
-            toast("已保存按键；画面位置要从小游戏的「调整」进来才会记住");
         }
+    }
+
+    private void save() {
+        if (entry == null) {
+            saveDefault();
+            toast("已保存默认布局");
+        } else {
+            PadConfig.saveForGame(this, jarName, work, pad.getWidth(), pad.getHeight());
+            if (pictureEdited) {
+                entry.viewMode = viewMode;
+                entry.zoom = viewZoom;
+                entry.panX = viewPanX;
+                entry.panY = viewPanY;
+                entry.viewSet = true;
+            }
+            JarStore.write(this, entry);
+            toast("已保存本游戏布局");
+        }
+        finish();
+    }
+
+    private void followDefault() {
+        PadConfig.forgetGame(this, jarName);
+        entry.viewSet = false;
+        JarStore.write(this, entry);
+        toast("本游戏已跟随默认布局");
         finish();
     }
 
@@ -709,8 +754,9 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
         final int n = ids.length;
         final int saveIdx = n + mine.size();
         final int defIdx = saveIdx + 1;
-        String[] labels = new String[defIdx + 1];
-        String[] hints = new String[defIdx + 1];
+        final int followIdx = defIdx + 1;
+        String[] labels = new String[followIdx + (entry == null ? 0 : 1)];
+        String[] hints = new String[labels.length];
         int checked = -1;
         for (int i = 0; i < n; i++) {
             labels[i] = PadConfig.presetName(ids[i]);
@@ -726,7 +772,11 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
         labels[saveIdx] = "保存当前为…";
         hints[saveIdx] = "起个名字，以后还能挑出来用";
         labels[defIdx] = "设为默认布局";
-        hints[defIdx] = "以后新导入的游戏都先用这一套";
+        hints[defIdx] = "没有单独设置的游戏都使用这套按键和画面";
+        if (entry != null) {
+            labels[followIdx] = "跟随默认布局";
+            hints[followIdx] = "清除本游戏的按键和画面调整，返回游戏";
+        }
 
         Md3.chooser(this, Md3.IC_KEYS, "悬浮按键布局",
                 "整套换掉现在的按键（当前：" + PadConfig.presetName(work.preset) + "）",
@@ -754,9 +804,11 @@ public class PadEditActivity extends Activity implements PadView.EditListener, P
                             }
                         } else if (which == saveIdx) {
                             nameLayout();
+                        } else if (which == defIdx) {
+                            saveDefault();
+                            toast("已更新默认布局");
                         } else {
-                            work.save(PadEditActivity.this);
-                            toast("以后新导入的游戏默认用这一套");
+                            followDefault();
                         }
                     }
                 });
