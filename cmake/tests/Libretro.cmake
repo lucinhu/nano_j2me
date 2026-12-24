@@ -96,6 +96,17 @@ if(NJ_BUILD_TESTS AND NJ_BUILD_LIBRETRO AND UNIX
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     TIMEOUT 120)
 
+  # A paint() that spans many scheduler quanta must finish inside the first
+  # few retro_run() calls instead of advancing one quantum per frame.
+  add_test(NAME check_libretro_slowpaint
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_libretro_slowpaint.sh
+                   $<TARGET_FILE:test_libretro_frontend>
+                   $<TARGET_FILE:nano_j2me_libretro>
+                   ${NJ_FIXTURES}/slowpaintdemo.jar)
+  set_tests_properties(check_libretro_slowpaint PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    TIMEOUT 120)
+
   # A real 3D title driven past its menu by the corpus key script: the core
   # must present an animated, non-black M3G scene.  Skips (77) when the
   # gitignored tests/games corpus is absent.
