@@ -1366,7 +1366,7 @@ CLASSES = {
             "String getConnectionURL(int, boolean)",
             "RemoteDevice getHostDevice()",
             "int[] getAttributeIDs()",
-            "boolean populateRecord(int[])",
+            "boolean populateRecord(int[]) throws java.io.IOException",
             "void setAttributeValue(int, DataElement)",
             "void removeAttributeValue(int, boolean)",
         ],
@@ -1907,6 +1907,13 @@ CLASSES = {
     "com/siemens/mp/io/ConnectionListener": {
         "interface": True,
         "methods": ["void receiveData(byte[])"],
+    },
+    "com/siemens/mp/NotAllowedException": {
+        "extends": "java.lang.Exception",
+        "methods": [
+            "public NotAllowedException()",
+            "public NotAllowedException(String)",
+        ],
     },
     "com/siemens/mp/gsm/SMS": {
         "methods": [

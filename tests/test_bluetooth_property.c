@@ -313,6 +313,8 @@ static void test_member_surface(void)
     CHECK(svc && nj_method_lookup(svc, "setAttributeValue",
           "(ILjavax/bluetooth/DataElement;)Z") != NULL,
           "ServiceRecord.setAttributeValue(int,DataElement)Z resolves");
+    CHECK(svc && nj_method_lookup(svc, "populateRecord", "([I)Z") != NULL,
+          "ServiceRecord.populateRecord(int[])Z resolves");
     nj_vm_destroy(vm);
 }
 

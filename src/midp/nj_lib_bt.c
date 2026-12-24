@@ -1039,6 +1039,37 @@ NJFN(svcrec_get_attr)
     return NJ_OK;
 }
 
+NJFN(svcrec_populate)
+{
+    nj_ref want = NJ_ARG_REF(args, 0);
+    nj_ref ids;
+    nj_ref vals;
+    nj_u4 wn, n, i;
+
+    if (!want)
+        return nj_throw(vm, "java/lang/NullPointerException", NULL);
+    ids = bget_ref(vm, NJ_THIS(args), NJ_C_SVCREC, F_RIDS, "[I");
+    vals = bget_ref(vm, NJ_THIS(args), NJ_C_SVCREC, F_RVALS,
+                    "[Ljava/lang/Object;");
+    ret->i = 0;
+    if (!ids || !vals)
+        return NJ_OK;
+    wn = nj_array_length(want);
+    n = nj_array_length(ids);
+    for (i = 0; i < wn; i++) {
+        nj_s4 id = nj_array_get_int(want, i);
+        nj_u4 k;
+        for (k = 0; k < n; k++) {
+            if (nj_array_get_int(ids, k) == id &&
+                nj_array_get_ref(vals, k) != NULL) {
+                ret->i = 1;
+                return NJ_OK;
+            }
+        }
+    }
+    return NJ_OK;
+}
+
 NJFN(svcrec_set_attr)
 {
     nj_ref ids = bget_ref(vm, NJ_THIS(args), NJ_C_SVCREC, F_RIDS, "[I");
@@ -2208,6 +2239,7 @@ static const nj_builtin_field svcrec_fields[] = {
 static const nj_builtin_method svcrec_methods[] = {
     M("getConnectionURL",   "(IZ)Ljava/lang/String;", NJ_ACC_PUBLIC),
     M("getAttributeValue",  "(I)Ljavax/bluetooth/DataElement;", NJ_ACC_PUBLIC),
+    M("populateRecord",     "([I)Z", NJ_ACC_PUBLIC),
     M("setAttributeValue",  "(ILjavax/bluetooth/DataElement;)V", NJ_ACC_PUBLIC),
     M("setAttributeValue",  "(ILjavax/bluetooth/DataElement;)Z", NJ_ACC_PUBLIC),
     M("removeAttributeValue", "(IZ)V", NJ_ACC_PUBLIC),
@@ -2459,6 +2491,7 @@ const nj_native_entry nj_lib_bt_table[] = {
 
     { NJ_C_SVCREC, "getConnectionURL",     "(IZ)Ljava/lang/String;", svcrec_get_url },
     { NJ_C_SVCREC, "getAttributeValue",    "(I)Ljavax/bluetooth/DataElement;", svcrec_get_attr },
+    { NJ_C_SVCREC, "populateRecord",       "([I)Z", svcrec_populate },
     { NJ_C_SVCREC, "setAttributeValue",    "(ILjavax/bluetooth/DataElement;)V", svcrec_set_attr },
     { NJ_C_SVCREC, "setAttributeValue",    "(ILjavax/bluetooth/DataElement;)Z", svcrec_set_attr_ret },
     { NJ_C_SVCREC, "removeAttributeValue", "(IZ)V", svcrec_remove_attr },

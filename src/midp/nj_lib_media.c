@@ -6330,7 +6330,8 @@ const nj_builtin_class nj_lib_media_classes[] = {
     /* Control is a marker interface, and it has to exist even though it
      * declares nothing: Player.getControl's descriptor names it, and a game
      * that assigns the result to a Control local resolves the class. */
-    { NJ_C_CONTROL, NULL, NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
+    { NJ_C_CONTROL, "java/lang/Object",
+      NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       NULL, 0u, NULL, 0u },
     { NJ_C_TIMEBASE, NULL, NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       NULL, 0u, timebase_methods,

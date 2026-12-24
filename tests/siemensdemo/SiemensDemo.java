@@ -142,6 +142,12 @@ public class SiemensDemo extends Canvas implements Runnable {
         expect("x".equals(File.buildPath("x")), "buildPath");
         expect(File.checkFileName("ok.txt") == 1, "checkFileName ok");
         expect(File.checkFileName("a:/ok.txt") == 0, "checkFileName colon");
+        com.siemens.mp.NotAllowedException nae =
+                new com.siemens.mp.NotAllowedException("denied");
+        expect("denied".equals(nae.getMessage()),
+                "NotAllowedException message");
+        expect(new com.siemens.mp.NotAllowedException().getMessage() == null,
+                "NotAllowedException empty");
 
         // Vibrator and Sound helpers are no-ops/forwarding calls.
         new Vibrator();
@@ -298,6 +304,30 @@ public class SiemensDemo extends Canvas implements Runnable {
         com.siemens.mp.media.Manager.getSupportedProtocols(null);
         com.siemens.mp.media.Manager.getSupportedContentTypes(null);
         com.siemens.mp.media.Manager.playTone(60, 10, 100);
+        javax.microedition.media.Player mp =
+                javax.microedition.media.Manager.createPlayer(
+                        new java.io.ByteArrayInputStream(
+                                new byte[] { 'M', 'T', 'h', 'd' }),
+                        "audio/x-mid");
+        expect(mp != null, "Manager.createPlayer");
+        expect(((Object) mp) == mp, "Player is Object");
+        expect(mp.equals(mp), "Player.equals");
+        expect(mp.toString() != null, "Player.toString");
+        expect(((javax.microedition.media.Controllable) mp) == mp,
+                "Player is Controllable");
+        expect(((com.siemens.mp.media.Player) mp) == mp,
+                "Player is Siemens Player");
+        javax.microedition.media.Control mctl =
+                mp.getControl("VolumeControl");
+        expect(mctl != null, "Player.getControl");
+        expect(mctl.toString() != null, "Control.toString");
+        expect(((com.siemens.mp.media.Control) mctl) == mctl,
+                "Control is Siemens Control");
+        expect(((javax.microedition.media.control.VolumeControl) mctl) == mctl,
+                "Control is VolumeControl");
+        expect(((com.siemens.mp.media.control.VolumeControl) mctl) == mctl,
+                "Control is Siemens VolumeControl");
+        mp.close();
 
         // Vodafone device control and listener interfaces.
         com.vodafone.v10.system.device.DeviceControl dc =

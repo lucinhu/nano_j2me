@@ -1189,6 +1189,7 @@ NJFN(siemens_light_off) { (void)args; (void)ret; return NJ_OK; }
 #define NJ_C_SICONTROL "com/siemens/mp/media/Control"
 #define NJ_C_SIPLISTEN "com/siemens/mp/media/PlayerListener"
 #define NJ_C_SIMEXC    "com/siemens/mp/media/MediaException"
+#define NJ_C_SINOTALLOW "com/siemens/mp/NotAllowedException"
 #define NJ_C_SIVOL     "com/siemens/mp/media/control/VolumeControl"
 #define NJ_C_SIDEBUG   "com/siemens/mp/misc/Debug"
 #define NJ_C_SINMEM    "com/siemens/mp/misc/NativeMem"
@@ -4303,6 +4304,11 @@ static const nj_builtin_method smexc_methods[] = {
     M("<init>", "(Ljava/lang/Exception;)V", NJ_ACC_PUBLIC)
 };
 
+static const nj_builtin_method snotallow_methods[] = {
+    M("<init>", "()V", NJ_ACC_PUBLIC),
+    M("<init>", "(Ljava/lang/String;)V", NJ_ACC_PUBLIC)
+};
+
 static const nj_builtin_method svol_methods[] = {
     M("setLevel", "(I)I", NJ_ACC_ABSTRACT),
     M("getLevel", "()I", NJ_ACC_ABSTRACT),
@@ -4538,7 +4544,7 @@ const nj_builtin_class nj_lib_siemens_classes[] = {
       NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       NULL, 0u, splayer_methods,
       (nj_u2)(sizeof(splayer_methods) / sizeof(splayer_methods[0])) },
-    { NJ_C_SICONTROLABLE, NULL,
+    { NJ_C_SICONTROLABLE, "java/lang/Object",
       NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       NULL, 0u, scontrollable_methods,
       (nj_u2)(sizeof(scontrollable_methods) / sizeof(scontrollable_methods[0])) },
@@ -4554,6 +4560,9 @@ const nj_builtin_class nj_lib_siemens_classes[] = {
     { NJ_C_SIMEXC, "javax/microedition/media/MediaException", NJ_ACC_PUBLIC,
       NULL, 0u, smexc_methods,
       (nj_u2)(sizeof(smexc_methods) / sizeof(smexc_methods[0])) },
+    { NJ_C_SINOTALLOW, "java/lang/Exception", NJ_ACC_PUBLIC,
+      NULL, 0u, snotallow_methods,
+      (nj_u2)(sizeof(snotallow_methods) / sizeof(snotallow_methods[0])) },
     { NJ_C_SIVOL, NJ_C_SICONTROL,
       NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
       NULL, 0u, svol_methods,
@@ -4619,6 +4628,9 @@ const nj_native_entry nj_lib_siemens_table[] = {
       siemens_media_exc_init_str },
     { NJ_C_SIMEXC, "<init>", "(Ljava/lang/Exception;)V",
       siemens_media_exc_init_exc },
+    { NJ_C_SINOTALLOW, "<init>", "()V", siemens_media_exc_init },
+    { NJ_C_SINOTALLOW, "<init>", "(Ljava/lang/String;)V",
+      siemens_media_exc_init_str },
     { NJ_C_SILAYER, "<init>", "(II)V", siemens_layer_init },
     { NJ_C_SILAYER, "<init>", "(L" NJ_C_IMAGE ";)V", siemens_layer_init_image },
     { NJ_C_SILAYER, "setPosition", "(II)V", siemens_layer_set_position },
