@@ -442,8 +442,8 @@ static nj_u4 pcm_period_spread(const nj_u1 *pcm, nj_u4 frames, nj_u4 from, nj_u4
 /* A one-note file at a chosen velocity: a hard note has to be brighter than a
  * soft one at the same pitch, and only two of them side by side show that. */
 /*
- * A chord of `count` notes, all starting on the same tick, held for half a
- * second.  Used to ask how many of them actually sound at once.
+ * A chord of `count` notes, all starting on the same tick, held for 240
+ * ticks.  Used to ask how many of them actually sound at once.
  */
 static nj_u4 build_chord(nj_u1 *out, nj_u4 count, nj_u4 vel)
 {
@@ -466,7 +466,8 @@ static nj_u4 build_chord(nj_u1 *out, nj_u4 count, nj_u4 vel)
     body[n++] = 0x81;
     body[n++] = 0x70;                               /* +240 ticks */
     for (i = 0u; i < count; i++) {
-        body[n++] = 0x00;
+        /* The first note-off already has its delta above. */
+        if (i != 0u) body[n++] = 0x00;
         body[n++] = 0x80;
         body[n++] = (nj_u1)(48u + (i % 12u) + 12u * (i / 12u));
         body[n++] = 0x40;
@@ -1383,29 +1384,34 @@ int main(void)
      * than that and the buffer for one of those fits no heap we run on.
      */
     {
-        /*
-         * Room for the whole phrase at the transported sample rate; the
-         * stereo pass needs four bytes per frame and this buffer used to be
-         * sized against a 22.05 kHz build.
-         */
-        static nj_u1 got[NJ_MIDI_RATE * 4u];
         static nj_u1 chunk[4096];
         static const nj_u4 sizes[5] = { 1u, 7u, 64u, 512u, 4096u };
         static const nj_u1 left[] = { 0xB0, 10, 0 };        /* CC10 = 0, hard left */
         nj_u1 file[512];
         nj_u4 pass;
 
-        for (pass = 0u; pass < 2u; pass++) {
+        for (pass = 0u; pass < 4u; pass++) {
             nj_u4 n, whole_frames = 0u, chans = 0u, total = 0u, k = 0u;
             nj_u1 *whole;
             struct nj_midi_stream *s;
+            int same = 1;
 
-            n = build_voiced(file, (pass == 0u) ? NULL : left,
-                             (pass == 0u) ? 0u : (nj_u4)sizeof(left), 0u, 69u);
+            if (pass == 2u) {
+                /* Exercise the high bit of the compact mixer's voice mask. */
+                n = build_chord(file, 32u, 30u);
+            } else if (pass == 3u) {
+                /* Let slots go idle and become active again within a pull. */
+                n = build_phrase(file);
+            } else {
+                n = build_voiced(file, (pass == 0u) ? NULL : left,
+                                 (pass == 0u) ? 0u : (nj_u4)sizeof(left), 0u, 69u);
+            }
             whole = nj_midi_render_ex(file, n, &whole_frames, &chans, &MEM);
             s = nj_midi_stream_open(file, n, &MEM);
             check(whole != NULL && s != NULL, "a phrase opens as a stream");
             if (whole == NULL || s == NULL) {
+                t_free(NULL, whole);
+                if (s != NULL) nj_midi_stream_close(s);
                 continue;
             }
             check(nj_midi_stream_channels(s) == chans,
@@ -1414,7 +1420,7 @@ int main(void)
                   "the stream knows how long the song is");
             for (;;) {
                 nj_u4 want = sizes[k % 5u];
-                nj_u4 gotn;
+                nj_u4 gotn, bytes;
                 k++;
                 /* pull() writes want * chans * 2 bytes: keep it inside chunk */
                 if (want > (nj_u4)(sizeof(chunk) / (nj_size)chans / 2u)) {
@@ -1424,21 +1430,34 @@ int main(void)
                 if (gotn == 0u) {
                     break;
                 }
-                if ((nj_size)total + (nj_size)gotn * chans * 2u > sizeof(got)) {
+                bytes = gotn * chans * 2u;
+                if (bytes > whole_frames * chans * 2u - total ||
+                    memcmp(whole + total, chunk, bytes) != 0) {
+                    same = 0;
                     break;
                 }
-                memcpy(got + total, chunk, (nj_size)gotn * chans * 2u);
-                total += gotn * chans * 2u;
+                total += bytes;
             }
             check(total == whole_frames * chans * 2u,
                   "ragged pulls write exactly as many bytes as the whole file");
-            check(total > 0u && memcmp(got, whole, total) == 0,
+            check(total > 0u && same,
                   "and the bytes are the same ones");
             printf("     stream pass %u: %u frames, %u channels, %u bytes\n",
                    (unsigned)pass, (unsigned)whole_frames, (unsigned)chans,
                    (unsigned)total);
-            t_free(NULL, whole);
             nj_midi_stream_close(s);
+            if (pass == 2u) {
+                /* Both render paths use the mixer. Check independently that
+                 * the final slot was audible in the full set. */
+                nj_u4 frames31 = 0u, chans31 = 0u;
+                nj_u1 *fewer;
+                n = build_chord(file, 31u, 30u);
+                fewer = nj_midi_render_ex(file, n, &frames31, &chans31, &MEM);
+                check(fewer && frames31 >= 1024u && whole_frames >= 1024u && chans31 == chans &&
+                      memcmp(fewer, whole, 1024u * chans * 2u) != 0, "the 32nd voice contributes");
+                t_free(NULL, fewer);
+            }
+            t_free(NULL, whole);
         }
     }
 
