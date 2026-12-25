@@ -1329,6 +1329,8 @@ void      nj_gc_unregister_root(nj_vm *vm, nj_ref *slot);
 nj_class *nj_class_load(nj_vm *vm, const char *internal_name, const nj_u1 *bytes, nj_u4 len);
 nj_class *nj_class_find(nj_vm *vm, const char *internal_name);
 nj_class *nj_class_resolve(nj_vm *vm, const char *internal_name); /* load if needed */
+/* Replace the built-in Nokia FullCanvas when the opened JAR carries its Moto FullCn variant. */
+void nj_class_apply_app_override(nj_vm *vm);
 /*
  * The java.lang.Class mirror for a named class, created on first use.  A
  * class literal (ldc of CONSTANT_Class), Object.getClass() and

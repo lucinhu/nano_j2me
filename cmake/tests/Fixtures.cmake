@@ -115,6 +115,7 @@ if(NJ_JAVAC)
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_classinit_jar.sh
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_sprint_jar.sh
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_texteditor_jar.sh
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/make_fullcn_jar.sh
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     COMMENT "keysdemo.jar, blockdemo.jar (input-effect fixtures)")
 endif()

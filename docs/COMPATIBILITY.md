@@ -64,6 +64,15 @@ title that stored one in a `Vector` and cast it back raised
 `ClassCastException`. `tests/arrcls/ArrClsDemo` (`tools/check_arrcls.sh`)
 covers this.
 
+Built-in classes normally shadow same-named classes in a MIDlet JAR, which is
+what lets vendor stubs coexist with the runtime's implementations. One narrow
+exception exists for Moto titles that bundle both
+`com/nokia/mid/ui/FullCanvas` and `com/hellomoto/fullscreen/FullCn` with the
+JAR's `FullCanvas` extending `FullCn`: the JAR's `FullCanvas` then replaces
+the built-in for that VM. Other JAR/built-in name collisions keep the normal
+built-in-first precedence. See
+[the FullCanvas override note](notes/2026-12-26-fullcanvas-override.md).
+
 ## Resource lookup
 
 Some shipped titles name JAR resources with Windows separators, for example

@@ -310,6 +310,9 @@ nj_app *nj_app_open_with_jad(nj_vm *vm, const void *data, nj_u4 size,
         vm->source = src;
     }
     vm->loader_ud = app;
+    /* Some Moto/Nokia titles bundle their own FullCanvas extending FullCn.
+     * Enable that hierarchy before any MIDlet class is resolved. */
+    nj_class_apply_app_override(vm);
     return app;
 }
 

@@ -71,7 +71,9 @@ found a runtime API member missing.
 
 The other scan failures stay title-side or known limitations: unsupported
 240x320 resource lookups (AlphaMania family and CannonBalls), missing
-`FullCn` hierarchy (3D Ferrari Experience), missing MIDlet classes or classes
+`FullCn` hierarchy (3D Ferrari Experience; fixed by the
+[FullCanvas override note](2026-12-26-fullcanvas-override.md)), missing
+MIDlet classes or classes
 not bundled with the title (Caveman, El Castigador, Gasol Allstar; 3D Boxing's
 J3D classes were added afterwards),
 invalid colours in Decathlon, SMS URLs in PoolTime, and timeouts in

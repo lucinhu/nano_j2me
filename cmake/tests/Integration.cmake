@@ -589,6 +589,19 @@ else()
 endif()
 nj_add_test(test_vm        tests/test_vm.c
             ${NJ_FIXTURES}/hello.jar HelloWorld "wideargs ok")
+if(EXISTS ${NJ_FIXTURES}/fullcndemo.jar
+   AND EXISTS ${NJ_FIXTURES}/fullcanvas_only.jar)
+  # A MIDlet JAR may carry its own FullCanvas extending FullCn.  Replacing the
+  # built-in FullCanvas (rather than adding a duplicate class) is what makes
+  # 3DFerrari's `checkcast FullCn` succeed; a JAR without FullCn must keep the
+  # built-in Nokia class.
+  add_test(NAME test_fullcanvas_override
+           COMMAND test_vm ${NJ_FIXTURES}/fullcndemo.jar FullCanvasDemo "OVERRIDE-OK")
+  add_test(NAME test_fullcanvas_builtin
+           COMMAND test_vm ${NJ_FIXTURES}/fullcanvas_only.jar BuiltinProbe "BUILTIN-OK")
+  set_tests_properties(test_fullcanvas_override test_fullcanvas_builtin
+    PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
 nj_add_test(test_cp_cache tests/test_cp_cache.c)
 
 # A malformed class file must come back as a Java exception - never as a

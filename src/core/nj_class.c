@@ -258,14 +258,12 @@ nj_class *nj_class_find(nj_vm *vm, const char *internal_name)
     return NULL;
 }
 
-static nj_class *class_new_named(nj_vm *vm, const char *internal_name, int literal)
+static nj_class *class_alloc_named(nj_vm *vm, const char *internal_name,
+                                   int literal)
 {
     nj_class *c;
     nj_size nlen;
 
-    if (vm->nclasses >= (nj_u2)NJ_MAX_CLASSES) {
-        return NULL;
-    }
     c = (nj_class *)nj_host_alloc(vm, sizeof(nj_class));
     if (!c) {
         return NULL;
@@ -281,15 +279,41 @@ static nj_class *class_new_named(nj_vm *vm, const char *internal_name, int liter
         }
         memcpy((char *)(uintptr_t)c->name, internal_name, nlen);
     }
-
-    c->id = vm->next_class_id++;
     c->state = 0u;
     c->super = NULL;
-    c->next_hash = vm->class_head[name_hash(c->name) & (NJ_CLASS_HASH - 1u)];
-    vm->class_head[name_hash(c->name) & (NJ_CLASS_HASH - 1u)] = c;
+    c->next_hash = NULL;
+    return c;
+}
 
-    if (vm->nclasses < (nj_u2)NJ_MAX_CLASSES) {
-        vm->classes[vm->nclasses++] = c;
+static int class_register_named(nj_vm *vm, nj_class *c)
+{
+    nj_u4 h;
+
+    if (vm->nclasses >= (nj_u2)NJ_MAX_CLASSES) {
+        return 0;
+    }
+    h = name_hash(c->name) & (NJ_CLASS_HASH - 1u);
+    c->id = vm->next_class_id++;
+    c->next_hash = vm->class_head[h];
+    vm->class_head[h] = c;
+    vm->classes[vm->nclasses++] = c;
+    return 1;
+}
+
+static nj_class *class_new_named(nj_vm *vm, const char *internal_name,
+                                 int literal)
+{
+    nj_class *c;
+
+    if (vm->nclasses >= (nj_u2)NJ_MAX_CLASSES) {
+        return NULL;
+    }
+    c = class_alloc_named(vm, internal_name, literal);
+    if (!c) {
+        return NULL;
+    }
+    if (!class_register_named(vm, c)) {
+        return NULL;
     }
     return c;
 }
@@ -632,28 +656,13 @@ static nj_status parse_methods(nj_vm *vm, nj_class *c, nj_rd *r)
     return NJ_OK;
 }
 
-nj_class *nj_class_load(nj_vm *vm, const char *internal_name,
-                        const nj_u1 *bytes, nj_u4 len)
+static nj_class *class_parse_loaded(nj_vm *vm, nj_class *c,
+                                    const nj_u1 *bytes, nj_u4 len)
 {
-    nj_class *c;
     nj_rd r;
     nj_u4 magic;
     nj_u1 *copy;
     nj_status st;
-
-    if (!vm || !internal_name || !bytes || len < 16u) {
-        return NULL;
-    }
-    c = nj_class_find(vm, internal_name);
-    if (c && c->state >= NJ_CLASS_LOADED) {
-        return c;
-    }
-    if (!c) {
-        c = class_new(vm, internal_name);
-        if (!c) {
-            return NULL;
-        }
-    }
 
     copy = (nj_u1 *)nj_host_alloc(vm, len);
     if (!copy) {
@@ -731,6 +740,27 @@ nj_class *nj_class_load(nj_vm *vm, const char *internal_name,
 
     c->state = NJ_CLASS_LOADED;
     return c;
+}
+
+nj_class *nj_class_load(nj_vm *vm, const char *internal_name,
+                        const nj_u1 *bytes, nj_u4 len)
+{
+    nj_class *c;
+
+    if (!vm || !internal_name || !bytes || len < 16u) {
+        return NULL;
+    }
+    c = nj_class_find(vm, internal_name);
+    if (c && c->state >= NJ_CLASS_LOADED) {
+        return c;
+    }
+    if (!c) {
+        c = class_new(vm, internal_name);
+        if (!c) {
+            return NULL;
+        }
+    }
+    return class_parse_loaded(vm, c, bytes, len);
 }
 
 /* ================================================================== */
@@ -1963,4 +1993,166 @@ nj_class *nj_class_create_builtin_named(nj_vm *vm, const nj_builtin_class *bc, i
 
     c->state = NJ_CLASS_LOADED;
     return c;
+}
+
+/* ------------------------------------------------------------------ */
+/* App-bundled Moto FullCanvas override                                */
+/* ------------------------------------------------------------------ */
+/*
+ * A handful of J2ME titles bundle their own com.nokia.mid.ui.FullCanvas
+ * whose superclass is com.hellomoto.fullscreen.FullCn (which they bundle
+ * too).  The runtime's built-in FullCanvas is a bare Canvas subclass, so
+ * keeping it makes such a title's FullCanvas subclass fail its
+ * checkcast/compatibility with FullCn.  Replace the built-in record only
+ * when the archive carries that exact pair and the bundled FullCanvas
+ * really names FullCn as its superclass; otherwise leave Nokia games alone.
+ */
+static nj_u1 *class_source_load(nj_vm *vm, const char *internal_name,
+                                nj_u4 *out_len)
+{
+    char buf[256];
+    nj_u1 *bytes = NULL;
+    nj_u4 len = 0u;
+
+    if (!vm || !vm->source || !vm->source->load || !internal_name ||
+        !out_len) {
+        return NULL;
+    }
+    normalise_name(internal_name, buf, (nj_u4)sizeof(buf));
+    if (vm->source->load(vm, vm->source->ud, buf, &bytes, &len) != NJ_OK) {
+        return NULL;
+    }
+    if (!bytes || len == 0u) {
+        if (bytes) {
+            nj_host_free(vm, bytes);
+        }
+        return NULL;
+    }
+    *out_len = len;
+    return bytes;
+}
+
+static void class_unlink_hash(nj_vm *vm, nj_class *c)
+{
+    nj_u4 h = name_hash(c->name) & (NJ_CLASS_HASH - 1u);
+    nj_class **link = &vm->class_head[h];
+
+    while (*link) {
+        if (*link == c) {
+            *link = c->next_hash;
+            c->next_hash = NULL;
+            return;
+        }
+        link = &(*link)->next_hash;
+    }
+}
+
+void nj_class_apply_app_override(nj_vm *vm)
+{
+    static const char canvas_name[] = "com/nokia/mid/ui/FullCanvas";
+    static const char fullcn_name[] = "com/hellomoto/fullscreen/FullCn";
+    nj_u1 *bytes;
+    nj_u4 len = 0u;
+    nj_u2 slot;
+    nj_u2 i;
+    nj_u4 k;
+    nj_class *oldc;
+    nj_class *newc;
+    const char *this_name;
+    const char *super_name;
+
+    if (!vm || !vm->source || !vm->source->load) {
+        return;
+    }
+    bytes = class_source_load(vm, fullcn_name, &len);
+    if (!bytes) {
+        return;
+    }
+    nj_host_free(vm, bytes);
+
+    bytes = class_source_load(vm, canvas_name, &len);
+    if (!bytes) {
+        return;
+    }
+    oldc = nj_class_find(vm, canvas_name);
+    if (!oldc || oldc->is_array ||
+        (oldc->flags & NJ_ACC_INTERFACE) != 0u ||
+        oldc->state < NJ_CLASS_LINKED) {
+        nj_host_free(vm, bytes);
+        return;
+    }
+    for (slot = 0u; slot < vm->nclasses; slot++) {
+        if (vm->classes[slot] == oldc) {
+            break;
+        }
+    }
+    if (slot >= vm->nclasses) {
+        nj_host_free(vm, bytes);
+        return;
+    }
+
+    newc = class_alloc_named(vm, canvas_name, 0);
+    if (!newc) {
+        nj_host_free(vm, bytes);
+        return;
+    }
+    if (!class_parse_loaded(vm, newc, bytes, len)) {
+        nj_host_free(vm, bytes);
+        return;
+    }
+    nj_host_free(vm, bytes);
+
+    this_name = nj_cp_class_name(newc, newc->this_cp);
+    super_name = nj_cp_class_name(newc, newc->super_cp);
+    if (!this_name || strcmp(this_name, canvas_name) != 0 ||
+        !super_name || strcmp(super_name, fullcn_name) != 0 ||
+        (newc->flags & NJ_ACC_INTERFACE) != 0u) {
+        /* Not the Moto structure: leave the built-in class untouched. */
+        return;
+    }
+
+    /* Replace the old built-in slot in place rather than adding a second
+     * class with the same name (snapshot loading requires unique names). */
+    class_unlink_hash(vm, oldc);
+    newc->id = vm->next_class_id++;
+    {
+        nj_u4 h = name_hash(newc->name) & (NJ_CLASS_HASH - 1u);
+        newc->next_hash = vm->class_head[h];
+        vm->class_head[h] = newc;
+    }
+    vm->classes[slot] = newc;
+
+    /* The old class has been removed from the lookup tables; drop every
+     * cache that may still point at it. */
+    if (vm->cp_cache && vm->cp_cache_size) {
+        memset(vm->cp_cache, 0,
+               (size_t)vm->cp_cache_size * sizeof(nj_cpentry));
+    }
+    vm->cp_cache_used = 0u;
+    vm->cp_cache_hits = 0u;
+    vm->cp_cache_misses = 0u;
+    for (i = 0u; i < (nj_u2)NJ_CLASS_FIND_SLOTS; i++) {
+        vm->find_key[i] = NULL;
+        vm->find_cls[i] = NULL;
+    }
+    vm->find_hits = 0u;
+    vm->find_misses = 0u;
+    for (i = 0u; i < (nj_u2)NJ_FIELD_CACHE_SLOTS; i++) {
+        vm->fld_memo[i] = NULL;
+    }
+    for (i = 0u; i < (nj_u2)NJ_CLASS_CACHE_SLOTS; i++) {
+        vm->cls_memo[i] = NULL;
+    }
+    for (k = 0u; k < (nj_u4)NJ_BRIDGE_CACHE_SLOTS; k++) {
+        vm->bridge_memo[k].start = NULL;
+        vm->bridge_memo[k].method = NULL;
+    }
+#if NJ_ENABLE_HOT_FIELDS
+    for (k = 0u; k < (nj_u4)NJ_HF_COUNT; k++) {
+        vm->hot_field[k] = NULL;
+    }
+#endif
+    vm->resolve_fail = NJ_RESOLVE_OK;
+    vm->resolve_cls = NULL;
+    vm->resolve_name = NULL;
 }

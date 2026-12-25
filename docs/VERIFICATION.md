@@ -29,6 +29,24 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-26 JAR `FullCanvas`/`FullCn` override
+
+- **VERIFIED** a JAR shipping both `com/nokia/mid/ui/FullCanvas` and
+  `com/hellomoto/fullscreen/FullCn`, with `FullCanvas` extending `FullCn`,
+  now gets its own class hierarchy: `test_fullcanvas_override` checks
+  `instanceof FullCn`, the bundled dimensions and the superclass, while
+  `test_fullcanvas_builtin` checks that a JAR without `FullCn` keeps the
+  built-in Nokia `FullCanvas` (superclass `javax.microedition.lcdui.Canvas`).
+- **VERIFIED** `3D FerrariExperience.jar` reaches its first frame instead of
+  failing with `ClassCastException`. The corpus gate reports
+  `3D FerrariExperience 176x208 15 frames 246 colours CHANGED=2 THR=2 IO=8
+  GFX=4973 PASS`, `passed: 1 failed: 0`; a 120-frame headless run exits 0.
+- **VERIFIED** fatal-only sweep over 53 distinct collected JARs that bundle
+  both classes: **0 fatal / 53**, `known 0` (16 MB heap, 150 frames, 30 fps).
+- **VERIFIED** full `ctest --test-dir build --output-on-failure -j4`:
+  **237/237 passed**. Details:
+  [the FullCanvas override note](notes/2026-12-26-fullcanvas-override.md).
+
 ## 2026-12-26 Media `resource://` locator
 
 - **VERIFIED** `Manager.createPlayer(String)` now opens `resource://` JAR entries
