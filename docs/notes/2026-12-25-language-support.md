@@ -54,13 +54,17 @@ pieces were page metadata and first-paint language. The shell now:
   `document.documentElement.lang` and the document title before the
   stylesheet loads, then lets `i18n.js`/`main.js` set the toggle label and
   library text;
-* uses language-neutral `index.html` titles and `manifest.json` name/description;
+* uses a language-neutral `index.html` title and `manifest.json` name (the
+  manifest description stays English, since manifest metadata is not localized
+  by the browser);
 * bumps the service-worker cache to `nj2me-shell-2026-12-25a` so installed
-  shells pick up the new metadata.
+  shells pick up the new metadata (the later web device-profile work bumps it
+  again to `nj2me-shell-2026-12-25b`);
 
 `tools/web_test/web_browser_test.mjs` now switches to English and verifies
 `html[lang]`, the title, the button label, the search placeholder and the saved
-preference, then switches back to Chinese. All 45 browser checks pass.
+preference, then switches back to Chinese. All 45 browser checks passed at the
+time (46 after the later device-profile check).
 
 ## Verification
 
@@ -69,5 +73,6 @@ preference, then switches back to Chinese. All 45 browser checks pass.
 * Modern Android sources compile against `android-34/android.jar`; legacy
   sources compile with a dummy `R` class.
 * `ctest -R 'test_client_(config|ui)'` — both desktop client tests pass.
-* `tools/web_test/web_browser_test.mjs` — 45/45 browser checks pass.
+* `tools/web_test/web_browser_test.mjs` — 45/45 browser checks passed at the
+  time (46/46 after the later device-profile check).
 * `ctest --test-dir build -j4` — 235/235 registered tests pass.

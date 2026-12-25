@@ -199,7 +199,7 @@ shell ship with **English** and **简体中文** interfaces.
 | **Android** | Follows the device language: Chinese when the system language starts with `zh`, English otherwise. |
 | **Web shell** | Uses the saved preference, or the browser language on the first visit, with a one-click **中文 / English** switcher in the library header. The choice is remembered in `localStorage`. |
 
-The browser shell's manifest and page title are language-neutral, and a small
+The browser shell's manifest name and page title are language-neutral, and a small
 bootstrap script sets the document language before the styles load. Details and
 test evidence are in the [language-support note](docs/notes/2026-12-25-language-support.md).
 Desktop and Android translations live next to their UI; the web shell's two

@@ -179,8 +179,9 @@ updates the library header's `中文 / English` button.
 
 `web/index.html` is language-neutral: a small inline bootstrap in `<head>` sets
 the initial `<html lang>` and title before the stylesheet loads, avoiding a
-flash of the wrong language. The manifest name and description are likewise
-language-neutral. The browser test in `tools/web_test/web_browser_test.mjs`
+flash of the wrong language. The manifest name is language-neutral (its
+description stays English, since manifest metadata is not localized by the
+browser). The browser test in `tools/web_test/web_browser_test.mjs`
 clicks the language button, checks `html[lang]`, the title, the button label,
 the search placeholder and `localStorage`, and switches back to Chinese.
 
