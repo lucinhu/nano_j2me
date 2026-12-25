@@ -63,7 +63,8 @@ are for all other Micro3D classes in that configuration.
 
   A 120-frame headless run exits 0. The title catches
   `MediaException: unsupported protocol: resource` for its WAV/MIDI resource
-  names; that resource-protocol gap is unrelated to J3D and remains.
+  names; that resource-protocol gap was unrelated to J3D and was closed by
+  [the media resource locator note](2026-12-26-media-resource-locator.md).
 - Full `ctest --test-dir build --output-on-failure -j4`: **235/235 passed**.
 - A separate `NJ_ENABLE_MASCOT=0` build compiles; `test_mascot` skips,
   `test_lcdui` passes 11862 assertions and `test_save` passes 2669 checks.

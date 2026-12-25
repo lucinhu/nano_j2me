@@ -242,6 +242,21 @@ int main(int argc, char **argv)
         ok(field(cap.buf, "AUDIO http=", v, sizeof(v)) &&
            strcmp(v, "unsupported protocol: http") == 0,
            "an unsupported protocol is refused BY NAME, not silently");
+        ok(field(cap.buf, "AUDIO reswav=", v, sizeof(v)) &&
+           strcmp(v, "200000") == 0,
+           "resource:// loads the JAR WAV through createPlayer(String)");
+        ok(field(cap.buf, "AUDIO reswavstate=", v, sizeof(v)) &&
+           strcmp(v, "300") == 0,
+           "the resource WAV Player reaches PREFETCHED without opening the device");
+        ok(field(cap.buf, "AUDIO resmissing=", v, sizeof(v)) &&
+           strcmp(v, "javax.microedition.io.ConnectionNotFoundException") == 0,
+           "a missing resource:// entry raises ConnectionNotFoundException");
+        ok(field(cap.buf, "AUDIO resmissingurl=", v, sizeof(v)) &&
+           strcmp(v, "resource://res/no-such.wav") == 0,
+           "the exception names the missing resource URL");
+        ok(field(cap.buf, "AUDIO resourceproto=", v, sizeof(v)) &&
+           strcmp(v, "true") == 0,
+           "getSupportedProtocols() advertises resource");
         ok(contains(cap.buf, "AUDIO badnote=IAE"),
            "Manager.playTone refuses a note above 127");
         ok(contains(cap.buf, "AUDIO baddur=IAE"),

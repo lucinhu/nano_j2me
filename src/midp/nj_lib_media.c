@@ -44,8 +44,9 @@
  * WHAT IS NOT IMPLEMENTED
  * ---------------------------------------------------------------------------
  * No streaming protocols (http:// and rtsp:// raise MediaException rather than
- * pretending), no MPEG audio, no MP4, no AMR wideband, no video, no audio
- * capture, and no custom controls beyond ToneControl and VolumeControl.
+ * pretending; resource:// reads a JAR entry), no MPEG audio, no MP4, no AMR
+ * wideband, no video, no audio capture, and no custom controls beyond
+ * ToneControl and VolumeControl.
  * Realize/prefetch are state transitions with real work behind them (the WAV is
  * parsed at realize) rather than no-ops, because a game that checks getState()
  * must see the truth.
@@ -4107,6 +4108,87 @@ NJFN(media_createPlayer_stream)
     return NJ_OK;
 }
 
+/*
+ * resource:// sounds like a network protocol but is a JAR entry in this
+ * runtime: the application bytes are already loaded, and the reference
+ * implementations route it through the same stream path as a resource
+ * InputStream.  Let media_createPlayer_stream() sniff the MIME type, matching
+ * Connector.openInputStream() + createPlayer(stream, null) in the J2ME-Loader
+ * reference.
+ *
+ * The leading slashes after the scheme are optional.  A missing or empty
+ * entry is the same failure Connector.openInputStream() reports, so callers
+ * that branch on IOException see ConnectionNotFoundException instead of a
+ * silent Player.
+ */
+static nj_status media_createPlayer_resource(nj_vm *vm, nj_thread *th,
+                                              nj_ref url, nj_value *ret)
+{
+    char u[512];
+    int need = nj_string_to_utf8(url, u, (int)sizeof u);
+    const char *path;
+    nj_app *app = (nj_app *)vm->loader_ud;
+    void *data;
+    nj_u4 len = 0u;
+    nj_u4 mark;
+    nj_ref bytes;
+    nj_ref in;
+    nj_value a[1];
+    nj_value sargs[2];
+    nj_status rc;
+
+    if (need <= 0 || (size_t)need >= sizeof u) {
+        return nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
+                        u[0] ? u : "resource:");
+    }
+    path = u + 9;                       /* strlen("resource:") */
+    while (*path == '/') {
+        path++;
+    }
+    if (app == NULL || *path == '\0') {
+        return nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
+                        u);
+    }
+    data = nj_app_resource(vm, app, path, &len);
+    if (data == NULL || len == 0u) {
+        if (data != NULL) {
+            nj_host_free(vm, data);
+        }
+        return nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
+                        u);
+    }
+
+    mark = nj_root_mark(vm);
+    bytes = nj_byte_array_new(vm, len);
+    if (!bytes) {
+        nj_host_free(vm, data);
+        nj_root_release(vm, mark);
+        return NJ_ERR;
+    }
+    memcpy(bytes->u.bytes, data, (size_t)len);
+    nj_host_free(vm, data);
+    bytes = nj_root(vm, bytes);
+
+    in = nj_object_new(vm, "java/io/ByteArrayInputStream");
+    if (!in) {
+        nj_root_release(vm, mark);
+        return NJ_ERR;
+    }
+    in = nj_root(vm, in);
+    a[0].r = bytes;
+    if (nj_call_special(vm, in, "java/io/ByteArrayInputStream", "<init>",
+                        "([B)V", a, NULL) != NJ_OK) {
+        nj_root_release(vm, mark);
+        return NJ_ERR;
+    }
+
+    sargs[0].r = in;
+    sargs[1].r = NULL;                  /* sniff the resource's type */
+    rc = media_createPlayer_stream(vm, th, sargs, ret);
+    nj_root_release(vm, mark);
+    return rc;
+}
+
 NJFN(media_createPlayer_url)
 {
     nj_ref url = NJ_ARG_REF(args, 0);
@@ -4119,6 +4201,12 @@ NJFN(media_createPlayer_url)
     }
     c = nj_string_chars(url);
     n = (int)nj_string_len(url);
+
+    if (n >= 9 && c[0] == 'r' && c[1] == 'e' && c[2] == 's' && c[3] == 'o'
+        && c[4] == 'u' && c[5] == 'r' && c[6] == 'c' && c[7] == 'e'
+        && c[8] == ':') {
+        return media_createPlayer_resource(vm, th, url, ret);
+    }
 
     /*
      * The standard Manager.TONE_DEVICE_LOCATOR is "device://tone".  The old
@@ -4250,21 +4338,30 @@ NJFN(media_supported_types)
 
 NJFN(media_supported_protocols)
 {
-    /* One element: "tone" - see media_supported_types() for the rooting. */
+    /* See media_supported_types() for the rooting.  resource:// is the JAR
+     * locator createPlayer(String) accepts; tone is the legacy/device locator. */
     nj_u4 mark = nj_root_mark(vm);
     nj_ref s = nj_string_new(vm, "tone");
+    nj_ref r;
     nj_ref a;
     if (!s) {
         nj_root_release(vm, mark);
         return NJ_ERR;
     }
     s = nj_root(vm, s);
-    a = nj_array_new(vm, "java/lang/String", 1u);
+    r = nj_string_new(vm, "resource");
+    if (!r) {
+        nj_root_release(vm, mark);
+        return NJ_ERR;
+    }
+    r = nj_root(vm, r);
+    a = nj_array_new(vm, "java/lang/String", 2u);
     if (!a) {
         nj_root_release(vm, mark);
         return NJ_ERR;
     }
     a->u.refs[0] = s;
+    a->u.refs[1] = r;
     nj_root_release(vm, mark);
     ret->r = a;
     return NJ_OK;

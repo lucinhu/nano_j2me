@@ -29,6 +29,27 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-26 Media `resource://` locator
+
+- **VERIFIED** `Manager.createPlayer(String)` now opens `resource://` JAR entries
+  through the normal stream Player path. `tests/test_audio.c` drives the
+  regenerated `tests/fixtures/audiodemo.jar` (`tools/make_audio_jar.sh`) and
+  passes **80 checks, 0 failures**: the resource WAV reports duration `200000`
+  and reaches PREFETCHED (`300`), a missing entry raises
+  `javax.microedition.io.ConnectionNotFoundException` naming the URL,
+  `Manager.getSupportedProtocols(null)` includes `resource`, and `http://` still
+  reports `unsupported protocol: http`. The resource Player does not open the
+  PCM device, so the existing port counters remain `pcm_opens=3` and
+  `pcm_frames=7070`.
+- **VERIFIED** `3DBoxing.jar` now loads `sound/m1.wav`-`m4.wav` and
+  `sound/bgm.mid` through `resource://`; a 300-frame headless run exits 0 with
+  `initWav End` and `initMidiI End` and no `MediaException`. The corpus gate
+  reports `3DBoxing 176x208 15 frames 14 colours CHANGED=1 THR=2 IO=0 GFX=3600
+  PASS (static picture)`, `passed: 1 failed: 0`.
+- **VERIFIED** full `ctest --test-dir build --output-on-failure -j4`:
+  **235/235 passed**. Details:
+  [the media resource locator note](notes/2026-12-26-media-resource-locator.md).
+
 ## 2026-12-25 Vodafone J3D
 
 - **VERIFIED** `tests/test_mascot.c` adds a J3D section and passes with

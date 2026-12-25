@@ -260,6 +260,37 @@ public class AudioDemo extends MIDlet implements PlayerListener {
             }
 
             /* 4. An unsupported protocol must be refused BY NAME. */
+            /* A JAR resource addressed through Manager.createPlayer(String). */
+            try {
+                Player r = Manager.createPlayer("resource://res/beep.wav");
+                r.realize();
+                r.prefetch();
+                System.out.println("AUDIO reswav=" + r.getDuration());
+                System.out.println("AUDIO reswavstate=" + r.getState());
+                r.deallocate();
+                r.close();
+            } catch (Exception e) {
+                System.out.println("AUDIO reswavfail=" + e);
+            }
+            try {
+                Manager.createPlayer("resource://res/no-such.wav");
+                System.out.println("AUDIO resmissing=accepted");
+            } catch (Exception e) {
+                System.out.println("AUDIO resmissing=" + e.getClass().getName());
+                System.out.println("AUDIO resmissingurl=" + e.getMessage());
+            }
+            {
+                String[] protocols = Manager.getSupportedProtocols(null);
+                boolean found = false;
+                for (int i = 0; i < protocols.length; i++) {
+                    if ("resource".equals(protocols[i])) {
+                        found = true;
+                    }
+                }
+                System.out.println("AUDIO resourceproto=" + found);
+            }
+
+            /* 5. An unsupported protocol must be refused BY NAME. */
             try {
                 Manager.createPlayer("http://example.com/a.mid");
                 System.out.println("AUDIO http=accepted");
