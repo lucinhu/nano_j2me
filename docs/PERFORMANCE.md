@@ -4536,3 +4536,65 @@ into the Canvas' companion and the fallback Canvas-to-screen copy is 1:1, so
 `fsr1` and `pixel-art` gain as well (200 frames at 8x: 3.950 to 2.820 s and
 2.617 to 1.503 s; 120 dumped frames per sampler byte-identical to HEAD).
 See `docs/notes/2026-11-29-direct-canvas-present.md`.
+
+## M3G RGB565 Gouraud spans and background image writes (2026-12-26)
+
+Doom3D (`tests/games/毁灭战士3_10598.jar`) on the headless port spends its
+user time in M3G rasterisation.  A 12000-frame `-O2 -g -DNDEBUG -pg` profile
+before the change:
+
+| function | self | calls | share |
+| --- | ---: | ---: | ---: |
+| `sw_span` | 4.78 s | 80,362,444 | 35.78% |
+| `sw_span_flat_tex565` | 2.73 s | 61,586,426 | 20.43% |
+| `sw_tri_band` | 2.44 s | 24,294,984 | 18.26% |
+| `m3g_background_image` | 1.90 s | 23,772 | 14.22% |
+
+The general `sw_span` was serving every Gouraud shaded, nearest-sampled RGBA
+MODULATE span on an RGB565 target; only ARGB already had a dedicated Gouraud
+texture loop.  A temporary 1000-frame counter recorded mask `0x5b1d` on every
+general-loop hit (Gouraud, near texture, `st_outer`, 4-byte texture, texfunc
+227, no fog, blend 64, alpha write, threshold 0, RGB565).  GDB at the same
+loop showed Doom3's background `Image2D` is a 249x320 RGBA8888 image stretched
+to a 240x320 RGB565 surface, so its per-pixel generic `m3g_pixel_write()` was
+hot as well.
+
+`sw_span_gouraud_tex565` (`src/midp/m3g/spans.inc:779`) specializes that span
+class for RGB565, with the same depth stepping, nearest/repeat texel
+selection, `sw_div255` modulation, alpha test/blend and depth write as the
+general loop, and a direct two-byte pack/store.  The narrow dispatch condition
+is at `src/midp/m3g/triangle.inc:122` and the selection at
+`src/midp/m3g/triangle.inc:422`.  `m3g_background_image`
+(`src/midp/nj_lib_m3g.c:4314`) now packs RGBA8888 to RGB565 and stores two
+bytes directly for that target/source combination; all other paths are
+unchanged.
+
+Five alternating 3000-frame runs on CPU 5, measuring user CPU with the shell
+`time` builtin (`--port headless --heap 16 --fps 0 --run-frames 3000
+--stats`):
+
+| run | before | after |
+| --- | ---: | ---: |
+| 1 | 3.675 s | 3.372 s |
+| 2 | 3.707 s | 3.419 s |
+| 3 | 3.838 s | 3.397 s |
+| 4 | 3.796 s | 3.445 s |
+| 5 | 3.831 s | 3.568 s |
+| median | 3.796 s | 3.419 s |
+| minimum | 3.675 s | 3.372 s |
+
+The median improves 9.9% (minimum 8.2%).  The 12000-frame profile after the
+change (same build options): `sw_span_gouraud_tex565` 4.05 s / 33.12%,
+`sw_span_flat_tex565` 3.17 s / 25.92%, `sw_tri_band` 2.10 s / 17.17%,
+`m3g_background_image` 1.29 s / 10.55%; total sample time 13.36 s to 12.23 s.
+The new Gouraud loop is now the largest span cost.
+
+Deterministic 30-frame dumps (`--deterministic --dump-frames`, every 5
+frames) from the before and after binaries have identical SHA-256 digests
+for all six PPMs.  `ctest --test-dir build --output-on-failure -j 8` passes
+**237/237**; a separate Release build with `-DNJ_M3G_FAST_PATHS=0` builds and
+passes `test_m3g`, `test_m3g_targets` and `test_m3g_triangles`.
+Evidence is in `.local-tools/debug-runs/m3g-rgb565-20261226/`
+(`bench-ab.txt`, `frame-sha256.txt`, `ctest.log`, `ctest-nofast.log`,
+`gprof-before.txt`, `gprof-after.txt`).  Details:
+[the RGB565 Gouraud note](notes/2026-12-26-m3g-rgb565-gouraud.md).

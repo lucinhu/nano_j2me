@@ -769,6 +769,93 @@ static nj_u4 sw_span_gouraud_texargb(const m3g_span *p)
     return drawn;
 }
 
+/* Gouraud-shaded span with a nearest-sampled RGBA texture on an RGB565
+   target, under the same MODULATE/ALPHA/no-fog state as the ARGB fast path
+   above.  This is the class the general loop served for most of a textured
+   3D title's fill when the target is RGB565 (measured on Doom3): the body
+   is the near-texture branch of sw_span(), specialised for RGB565 stores
+   and with the invariant state hoisted.  The output must remain byte for
+   byte identical to the general path. */
+static nj_u4 sw_span_gouraud_tex565(const m3g_span *p)
+{
+    int px;
+    nj_u4 drawn = 0u;
+    m3g_sw *sw = p->sw;
+    int st_outer = p->st_outer;
+    int depth_constant = p->depth_constant;
+    int dtest = p->dtest;
+    int dwrite = p->dwrite;
+    int xl = p->xl;
+    int xr = p->xr;
+    nj_u4 flat = p->flat;
+    nj_u4 flat_a = (flat >> 24) & 0xFFu;
+    nj_s4 constant_key = p->constant_key;
+    nj_s4 *z = p->z;
+    nj_size o = p->o;
+    nj_u1 *drow = p->drow;
+    float ia = p->ia;
+    float pg = p->pg;
+    float ph = p->ph;
+    float pk = p->pk;
+    float rr = p->rr;
+    float rgc = p->rgc;
+    float rbc = p->rbc;
+    float dxg = p->dxg, dxh = p->dxh, dxk = p->dxk;
+    float dxr = p->dxr, dxgc = p->dxgc, dxb = p->dxb;
+    m3g_z zi = p->zi;
+    const nj_u1 *tex = sw->tex;
+    const int texw = sw->tex_w, texh = sw->tex_h;
+    const int clamp_s = sw->wrap_s == 240;
+    const int clamp_t = sw->wrap_t == 240;
+
+    for (px = xl; px <= xr; px++, o++, drow += 2, pg += dxg, ph += dxh,
+        pk += dxk, rr += dxr, rgc += dxgc, rbc += dxb) {
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
+        nj_u4 c, ta;
+        int u, v;
+        const nj_u1 *tp;
+
+        if (key <= 0) {
+            continue;
+        }
+        if (dtest && key < z[o]) {
+            continue;
+        }
+        c = (flat & 0xFF000000u) | ((nj_u4)(rr * ia + 0.5f) << 16) |
+            ((nj_u4)(rgc * ia + 0.5f) << 8) | (nj_u4)(rbc * ia + 0.5f);
+        if (st_outer) {
+            u = clamp_s ? sw_nearest_coord(ph / pg, texw)
+                        : sw_repeat_coord(ph / pg, texw);
+            v = clamp_t ? sw_nearest_coord(pk / pg, texh)
+                        : sw_repeat_coord(pk / pg, texh);
+        } else {
+            float rcp = 1.0f / pg;
+            float s = ph * rcp;
+            float t = pk * rcp;
+            u = clamp_s ? sw_nearest_coord(s, texw) : sw_repeat_coord(s, texw);
+            v = clamp_t ? sw_nearest_coord(t, texh) : sw_repeat_coord(t, texh);
+        }
+        tp = tex + ((nj_size)v * (nj_size)texw + (nj_size)u) * 4u;
+        ta = flat_a == 255u ? (nj_u4)tp[3] :
+             sw_div255(flat_a * (nj_u4)tp[3] + 127u);
+        c = (ta << 24) | (sw_div255(tp[0] * ((c >> 16) & 0xFFu)) << 16) |
+            (sw_div255(tp[1] * ((c >> 8) & 0xFFu)) << 8) |
+            sw_div255(tp[2] * (c & 0xFFu));
+        if (dwrite) {
+            z[o] = key;
+        }
+        if (ta < 255u) {
+            c = sw_blend_alpha_argb(c, m3g_pixel_read(drow, NJ_PIXFMT_RGB565));
+        }
+        {
+            nj_u2 v2 = m3g_pack565(c);
+            memcpy(drow, &v2, sizeof(v2));
+        }
+        drawn = 1u;
+    }
+    return drawn;
+}
+
 /* Flat alpha and per-vertex alpha share interpolation on both targets. */
 static inline nj_u4 sw_span_gouraud(const m3g_span *p, int format)
 {

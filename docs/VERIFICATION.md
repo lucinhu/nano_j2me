@@ -29,6 +29,24 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-26 M3G RGB565 Gouraud spans and background images
+
+- **VERIFIED** a new RGB565 Gouraud nearest-RGBA MODULATE span loop and a
+  16-bit RGB565 background-image packed store preserve output and reduce
+  Doom3 CPU work.  Five alternating 3000-frame runs on CPU 5 measured user
+  CPU (before median 3.796 s, after median 3.419 s; 9.9% lower median,
+  8.2% lower minimum).  The 12000-frame `-pg` profile sample total fell
+  from 13.36 s to 12.23 s, with the new span function (4.05 s, 33.12%)
+  replacing the general `sw_span` cost.
+- **VERIFIED** deterministic 30-frame PPM dumps (frames 5, 10, 15, 20, 25,
+  30) are SHA-256 identical between the before and after binaries.
+- **VERIFIED** `ctest --test-dir build --output-on-failure -j 8`:
+  **237/237 passed**.  A separate Release build with
+  `-DNJ_M3G_FAST_PATHS=0` also builds and passes `test_m3g`,
+  `test_m3g_targets` and `test_m3g_triangles` (3/3).  Evidence:
+  `.local-tools/debug-runs/m3g-rgb565-20261226/`.  Details:
+  [the RGB565 Gouraud note](notes/2026-12-26-m3g-rgb565-gouraud.md).
+
 ## 2026-12-26 JAR `FullCanvas`/`FullCn` override
 
 - **VERIFIED** a JAR shipping both `com/nokia/mid/ui/FullCanvas` and

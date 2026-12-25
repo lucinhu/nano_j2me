@@ -35,7 +35,7 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
 #if NJ_M3G_FAST_PATHS
     int flat_opaque;
     int flat_tex, flat_tex565, flat_texargb;
-    int gouraud_texargb;
+    int gouraud_texargb, gouraud_tex565;
 #endif
 #if NJ_M3G_FAST_PATHS
     int fog_state = 0; /* 0 per pixel, 1 no fog, 2 fully fogged */
@@ -119,6 +119,10 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
                       !alpha_ramp && sw->tex_bpp == 4 && sw->texfunc == 227 &&
                       !sw->fog && sw->blend == 64 && sw->athresh == 0 &&
                       sw->awrite;
+    gouraud_tex565 = tex_near && format == NJ_PIXFMT_RGB565 && gouraud &&
+                     !alpha_ramp && sw->tex_bpp == 4 && sw->texfunc == 227 &&
+                     !sw->fog && sw->blend == 64 && sw->athresh == 0 &&
+                     sw->awrite;
 #endif
     ia = 1.0f / area;
     /* The linear ramp's two saturated halves can be decided per triangle:
@@ -415,6 +419,7 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     } else if (flat_tex565) shade = sw_span_flat_tex565;
     else if (flat_texargb) shade = sw_span_flat_texargb;
     else if (gouraud_texargb) shade = sw_span_gouraud_texargb;
+    else if (gouraud_tex565) shade = sw_span_gouraud_tex565;
     else if ((gouraud || (NJ_M3G_FIXED_SPANS && !has_tex && alpha_ramp)) &&
              !sw->sprite && !sw->fog && sw->blend == 64 &&
              sw->awrite && sw->athresh == 0) {

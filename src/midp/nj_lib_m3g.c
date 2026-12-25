@@ -4311,13 +4311,28 @@ static void m3g_background_image(nj_vm *vm, nj_ref self, nj_ref bg, nj_ref targe
         if (cols) {
             const nj_u1 *srow = src + (nj_size)sy * ((nj_size)iw * bpp);
             int c;
-            for (c = 0; c < span; c++) {
-                const nj_u1 *p;
-                int sx = cols[c];
-                if (sx < 0) { continue; }
-                p = srow + (nj_size)sx * bpp;
-                m3g_pixel_write(row + (nj_size)(x0 + c) * dst_bpp, surface->format,
-                    0xFF000000u | ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | p[2]);
+            if (surface->format == NJ_PIXFMT_RGB565 && bpp == 4) {
+                nj_u1 *drow = row + (nj_size)x0 * 2u;
+                for (c = 0; c < span; c++, drow += 2) {
+                    const nj_u1 *p;
+                    int sx = cols[c];
+                    nj_u2 v2;
+                    if (sx < 0) { continue; }
+                    p = srow + ((nj_size)sx << 2);
+                    v2 = (nj_u2)((((nj_u4)p[0] << 8) & 0xf800u) |
+                                 (((nj_u4)p[1] << 3) & 0x07e0u) |
+                                 ((nj_u4)p[2] >> 3));
+                    memcpy(drow, &v2, sizeof(v2));
+                }
+            } else {
+                for (c = 0; c < span; c++) {
+                    const nj_u1 *p;
+                    int sx = cols[c];
+                    if (sx < 0) { continue; }
+                    p = srow + (nj_size)sx * bpp;
+                    m3g_pixel_write(row + (nj_size)(x0 + c) * dst_bpp, surface->format,
+                        0xFF000000u | ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | p[2]);
+                }
             }
         } else {
             for (x = x0; x < x1; x++) {
