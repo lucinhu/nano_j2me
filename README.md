@@ -4,7 +4,7 @@
 
 [![latest release](https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue)](https://github.com/lucinhu/nano_j2me/releases/latest)
 [![licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![tests](https://img.shields.io/badge/ctest-232%20passing-brightgreen)](docs/VERIFICATION.md)
+[![tests](https://img.shields.io/badge/ctest-235%20passing-brightgreen)](docs/VERIFICATION.md)
 [![sanitized](https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen)](tools/run_sanitized_tests.sh)
 [![C99](https://img.shields.io/badge/C99-no%20dependencies-informational)](#design-commitments)
 
@@ -34,11 +34,14 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
   JPEG, GIF, WAV, AMR-NB, MP3, MIDI, H.263 and MPEG-4 Part 2 are in-tree.
 - **Vendor APIs from real games, implemented honestly.** The Nokia UI
   extensions (`MultipointTouch`, `CanvasItem` overlays, `FullCanvas`, the
-  clipboard/indicator/notification/gesture families), Siemens
-  `color_game` layers and sprites, Sprint PCS carrier media wrappers, the
-  Immersion VibeTonz stub, the JSR-177 `pki` certificate/exception linkage
-  surface, the JSR-82 Bluetooth state/surface calls and JSR-75 file sizes are
-  all present because shipped games link them;
+  clipboard/indicator/notification/gesture families), the Siemens
+  `com.siemens.mp.*` game, 2D, IO, media, message and image families,
+  Vodafone `DeviceControl` and sound wrappers, RIM/BlackBerry `Application`
+  and listener interfaces, Samsung `AudioClip`, Sprint PCS carrier media
+  wrappers, the Motorola vibrator, the Immersion VibeTonz stub, the JSR-177
+  `pki` certificate/exception linkage surface, the JSR-82 Bluetooth
+  state/surface calls and JSR-75 file sizes are all present because shipped
+  games link them;
   where the emulated handset has no hardware (no motor, no carrier audio) the
   call is a documented no-op rather than a fake success.
 - **Every finger.** The Android APK, the libretro core and the headless runner
@@ -49,14 +52,15 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
   (about ten callbacks). The runtime keeps zero mutable global state; several VMs
   can coexist in one process, and `nj_vm_destroy()` returns the bytes it released.
 - **Cheatable.** The libretro core accepts `<arena offset>:<hex bytes>` cheat codes over the exposed Java arena and re-applies them every frame (frontend cheat search gives the offsets); the Android APK has the same engine with an in-game panel that **searches** for a value, narrows the candidate list, **change-searches** by the control-variable method (record a baseline, then keep addresses that changed / stayed / grew / shrank) and generates the code, with a choice between a continuous code and a single write. Both read the same file format. See [the cheat note](docs/notes/2026-11-19-android-cheat-editor.md), [the search note](docs/notes/2026-11-19-cheat-search.md) and [the change-search note](docs/notes/2026-11-22-cheat-change-search.md).
-- **Verifiable.** 232 registered tests pass under `ctest`; 399 of the 404
+- **Verifiable.** 235 registered tests pass under `ctest`; 399 of the 404
   in-repository corpus titles run (the exceptions are one game that throws
   inside its own thread, one title that exits by itself after 91 frames, two
   that never show a frame, and one truncated archive), and the 646-title
-  fetched corpus brings the measured total to 1036 running titles. The whole
-  measured corpus also runs under an ASan+UBSan build with zero sanitizer
-  reports; every claim below is checked by a test, a gate or a recorded
-  playback.
+  fetched corpus brings the measured total to 1036 running titles. A separate
+  808-title fetched batch was launch-scanned for missing classes, methods and
+  fields with zero linkage errors. The whole measured corpus also runs under
+  an ASan+UBSan build with zero sanitizer reports; every claim below is checked
+  by a test, a gate or a recorded playback.
 
 ## Screenshots
 
@@ -187,7 +191,7 @@ the fixtures are ~1 MB of regenerable data):
 
 ```sh
 cmake --build build --target nj_fixtures
-ctest --test-dir build --output-on-failure     # 232 tests
+ctest --test-dir build --output-on-failure     # 235 tests
 ```
 
 The fixture step is separate on purpose: a plain `cmake --build` stays a compile
@@ -332,6 +336,7 @@ that way:
 | Mascot Capsule Micro3D v3: figures, command lists, affine/parallel/perspective projections | complete |
 | Networking: `http(s)://` and `socket://` via portable port hooks; Bluetooth discovery and JSR 256 sensors | complete where a port supplies the radio |
 | Software rasterizer, bitmap fonts, image decoders, DEFLATE/ZIP | complete |
+| Vendor APIs: Nokia UI, Siemens, Vodafone, RIM/BlackBerry, Samsung, Motorola, Sprint PCS, Immersion | present for shipped games; hardware-less calls are documented no-ops |
 | Execution engines | interpreter, plus opt-in RV32, ARM64, x86-64 and MIPS32 JITs |
 
 Compatibility is measured, not claimed: of the 404-title corpus in
@@ -385,7 +390,7 @@ docs/               architecture, porting, compatibility, performance
 | [docs/LIBRETRO.md](docs/LIBRETRO.md) | building and using the RetroArch core |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | what is implemented, what is not, and how titles fail |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | known behavioural limits of the runtime and the libretro core, with evidence |
-| [docs/CORPUS.md](docs/CORPUS.md) | the 404-title compatibility corpus and its results |
+| [docs/CORPUS.md](docs/CORPUS.md) | the 404-title compatibility corpus, fetched batches and API-linkage scans |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | measured performance, per platform |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | the test ledger: what was run, on which build |
 

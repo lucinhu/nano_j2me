@@ -4,7 +4,7 @@
 
 [![最新版本](https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue)](https://github.com/lucinhu/nano_j2me/releases/latest)
 [![许可证](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![测试](https://img.shields.io/badge/ctest-232%20passing-brightgreen)](docs/VERIFICATION.md)
+[![测试](https://img.shields.io/badge/ctest-235%20passing-brightgreen)](docs/VERIFICATION.md)
 [![sanitized](https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen)](tools/run_sanitized_tests.sh)
 [![C99](https://img.shields.io/badge/C99-no%20dependencies-informational)](#设计承诺)
 
@@ -30,6 +30,14 @@
 - **零依赖。** 有 `cc` 和 CMake 就够了。不需要 C++、不需要 JVM、裸机端不需要
   libc，也不需要 zlib/libpng/libjpeg——DEFLATE、PNG、JPEG、GIF、WAV、AMR-NB、
   MP3、MIDI、H.263 和 MPEG-4 Part 2 全部在树内实现。
+- **真实游戏用到的厂商 API，按实际语义实现。** Nokia UI 扩展（`MultipointTouch`、
+  `CanvasItem` 叠加层、`FullCanvas` 以及剪贴板/指示器/通知/手势系列）、Siemens
+  `com.siemens.mp.*` 的游戏/2D/IO/媒体/短信/图像类、Vodafone `DeviceControl`
+  与声音封装、RIM/BlackBerry `Application` 和监听接口、Samsung `AudioClip`、
+  Sprint PCS 运营商媒体封装、Motorola 振动器、Immersion VibeTonz 兼容桩、
+  JSR-177 `pki` 证书/异常链接表面、JSR-82 蓝牙状态/接口调用和 JSR-75 文件大小
+  接口，都因为已有游戏链接而被补齐；模拟机型没有硬件（振动马达、运营商音频）时
+  按文档化 no-op 处理，而不是假装成功。
 - **每根手指。** Android APK、libretro 内核和 headless 运行器都支持多点触摸：
   使用 Nokia `MultipointTouch` API 的游戏能看到整只手，同时 MIDP `Canvas` 的
   指针仍只归第一根手指——并通过 libretro ABI 做了端到端验证
@@ -38,10 +46,11 @@
   回调）。运行时不保存任何可写全局状态；同一进程可以共存多个 VM，
   `nj_vm_destroy()` 会返回它释放的字节数。
 - **可作弊。** libretro 内核接受针对已暴露 Java arena 的 `<arena 偏移>:<十六进制字节>` 作弊码，并在每帧重新写入（偏移来自前端作弊搜索）；Android APK 用同一套引擎，游戏内面板既能编辑作弊码，也能**搜索数值**、缩小候选并一键生成代码，两边读写同一种文件格式。详见 [作弊说明](docs/notes/2026-11-19-android-cheat-editor.md) 与 [搜索说明](docs/notes/2026-11-19-cheat-search.md)。
-- **可验证。** `ctest` 里 232 个测试全部通过；404 个真实游戏的兼容性语料中 399 个
+- **可验证。** `ctest` 里 235 个测试全部通过；404 个真实游戏的兼容性语料中 399 个
   可运行（其余 5 个是游戏自身原因：1 个在自己的线程里抛异常，1 个绘制 91 帧后
   自行退出，2 个不显示画面，1 个是截断的 ZIP）；另 646 个已抓取语料使实测可运行
-  标题达到 1036 个。整套实测语料也在 ASan+UBSan 构建下运行，没有 sanitizer 报告；
+  标题达到 1036 个。另有一批 808 个抓取标题做了启动与链接扫描，未发现缺失类、
+  方法或字段。整套实测语料也在 ASan+UBSan 构建下运行，没有 sanitizer 报告；
   下面每一条说法都有测试、检查脚本或可回放的记录作为依据。
 
 ## 截图
@@ -161,7 +170,7 @@ cmake --build build          # 几秒即可，无任何依赖
 
 ```sh
 cmake --build build --target nj_fixtures
-ctest --test-dir build --output-on-failure     # 232 个测试
+ctest --test-dir build --output-on-failure     # 235 个测试
 ```
 
 测试数据生成是独立步骤：这样普通 `cmake --build` 仍然只是编译，不联网、不需要
@@ -274,6 +283,7 @@ tools/build_libretro_cores.sh --list    # 交叉编译 libretro 核心
 | Mascot Capsule Micro3D v3：figures、命令列表、仿射/平行/透视投影 | 完成 |
 | 网络：通过可移植移植层钩子提供 `http(s)://` 与 `socket://`；蓝牙发现和 JSR 256 传感器 | 在移植层提供无线能力时完成 |
 | 软件光栅器、点阵字体、图像解码器、DEFLATE/ZIP | 完成 |
+| 厂商 API：Nokia UI、Siemens、Vodafone、RIM/BlackBerry、Samsung、Motorola、Sprint PCS、Immersion | 为已有游戏提供；无硬件调用按文档化 no-op |
 | 执行引擎 | 解释器，另有可选的 RV32、ARM64、x86-64 和 MIPS32 JIT |
 
 兼容性是测出来的，不是声称的：[docs/CORPUS.md](docs/CORPUS.md) 的 404 个游戏语料
@@ -323,7 +333,7 @@ docs/               架构、移植、兼容性、性能文档
 | [docs/WEB.md](docs/WEB.md) | WebAssembly 移植：接口、持久化、验证 |
 | [docs/LIBRETRO.md](docs/LIBRETRO.md) | 构建与使用 RetroArch 核心 |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | 已实现与未实现的内容，以及游戏如何失败 |
-| [docs/CORPUS.md](docs/CORPUS.md) | 404 个游戏的兼容性语料及结果 |
+| [docs/CORPUS.md](docs/CORPUS.md) | 404 个游戏的兼容性语料、抓取批次与 API 链接扫描 |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | 各平台的实测性能 |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | 测试清单：在哪个构建上跑过什么 |
 

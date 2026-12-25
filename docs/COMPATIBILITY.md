@@ -47,6 +47,30 @@ unsafety the way a JIT can — but every array access, cast and stack-depth
 assumption is still checked at run time, so malformed input raises a Java error
 rather than corrupting C state.
 
+The built-in class table defaults to `NJ_MAX_CLASSES=1024` in
+`include/nj2me/nj_config.h`, up from 512. A shipped title that declares 235
+classes exhausted the 512-entry table once the runtime's built-in classes were
+loaded, and the loader reported a misleading `NoClassDefFoundError` for a class
+that was present in the JAR; 1024 covers the largest measured title with room
+to spare. A port can lower the value at compile time, trading one large title
+for a smaller table.
+
+Runtime-created primitive arrays carry the class of their array type. The
+results of `String.toCharArray()`, `String.getBytes()` and similar helpers are
+therefore real `char[]`/`byte[]` values for `checkcast`, `instanceof` and
+inherited `Object` methods; older builds created them without a class, so a
+title that stored one in a `Vector` and cast it back raised
+`ClassCastException`. `tests/arrcls/ArrClsDemo` (`tools/check_arrcls.sh`)
+covers this.
+
+## Resource lookup
+
+Some shipped titles name JAR resources with Windows separators, for example
+`resource:GameAPI_Demo\res\title.bin` and `a\res\all.img`. `nj_app_has_resource`
+and `nj_app_resource` normalize `\` to `/` and fall back to the literal
+spelling, so both forms reach the same entry. Class lookup and archive entry
+names are unchanged.
+
 ## Verified titles
 
 `tools/fetch_test_games.sh` pulls the published binaries for *J2ME Games with
@@ -736,6 +760,22 @@ Full write-up, backtrace, hashes and the boundaries:
 [docs/notes/2026-10-22-uc-null-class-crash.md](notes/2026-10-22-uc-null-class-crash.md).
 
 ## API coverage
+
+### Vendor APIs
+
+The vendor families below exist because shipped games link them. Their public
+signatures come from the observed class files; behavior follows the reference
+API contracts, with the inactive hardware surfaces documented here instead of
+silently claiming success. The 2026-12-25 corpus pass and its evidence are in
+[the corpus-gap note](notes/2026-12-25-corpus-gaps-and-vendor-apis.md).
+
+| Family | Surface | Behavior |
+|---|---|---|
+| Siemens `com.siemens.mp.*` | `game` cells/layers/sprites/tiled backgrounds, `GraphicObject`/`GraphicObjectManager`, `ExtendedImage`, `Melody`/`MelodyComposer`, `Sound`, `ui.Image`, `io.File`/`Connection`/`SMS`, `media.*`, `NotAllowedException` | The 2D classes use the MIDP graphics pipeline; `ExtendedImage` handles 1 bpp and 2 bpp bitmaps, including clipped `setPixels`; audio uses the MIDP media pipeline; IO and SMS use the port hooks; media wrappers delegate to JSR 135. Calls whose handset service does not exist return the API's declared false/no-op value. |
+| Vodafone `com.vodafone.v10.*` | `DeviceControl`, `sound.{Sound,SoundPlayer,SoundTrack}`, listener interfaces | `DeviceControl.getDefaultDeviceControl()` returns a singleton. Battery and field intensity report 100, key state reports 0; vibration forwards to the port vibration hook for up to 2 s, backlight and eight-direction reports succeed, and an unknown device raises `IllegalStateException`. Listener registration and the sound wrapper are accepted no-ops. |
+| RIM/BlackBerry `net.rim.device.api.system` | `Application`, `KeyListener`, `KeypadListener`, `TrackwheelListener`, `GlobalEventListener` | `Application.getApplication()` returns a singleton; `invokeLater(Runnable)` runs the runnable directly on the VM thread (there is no RIM event thread, so ordering is preserved synchronously); add/remove listener calls are no-ops and input still arrives through MIDP. The documented status constants are present. |
+| Samsung `com.samsung.util` | `AudioClip` | `isSupported()` answers true, `isRunning()` false, and play/pause/resume/stop/close accept calls without producing audio. This is the implemented API surface for titles that link it; the implementation does not claim an audio device exists. |
+| Sprint PCS, Nokia UI, Motorola, Immersion | existing carrier/media, Nokia UI, `com.motorola.multimedia.Vibrator` and `com.immersion.VibeTonz` surfaces | Unchanged by this pass. Nokia UI and the vibrator classes use the documented UI/vibration hooks where available; the carrier and Immersion compatibility surfaces keep their existing behavior. See [docs/VERIFICATION.md](VERIFICATION.md). |
 
 ### Streaming XML (optional SAX subset)
 

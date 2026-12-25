@@ -29,6 +29,32 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-25 Vendor APIs, engine gaps and the 808-title audit
+
+- **VERIFIED** full `ctest --test-dir build --output-on-failure -j4` passes
+  **235/235**. `tools/check_siemens.sh` passes the expanded Siemens/Vodafone/
+  RIM fixture, and `tools/check_arrcls.sh` passes the runtime-created primitive
+  array regression (`tests/arrcls/ArrClsDemo.java`). `tools/api_audit.py`
+  reports every one of the 982 reference members resolves.
+- **VERIFIED** the fetched 808-JAR batch was launch-scanned for missing
+  classes/members/fields in `.local-tools/debug-runs/api-scan-20261225-extra-v2/rows.jsonl`:
+  **808 rows, zero linkage errors**. Of those rows, 794 report no uncaught
+  exception, timeout or escaped exception; 9 end in an uncaught exception, 5
+  time out, and 5 carry escaped exceptions (45 in total). The batch is
+  out-of-tree and not part of the 404-title compatibility matrix.
+- **VERIFIED** the fixes against the titles that exposed them in that batch:
+  `365BoardGames2-10in1_s40v6-C3-00.jar`, the connect2media titles and
+  `Fantasy_Warriors_2_176x220.jar` now return rc 0 with no linkage error or
+  uncaught exception, and `DevilsAndDemons_BlackBerry8800_8320_500k_EN_1_0.jar`
+  reaches a clean return after the RIM surface was added.
+- **VERIFIED** the supporting changes are in `5bf4822d` (Siemens API and
+  `Image.createImageFromBitmap`), `8fe92cd7` (`DeviceControl`), `5fb5f9d8`
+  (`ServiceRecord.populateRecord`, media superclass fixes), `1510cd7c`
+  (resource path normalization and Siemens 2 bpp images), `132afcfb`
+  (runtime-created primitive arrays carry their array class) and `1479178b`
+  (RIM classes and `NJ_MAX_CLASSES=1024`). The detailed write-up is
+  [the corpus-gap note](notes/2026-12-25-corpus-gaps-and-vendor-apis.md).
+
 ## 2026-12-23 Synthetic repeats for held keys
 
 - **VERIFIED** the synthetic-repeat policy with `tests/test_text_input.c`

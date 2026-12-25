@@ -2378,3 +2378,23 @@ Ran `tools/check_libretro_corpus_visual.py` over the merged rows directory
 
 Identical verdict set to the r61 probe — save slots, rewind, presentation
 filters and the icon changes did not change corpus rendering.
+
+## 2026-12-25 fetched-batch API-linkage audit (808 titles)
+
+A separate out-of-tree archive.org batch (`corpus-20261225-extra`, 808 JARs)
+was launch-scanned for missing classes, methods and fields. The rows are in
+`api-scan-20261225-extra-v2/rows.jsonl` under the debug-runs directory; their
+fields are `jar`, `rc`, `timeout`, `bytes`, `thrown`, `uncaught`, `escaped`,
+`linkage_errors`, `messages` and `log`.
+
+- **808 rows: 0 linkage errors.** 794 rows have no uncaught exception, timeout
+  or escaped exception.
+- 9 rows end in an uncaught exception, 5 rows time out, and 5 rows carry
+  escaped exceptions (45 escaped exceptions in total).
+- This is an API-linkage audit, not a compatibility sweep: its rows are not
+  merged into the 404-title matrix and do not imply that a title painted or
+  played. The fixes it motivated, and the title cases, are recorded in
+  [the corpus-gap note](notes/2026-12-25-corpus-gaps-and-vendor-apis.md).
+
+A further out-of-tree fetch into `corpus-20261225-extra2` completed with 735
+new JARs; it has not been launch-scanned or swept yet.
