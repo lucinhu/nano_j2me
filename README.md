@@ -305,7 +305,9 @@ on-screen keypad or a standard gamepad (Gamepad API); a frame-rate cap
 (display refresh / 60 / 30 / 24 / 20 / 15 fps, default 30 — the cadence J2ME
 phones serviced, applied live and remembered per game) keeps titles at their
 intended speed on high-refresh screens, the game speed
-(100/150/200 %) is remembered per title too, and the tools panel can rebind the
+(100/150/200 %) is remembered per title too, a **device profile** selector
+(auto or one of five classic handsets) answers games' handset-identity queries
+at the next launch and is remembered per title, and the tools panel can rebind the
 eight game actions to any keyboard key (also remembered per title); JARs that ship several
 MIDlets get a startup chooser in the tools panel. Cards of titles covered by
 the [403-title compatibility audit](docs/WEB.md#full-corpus-audit-403-titles)
@@ -315,7 +317,7 @@ library (search, sort and a favourites filter), save files and up to three save 
 state keeps a thumbnail of the saved screen, can be given a name that survives
 a reload and names its exported file, and can be exported as a `.njst` file and
 imported back), a continue card above the grid opens the last played title, an optional save-on-exit (shown in the panel as a loadable/clearable auto-save row) plus auto-resume continues a title from its
-newest save, and the shell ships
+newest save, re-importing a JAR refreshes its package metadata while keeping these per-title choices, and the shell ships
 a manifest plus a service worker, so after one visit it works as an installed
 app and reopens offline (engine included). The
 JavaScript⇄C API, persistence layout and limits are in

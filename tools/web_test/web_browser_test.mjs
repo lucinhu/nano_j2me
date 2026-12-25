@@ -55,6 +55,7 @@ const URL_IMPORT_JAR = HELLO_JAR;
 // Needs more Java heap than the shell default; used by the OOM recovery check.
 const HEAVY_JAR = path.join(REPO_ROOT, 'tests', 'games', '愤怒的小鸟_383.jar');
 const GAME15_JAR = path.join(REPO_ROOT, 'tests', 'games', 'game15.jar');
+const DEVICEDEMO_JAR = path.join(REPO_ROOT, 'tests', 'fixtures', 'devicedemo.jar');
 const SITE_JS = path.join(BUILD_WEB, 'js', 'nj2me.js');
 const SITE_WASM = path.join(BUILD_WEB, 'js', 'nj2me.wasm');
 
@@ -473,6 +474,7 @@ async function readLibrary(page) {
         ? (game.jar.byteLength !== undefined ? game.jar.byteLength : game.jar.length)
         : 0,
       screenPreset: game.screenPreset || null,
+      deviceProfile: game.deviceProfile || null,
       speedPercent: Number.isFinite(Number(game.speedPercent)) ? Number(game.speedPercent) : null,
       keyMap: game.keyMap && typeof game.keyMap === 'object' ? { ...game.keyMap } : null,
       frameCap: Number.isFinite(Number(game.frameCap)) ? Number(game.frameCap) : null,
@@ -878,6 +880,109 @@ async function runRealShellChecks() {
         `the first title should start again at 176x220, got ${again[0]}x${again[1]}`);
 
       return `240x320 default, 176x220 for this title (record ${JSON.stringify(saved)}), other title 240x320, reopened 176x220`;
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  });
+
+  await check('device profile selector is remembered per game and reaches the engine', async () => {
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    try {
+      attachDiagnostics(page, 'device');
+      const wait = (label, fn, arg) => page.waitForFunction(fn, arg, {
+        timeout: timeoutMs, polling: 100,
+      }).catch((error) => {
+        throw new Error(`${label}: ${error.message}`);
+      });
+      await page.goto(realServer.origin + '/', { waitUntil: 'load', timeout: timeoutMs });
+      await waitReady(page);
+      await page.setInputFiles('#file-input', DEVICEDEMO_JAR);
+      await wait('tile after import', () => document.querySelectorAll('.game-tile').length === 1);
+      await page.click('.game-tile');
+      await wait('game view', () => !!(window.__nj2me.game && window.__nj2me.game.game));
+      await waitFrames(page, 4, timeoutMs);
+
+      await page.click('#panel-handle');
+      await page.waitForSelector('#game-panel.is-open', { timeout: 5000 });
+      const initial = await page.evaluate(() => document.querySelector('#device-select')?.value);
+      assert(initial === 'auto', `device profile should start as auto, got ${JSON.stringify(initial)}`);
+
+      /* Capture the device option the next engine start receives.  The record
+         check alone would not notice a selector that is only persisted. */
+      await page.evaluate(() => {
+        const runtime = window.__nj2me.runtime;
+        const original = runtime.optionString.bind(runtime);
+        window.__deviceOptions = [];
+        runtime.optionString = (option, value) => {
+          if (option === 7) { window.__deviceOptions.push(String(value)); }
+          return original(option, value);
+        };
+      });
+
+      await page.selectOption('#device-select', 'nokia6230');
+      await wait('stored deviceProfile', async () => {
+        const saves = await import('/js/saves.js');
+        const games = await saves.listGames();
+        return games.length === 1 && games[0].deviceProfile === 'nokia6230';
+      });
+      const library = await readLibrary(page);
+      assert(library.length === 1 && library[0].deviceProfile === 'nokia6230',
+        `deviceProfile should be stored on the game record, got ${JSON.stringify(library)}`);
+
+      await page.click('#btn-restart');
+      await wait('engine device option',
+        () => Array.isArray(window.__deviceOptions) && window.__deviceOptions.includes('nokia6230'));
+      await waitFrames(page, 4, timeoutMs);
+
+      /* Reopen the panel after the restart: the select must show the saved
+         choice, and a full reload must still find it in the game record. */
+      await page.click('#panel-handle');
+      await page.waitForSelector('#game-panel.is-open', { timeout: 5000 });
+      const selected = await page.evaluate(() => document.querySelector('#device-select')?.value);
+      assert(selected === 'nokia6230',
+        `device select should show nokia6230 after restart, got ${JSON.stringify(selected)}`);
+
+      await page.reload({ waitUntil: 'load', timeout: timeoutMs });
+      await waitReady(page);
+      await wait('tile after reload', () => document.querySelectorAll('.game-tile').length === 1);
+      await page.click('.game-tile');
+      await wait('game view after reload',
+        () => !!(window.__nj2me.game && window.__nj2me.game.game));
+      await waitFrames(page, 4, timeoutMs);
+      await page.click('#panel-handle');
+      await page.waitForSelector('#game-panel.is-open', { timeout: 5000 });
+      const restored = await page.evaluate(() => document.querySelector('#device-select')?.value);
+      assert(restored === 'nokia6230',
+        `device select should restore after reload, got ${JSON.stringify(restored)}`);
+      await page.click('#panel-close');
+
+      await page.click('#game-back');
+      await page.waitForFunction(
+        () => window.getComputedStyle(document.querySelector('#library-view')).display !== 'none',
+        undefined, { timeout: timeoutMs });
+      /* Re-importing the same bytes must update the package metadata without
+         wiping the per-game preference that was just stored. */
+      await page.setInputFiles('#file-input', DEVICEDEMO_JAR);
+      await wait('duplicate toast',
+        () => Array.from(document.querySelectorAll('#toast-container .toast'))
+          .some((node) => (node.textContent || '').includes('DeviceDemo')));
+      const reimported = await readLibrary(page);
+      assert(reimported.length === 1 && reimported[0].deviceProfile === 'nokia6230',
+        `duplicate import lost deviceProfile: ${JSON.stringify(reimported)}`);
+
+      await page.setInputFiles('#file-input', GAME15_JAR);
+      await wait('second tile', () => document.querySelectorAll('.game-tile').length === 2);
+      await page.locator('.game-tile').filter({ hasNotText: 'DeviceDemo' }).first().click();
+      await wait('other game view',
+        () => !!(window.__nj2me.game && window.__nj2me.game.game));
+      await waitFrames(page, 4, timeoutMs);
+      await page.click('#panel-handle');
+      await page.waitForSelector('#game-panel.is-open', { timeout: 5000 });
+      const other = await page.evaluate(() => document.querySelector('#device-select')?.value);
+      assert(other === 'auto', `another title should start on auto, got ${JSON.stringify(other)}`);
+
+      return `auto -> nokia6230 (record, engine option, restart, reload, re-import), other title stays auto`;
     } finally {
       await ctx.close().catch(() => {});
     }

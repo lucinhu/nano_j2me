@@ -75,6 +75,20 @@ const SCREEN_PRESETS = Object.freeze({
   '128x160': [128, 160],
   '320x240': [320, 240]
 });
+/* Handset system-property profiles (src/core/nj_device.c).  A profile answers
+ * the identity keys a title probes without changing the engine's screen size:
+ * that stays an independent choice in the select above.  'auto' leaves the
+ * browser identity in place; the five handsets are opt-in because, for
+ * example, nokia6230 advertises a PhoneKeypad and titles may hide their own
+ * on-screen pad as a result. */
+const DEVICE_PROFILES = Object.freeze({
+  auto: null,
+  nokia6230: 'nokia6230',
+  'sonyericsson-k750': 'sonyericsson-k750',
+  'motorola-e398': 'motorola-e398',
+  'samsung-sgh-e700': 'samsung-sgh-e700',
+  'siemens-s65': 'siemens-s65'
+});
 const DEFAULT_SETTINGS = Object.freeze({
   speedPercent: 100,     // default for games without their own override
   frameCap: 30,         // default cap for games without their own override; 0 = display refresh
@@ -340,6 +354,26 @@ export class GameView {
           console.warn('[game] could not remember the screen preset', error);
         });
         toast(t('game.screenNextLaunch'), { kind: 'info' });
+      });
+    }
+
+    const device = $('#device-select');
+    if (device) {
+      device.addEventListener('change', () => {
+        if (!this.game) { return; }
+        const value = Object.prototype.hasOwnProperty.call(DEVICE_PROFILES, device.value)
+          ? device.value
+          : 'auto';
+        if (this._deviceProfile() === value) { return; }
+        if (value === 'auto') {
+          delete this.game.deviceProfile;
+        } else {
+          this.game.deviceProfile = value;
+        }
+        void putGame(this.game).catch((error) => {
+          console.warn('[game] could not remember the device profile', error);
+        });
+        toast(t('game.deviceNextLaunch'), { kind: 'info' });
       });
     }
 
@@ -800,6 +834,10 @@ export class GameView {
       if (screenPreset) {
         runtime.optionInt(NJW.OPT_SCREEN_WIDTH, screenPreset[0]);
         runtime.optionInt(NJW.OPT_SCREEN_HEIGHT, screenPreset[1]);
+      }
+      const deviceProfile = this._deviceProfile();
+      if (deviceProfile !== 'auto') {
+        runtime.optionString(NJW.OPT_DEVICE, DEVICE_PROFILES[deviceProfile]);
       }
       runtime.optionString(NJW.OPT_RMS_DIR, savesDir);
       runtime.optionString(NJW.OPT_FS_DIR, filesDir);
@@ -1889,6 +1927,13 @@ export class GameView {
     return Object.prototype.hasOwnProperty.call(SCREEN_PRESETS, preset) ? preset : 'auto';
   }
 
+  _deviceProfile() {
+    const profile = this.game && typeof this.game.deviceProfile === 'string'
+      ? this.game.deviceProfile
+      : 'auto';
+    return Object.prototype.hasOwnProperty.call(DEVICE_PROFILES, profile) ? profile : 'auto';
+  }
+
   _suggestHeapMb() {
     const current = Number(this.settings.heapMb) || HEAP_CHOICES_MB[0];
     if (current < 64) { return 64; }
@@ -1922,6 +1967,8 @@ export class GameView {
     if (autoSave) { autoSave.checked = this.settings.autoSave === true; }
     const screenSize = $('#screen-select');
     if (screenSize) { screenSize.value = this._screenPreset(); }
+    const device = $('#device-select');
+    if (device) { device.value = this._deviceProfile(); }
     this._updateVolumeUi();
     this.view.classList.toggle('controls-hidden', !this.settings.showPad);
     this._updateSpeedChip();

@@ -716,12 +716,17 @@ export class LibraryView {
     const id = await gameIdForBytes(bytes, file.name);
     const existing = await getGame(id).catch(() => null);
     const metadata = await this._probe(file, bytes, id);
+    /* Re-importing the same JAR (same id) updates the package metadata and
+     * checksum state, but keeps the preferences the user attached to this
+     * game: favourites, screen/device choices, speed/frame cap, keymap and
+     * play history.  Replacing the whole record would silently reset them. */
     const record = {
+      ...(existing || {}),
       id,
       fileName: file.name,
       size: bytes.length,
       jar: bytes,
-      importedAt: Date.now(),
+      importedAt: existing ? existing.importedAt || Date.now() : Date.now(),
       lastPlayedAt: existing ? existing.lastPlayedAt || 0 : 0,
       playCount: existing ? existing.playCount || 0 : 0,
       title: metadata.title || stemOf(file.name),

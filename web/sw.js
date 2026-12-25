@@ -13,7 +13,7 @@
  */
 'use strict';
 
-const CACHE = 'nj2me-shell-2026-12-25a';
+const CACHE = 'nj2me-shell-2026-12-25b';
 const scope = self.registration.scope;
 const url = (path) => new URL(path, scope).href;
 

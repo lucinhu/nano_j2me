@@ -35,6 +35,7 @@ import {
     KEY,
     NJW_FRAME_DREW,
     NJW_FRAME_RUNNING,
+    NJW_OPT_DEVICE,
     NJW_OPT_HEAP_BYTES,
     NJW_OPT_MIDLET_CLASS,
     TestRun,
@@ -80,6 +81,7 @@ const JARS = Object.freeze({
     audiodemo: path.join(repoRoot, 'tests', 'fixtures', 'audiodemo.jar'),
     bench: path.join(repoRoot, 'tests', 'fixtures', 'bench.jar'),
 });
+const DEVICEDEMO_JAR = path.join(repoRoot, 'tests', 'fixtures', 'devicedemo.jar');
 
 // Expected manifest values (verified against the runtime; changing a fixture
 // means updating this table).
@@ -535,6 +537,43 @@ async function main() {
         assertEqual(m._njw_speed(), 100, 'njw_speed() after set 100');
         njwStop(m);
         return '150 -> 200 -> 10 (clamped) -> 100';
+    });
+
+    await t.check('NJW_OPT_DEVICE selects handset system properties', () => {
+        const devicedemo = installJar(m, DEVICEDEMO_JAR);
+
+        configureRunner(m, { id: 'device-default' });
+        m.njTestLogs.length = 0;
+        assertEqual(startJar(m, devicedemo), 0, 'njw_start(devicedemo, default)');
+        const defaultRun = pumpFrames(m, 2);
+        assert(!defaultRun.fatal, `devicedemo default fatal: ${defaultRun.error}`);
+        const defaultLog = m.njTestLogs.join('\n');
+        assertMatch(defaultLog,
+            /DEV platform=nano_j2me\/web [^\n]*kbd=None[^\n]*javaversion=1\.4\.2 osname=nano_j2me/,
+            'default identity should be the browser port');
+        njwStop(m);
+
+        configureRunner(m, { id: 'device-nokia' });
+        assertEqual(withCString(m, 'nokia6230',
+            (p) => m._njw_option_string(NJW_OPT_DEVICE, p)), 0, 'set NJW_OPT_DEVICE');
+        m.njTestLogs.length = 0;
+        assertEqual(startJar(m, devicedemo), 0, 'njw_start(devicedemo, nokia6230)');
+        const nokiaRun = pumpFrames(m, 2);
+        assert(!nokiaRun.fatal, `devicedemo nokia fatal: ${nokiaRun.error}`);
+        const nokiaLog = m.njTestLogs.join('\n');
+        assertMatch(nokiaLog,
+            /DEV platform=Nokia6230\/05\.50 [^\n]*nokiaimei=357000000000009 [^\n]*imsi=310150000000000 [^\n]*mcc=310 [^\n]*kbd=PhoneKeypad/,
+            'Nokia 6230 profile properties');
+        njwStop(m);
+
+        configureRunner(m, { id: 'device-invalid' });
+        assertEqual(withCString(m, 'no-such-profile',
+            (p) => m._njw_option_string(NJW_OPT_DEVICE, p)), 0, 'set bogus device profile');
+        assertEqual(startJar(m, devicedemo), -1, 'njw_start(bogus device profile)');
+        assertMatch(njwError(m), /unknown device profile/i, 'bogus profile error');
+        assertEqual(m._njw_running(), 0, 'njw_running() after rejected profile');
+        njwStop(m);
+        return 'default browser identity, Nokia 6230 properties, unknown profile rejected';
     });
 
     await t.check('njw_stop restores option defaults', () => {

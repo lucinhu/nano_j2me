@@ -30,7 +30,7 @@
 #               started and run 120 deterministic frames each.  ~9 s on this
 #               machine; the whole node+corpus suite stays under half a minute.
 #   --browser   node tools/web_test/web_browser_test.mjs
-#               Real-page Playwright test of the assembled shell (42 checks):
+#               Real-page Playwright test of the assembled shell (46 checks):
 #               library import/URL import/favourites/continue card/compat
 #               badges, play/pause, save slots (naming, thumbnails, .njst
 #               export/import), auto-save/auto-resume, diagnostics, gamepad,
