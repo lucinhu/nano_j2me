@@ -1511,7 +1511,7 @@ static void ui_settings_value(const nj_client_ui *ui, int row, char *out,
         if (s->game_scale >= 1 && s->game_scale <= 4) {
             snprintf(out, (size_t)cap, "%dx", s->game_scale);
         } else {
-            snprintf(out, (size_t)cap, ui_tr(ui, "自动"));
+            snprintf(out, (size_t)cap, "%s", ui_tr(ui, "自动"));
         }
         break;
     case UI_SET_ROW_FILTER:
@@ -1538,14 +1538,14 @@ static void ui_settings_value(const nj_client_ui *ui, int row, char *out,
         break;
     case UI_SET_ROW_FPS:
         if (s->fps_cap > 0) snprintf(out, (size_t)cap, "%d", s->fps_cap);
-        else snprintf(out, (size_t)cap, ui_tr(ui, "不限"));
+        else snprintf(out, (size_t)cap, "%s", ui_tr(ui, "不限"));
         break;
     case UI_SET_ROW_BINDS:
         snprintf(out, (size_t)cap, ui_tr(ui, "%d 项"), NJ_PORT_BIND_COUNT);
         break;
     case UI_SET_ROW_HEAP:
         if (s->heap_mb > 0) snprintf(out, (size_t)cap, "%d MB", s->heap_mb);
-        else snprintf(out, (size_t)cap, ui_tr(ui, "自动"));
+        else snprintf(out, (size_t)cap, "%s", ui_tr(ui, "自动"));
         break;
     case UI_SET_ROW_HEAP_GROW:
         snprintf(out, (size_t)cap, "%s", s->heap_auto_grow
@@ -1558,7 +1558,7 @@ static void ui_settings_value(const nj_client_ui *ui, int row, char *out,
         snprintf(out, (size_t)cap, "%s", s->network ? ui_tr(ui, "开") : ui_tr(ui, "关"));
         break;
     case UI_SET_ROW_UI_SCALE:
-        if (s->ui_scale == 0) snprintf(out, (size_t)cap, ui_tr(ui, "自动"));
+        if (s->ui_scale == 0) snprintf(out, (size_t)cap, "%s", ui_tr(ui, "自动"));
         else snprintf(out, (size_t)cap, "%d%%", s->ui_scale);
         break;
     case UI_SET_ROW_LANGUAGE:
@@ -1715,7 +1715,7 @@ static void ui_settings_reset(nj_client_ui *ui)
     }
     ui->library_sel = 0;
     ui->library_top = 0;
-    if (snprintf(msg, sizeof(msg), ui_tr(ui, "已恢复默认设置")) > 0) {
+    if (snprintf(msg, sizeof(msg), "%s", ui_tr(ui, "已恢复默认设置")) > 0) {
         ui_note_set(ui, msg);
     }
 }
@@ -2317,7 +2317,7 @@ static void ui_draw_header(nj_client_ui *ui, nj_gfx *g, int browser)
             if (total > 0) {
                 snprintf(busy, sizeof(busy), ui_tr(ui, "正在扫描 %d/%d"), done, total);
             } else {
-                snprintf(busy, sizeof(busy), ui_tr(ui, "正在扫描…"));
+                snprintf(busy, sizeof(busy), "%s", ui_tr(ui, "正在扫描…"));
             }
             ui_draw_text(g, busy, medium, UI_COL_DIM_TEXT, w - 16, mid,
                          NJ_ANCHOR_RIGHT | NJ_ANCHOR_VCENTER, w - 16 - x, 0);
@@ -3514,7 +3514,7 @@ void nj_client_ui_note_game_exit(nj_client_ui *ui, const char *jar, int status)
         if (status != 0) {
             snprintf(msg, sizeof(msg), ui_tr(ui, "游戏已退出（状态 %d）"), status);
         } else {
-            snprintf(msg, sizeof(msg), ui_tr(ui, "游戏已退出"));
+            snprintf(msg, sizeof(msg), "%s", ui_tr(ui, "游戏已退出"));
         }
     } else if (status != 0) {
         snprintf(msg, sizeof(msg), ui_tr(ui, "《%s》已退出（状态 %d）"), base, status);
