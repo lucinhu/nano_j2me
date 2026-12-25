@@ -29,6 +29,36 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-25 Vodafone J3D
+
+- **VERIFIED** `tests/test_mascot.c` adds a J3D section and passes with
+  **333 checks, 0 failures**. It covers registration of all ten
+  `com.vodafone.v10.graphics.j3d` classes, `Graphics` assignability to the
+  `Graphics3D` interface and the six added methods, all 47 interface constants
+  and both shading constants, `Vector3D`, `AffineTrans` (including its
+  truncating `transPoint`), `Figure`/`ActionTable`/`Texture` loading from
+  resources, `FigureLayout`'s eager identity transform, `Light` defaults and
+  null checks, `Effect3D` validation/threshold unpacking and `Util3D`.
+- **VERIFIED** `3DBoxing.jar` now renders through the J3D layer. The corpus
+  gate (`tools/run_game_corpus.sh`, 600 frames, 20 s timeout) reports
+  `3DBoxing 176x208 15 frames 14 colours CHANGED=1 THR=2 IO=0 GFX=3600 PASS
+  (static picture)`, `passed: 1 failed: 0`. A 120-frame headless run exits 0.
+  The title's caught `MediaException: unsupported protocol: resource` messages
+  for its sound/MIDI resources are a separate, pre-existing resource-URL gap;
+  there are no J3D linkage errors or uncaught exceptions.
+- **VERIFIED** full `ctest --test-dir build --output-on-failure -j4`:
+  **235/235 passed**. A separate `NJ_ENABLE_MASCOT=0` build compiles, skips
+  `test_mascot`, and passes `test_lcdui` (11862 assertions) and `test_save`
+  (2669 checks, 0 failures). The added Graphics methods keep the previous
+  64-method layout readable through `legacy_method_prefix()` in
+  `src/core/nj_save.c`.
+- **VERIFIED** the Emscripten build (`build-web`, `NJ_ENABLE_MASCOT=1`)
+  recompiled after the J3D change and
+  `node tools/web_test/web_smoke_test.mjs` passed **7/7 checks**.
+- This closes the J3D part of the Extra2 gap recorded below; the three
+  `javax.microedition.m2g.SVG*` classes remain open. Details:
+  [the Vodafone J3D note](notes/2026-12-25-vodafone-j3d.md).
+
 ## 2026-12-25 StopTimeControl and vendor tail
 
 - **VERIFIED** `StopTimeControl` on every Player: `test_lib` (1865 passed,
@@ -50,6 +80,8 @@ repeated unless the code changed the path the verification used.
   three M2G SVG classes in 119.jar. `JWhizTrial.jar` is a Swing/Java SE
   program and its Java SE member references were excluded as false positives.
   Details: [the stop-time note](notes/2026-12-25-stop-time-and-vendor-tail.md).
+  The nine J3D classes are now implemented and `3DBoxing` passes (see the
+  2026-12-25 Vodafone J3D row above); the three SVG classes remain open.
 
 ## 2026-12-25 Vendor APIs, engine gaps and the 808-title audit
 
@@ -82,7 +114,8 @@ repeated unless the code changed the path the verification used.
 - **VERIFIED** the 717-row extra2 scan recorded 690 `ok`, 13 `failure`, 7
   `bad-jar`, 3 `title-exception`, 2 `timeout`, 1 `title-exit` and 1 `no-frame`;
   no runtime API linkage gap was found (the only `NoClassDefFoundError` is
-  `3D Boxing`'s unbundled Vodafone `Vector3D`). The 18 uppercase `.JAR`
+  `3D Boxing`'s unbundled Vodafone `Vector3D`, since supplied by the J3D
+  implementation above). The 18 uppercase `.JAR`
   files left out of the lowercase scan were run directly: 17 exit 0 and
   `FOWLING.JAR` is not a usable suite, again with no linkage error.
 - **VERIFIED** three fixes against their failing titles:

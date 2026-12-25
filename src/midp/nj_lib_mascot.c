@@ -1617,6 +1617,7 @@ NJFN(mascot_g3d_renderPrimitives)
 
 #include "nj_mascot_scene.inc"
 #include "nj_mascot_commands.inc"
+#include "nj_j3d.inc"
 
 /* ------------------------------------------------------------------ */
 /* Tables                                                             */
@@ -1643,6 +1644,27 @@ const nj_builtin_class nj_lib_mascot_classes[] = {
       at_fields, NF(at_fields), at_methods, NF(at_methods) },
     { NJ_C_G3D, "java/lang/Object", NJ_ACC_PUBLIC,
       g3d_fields, NF(g3d_fields), g3d_methods, NF(g3d_methods) },
+    { J3D_C_V3, NJ_C_V3, NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_v3_methods, NF(j3d_v3_methods) },
+    { J3D_C_XF, NJ_C_XF, NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_xf_methods, NF(j3d_xf_methods) },
+    { J3D_C_U3D, "java/lang/Object", NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_u3d_methods, NF(j3d_u3d_methods) },
+    { J3D_C_FIG, NJ_C_FIG, NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_fig_methods, NF(j3d_fig_methods) },
+    { J3D_C_FL, NJ_C_FL, NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_fl_methods, NF(j3d_fl_methods) },
+    { J3D_C_TEX, NJ_C_TEX, NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_tex_methods, NF(j3d_tex_methods) },
+    { J3D_C_LIG, NJ_C_LIG, NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_lig_methods, NF(j3d_lig_methods) },
+    { J3D_C_FX, NJ_C_FX, NJ_ACC_PUBLIC,
+      j3d_fx_fields, NF(j3d_fx_fields), j3d_fx_methods, NF(j3d_fx_methods) },
+    { J3D_C_AT, NJ_C_AT, NJ_ACC_PUBLIC,
+      NULL, 0u, j3d_at_methods, NF(j3d_at_methods) },
+    { J3D_C_G3D, NULL, NJ_ACC_PUBLIC | NJ_ACC_INTERFACE | NJ_ACC_ABSTRACT,
+      j3d_g3d_fields, NF(j3d_g3d_fields),
+      j3d_g3d_methods, NF(j3d_g3d_methods) },
     { NULL, NULL, 0u, NULL, 0u, NULL, 0u }
 };
 
@@ -1788,7 +1810,111 @@ const nj_native_entry nj_lib_mascot_table[] = {
     { NJ_C_TEX, "dispose", "()V", mascot_scene_dispose_data },
     { NJ_C_FX, "setShadingType", "(I)V", mascot_scene_fx_shading },
     { NJ_C_FX, "setToonParams", "(III)V", mascot_scene_fx_toon },
-    { NJ_C_FX, "setThreshold", "(III)V", mascot_scene_fx_toon }
+    { NJ_C_FX, "setThreshold", "(III)V", mascot_scene_fx_toon },
+
+    { J3D_C_V3, "<init>", "()V", mascot_v3_init },
+    { J3D_C_V3, "<init>", "(III)V", mascot_v3_init3 },
+    { J3D_C_V3, "getX", "()I", mascot_v3_get_x },
+    { J3D_C_V3, "getY", "()I", mascot_v3_get_y },
+    { J3D_C_V3, "getZ", "()I", mascot_v3_get_z },
+    { J3D_C_V3, "setX", "(I)V", mascot_v3_set_x },
+    { J3D_C_V3, "setY", "(I)V", mascot_v3_set_y },
+    { J3D_C_V3, "setZ", "(I)V", mascot_v3_set_z },
+    { J3D_C_V3, "set", "(III)V", mascot_v3_set },
+    { J3D_C_V3, "unit", "()V", mascot_v3_unit },
+    { J3D_C_V3, "innerProduct", "(" J3D_T_V3 ")I", mascot_v3_inner },
+    { J3D_C_V3, "innerProduct", "(" J3D_T_V3 J3D_T_V3 ")I", mascot_v3_inner_static },
+    { J3D_C_V3, "outerProduct", "(" J3D_T_V3 ")V", mascot_v3_outer_in },
+    { J3D_C_V3, "outerProduct", "(" J3D_T_V3 J3D_T_V3 ")" J3D_T_V3,
+      j3d_v3_outer_static },
+
+    { J3D_C_XF, "<init>", "()V", j3d_xf_init_zero },
+    { J3D_C_XF, "<init>", "([[I)V", mascot_xf_init_2d },
+    { J3D_C_XF, "multiply", "(" J3D_T_XF ")V", mascot_xf_multiply_in },
+    { J3D_C_XF, "multiply", "(" J3D_T_XF J3D_T_XF ")V", mascot_xf_multiply },
+    { J3D_C_XF, "rotationV", "(" J3D_T_V3 "I)V", mascot_xf_set_rotation },
+    { J3D_C_XF, "rotationX", "(I)V", mascot_xf_rot_x },
+    { J3D_C_XF, "rotationY", "(I)V", mascot_xf_rot_y },
+    { J3D_C_XF, "rotationZ", "(I)V", mascot_xf_rot_z },
+    { J3D_C_XF, "set", "([I)V", mascot_xf_set_arr },
+    { J3D_C_XF, "set", "([[I)V", mascot_xf_set_2d },
+    { J3D_C_XF, "setViewTrans", "(" J3D_T_V3 J3D_T_V3 J3D_T_V3 ")V", mascot_xf_set_view },
+    { J3D_C_XF, "transPoint", "(" J3D_T_V3 ")" J3D_T_V3, j3d_xf_trans_point },
+
+    { J3D_C_U3D, "<init>", "()V", mascot_noop },
+    { J3D_C_U3D, "sqrt", "(I)I", j3d_u3d_sqrt },
+    { J3D_C_U3D, "sin", "(I)I", j3d_u3d_sin },
+    { J3D_C_U3D, "cos", "(I)I", j3d_u3d_cos },
+
+    { J3D_C_FIG, "<init>", "([B)V", mascot_scene_fig_bytes },
+    { J3D_C_FIG, "<init>", "(Ljava/lang/String;)V", mascot_scene_fig_resource },
+    { J3D_C_FIG, "setPosture", "(" J3D_T_AT "II)V", mascot_scene_fig_posture },
+    { J3D_C_FIG, "setTexture", "(" J3D_T_TEX ")V", mascot_scene_fig_tex },
+    { J3D_C_FIG, "setTexture", "([" J3D_T_TEX ")V", mascot_scene_fig_texs },
+    { J3D_C_FIG, "getNumPattern", "()I", mascot_scene_fig_patterns },
+    { J3D_C_FIG, "setPattern", "(I)V", mascot_scene_fig_pattern },
+    { J3D_C_FIG, "getNumTextures", "()I", mascot_scene_fig_tex_count },
+    { J3D_C_FIG, "selectTexture", "(I)V", mascot_scene_fig_tex_select },
+    { J3D_C_FIG, "getTexture", "()" J3D_T_TEX, mascot_scene_fig_tex_get },
+    { J3D_C_FIG, "dispose", "()V", mascot_scene_fig_dispose },
+
+    { J3D_C_FL, "<init>", "()V", j3d_fl_init },
+    { J3D_C_FL, "<init>", "(" J3D_T_XF "IIII)V", j3d_fl_init5 },
+    { J3D_C_FL, "getAffineTrans", "()" J3D_T_XF, j3d_fl_get_xf },
+    { J3D_C_FL, "getCenterX", "()I", mascot_fl_get_center_x },
+    { J3D_C_FL, "getCenterY", "()I", mascot_fl_get_center_y },
+    { J3D_C_FL, "getScaleX", "()I", mascot_fl_get_scale_x },
+    { J3D_C_FL, "getScaleY", "()I", mascot_fl_get_scale_y },
+    { J3D_C_FL, "setAffineTrans", "(" J3D_T_XF ")V", j3d_fl_set_xf },
+    { J3D_C_FL, "setCenter", "(II)V", j3d_fl_center },
+    { J3D_C_FL, "setScale", "(II)V", j3d_fl_scale },
+
+    { J3D_C_TEX, "<init>", "([BZ)V", mascot_scene_tex_bytes },
+    { J3D_C_TEX, "<init>", "(Ljava/lang/String;Z)V", mascot_scene_tex_resource },
+    { J3D_C_TEX, "dispose", "()V", mascot_scene_dispose_data },
+
+    { J3D_C_LIG, "<init>", "()V", j3d_lig_init },
+    { J3D_C_LIG, "<init>", "(" J3D_T_V3 "II)V", j3d_lig_init3 },
+    { J3D_C_LIG, "getDirection", "()" J3D_T_V3, j3d_lig_get_dir },
+    { J3D_C_LIG, "getAmbIntensity", "()I", mascot_lig_get_amb },
+    { J3D_C_LIG, "getDirIntensity", "()I", mascot_lig_get_dif },
+    { J3D_C_LIG, "setDirection", "(" J3D_T_V3 ")V", j3d_lig_set_dir },
+    { J3D_C_LIG, "setAmbIntensity", "(I)V", mascot_lig_amb },
+    { J3D_C_LIG, "setDirIntensity", "(I)V", mascot_lig_dif },
+
+    { J3D_C_FX, "<init>", "()V", mascot_scene_fx_default },
+    { J3D_C_FX, "<init>", "(" J3D_T_LIG "IZ" J3D_T_TEX ")V", j3d_fx_init4 },
+    { J3D_C_FX, "getLight", "()" J3D_T_LIG, j3d_fx_get_light },
+    { J3D_C_FX, "getShading", "()I", j3d_fx_get_shading },
+    { J3D_C_FX, "getSphereMap", "()" J3D_T_TEX, j3d_fx_get_sphere },
+    { J3D_C_FX, "getThreshold", "()I", j3d_fx_get_threshold },
+    { J3D_C_FX, "getThresholdHigh", "()I", j3d_fx_get_threshold_high },
+    { J3D_C_FX, "getThresholdLow", "()I", j3d_fx_get_threshold_low },
+    { J3D_C_FX, "isSemiTransparentEnabled", "()Z", j3d_fx_get_semi },
+    { J3D_C_FX, "setLight", "(" J3D_T_LIG ")V", mascot_fx_light },
+    { J3D_C_FX, "setSemiTransparentEnabled", "(Z)V", mascot_fx_semi },
+    { J3D_C_FX, "setShading", "(I)V", mascot_scene_fx_shading },
+    { J3D_C_FX, "setSphereMap", "(" J3D_T_TEX ")V", j3d_fx_set_sphere },
+    { J3D_C_FX, "setThreshold", "(III)V", mascot_scene_fx_toon },
+
+    { J3D_C_AT, "<init>", "([B)V", mascot_scene_at_bytes },
+    { J3D_C_AT, "<init>", "(Ljava/lang/String;)V", mascot_scene_at_resource },
+    { J3D_C_AT, "<init>", "([BII)V", mascot_scene_at_slice },
+    { J3D_C_AT, "getNumAction", "()I", mascot_scene_at_count },
+    { J3D_C_AT, "getNumFrame", "(I)I", mascot_scene_at_frames },
+    { J3D_C_AT, "dispose", "()V", mascot_scene_dispose_data },
+
+    { "javax/microedition/lcdui/Graphics", "drawCommandList", J3D_D_CMD_LIST,
+      j3d_gfx_draw_command_list },
+    { "javax/microedition/lcdui/Graphics", "drawCommandList", J3D_D_CMD_LIST_ARR,
+      j3d_gfx_draw_command_list_array },
+    { "javax/microedition/lcdui/Graphics", "drawFigure", J3D_D_FIGURE,
+      j3d_gfx_draw_figure },
+    { "javax/microedition/lcdui/Graphics", "flush", "()V", j3d_gfx_flush },
+    { "javax/microedition/lcdui/Graphics", "renderFigure", J3D_D_FIGURE,
+      j3d_gfx_render_figure },
+    { "javax/microedition/lcdui/Graphics", "renderPrimitives", J3D_D_PRIMITIVES,
+      j3d_gfx_render_primitives }
 };
 
 const int nj_lib_mascot_count =
@@ -1809,5 +1935,10 @@ const int nj_lib_mascot_class_count = 0;
 const nj_native_entry nj_lib_mascot_table[1];
 const int nj_lib_mascot_count = 0;
 
+nj_status nj_mascot_late_init(nj_vm *vm)
+{
+    (void)vm;
+    return NJ_OK;
+}
 
 #endif /* NJ_ENABLE_MASCOT */

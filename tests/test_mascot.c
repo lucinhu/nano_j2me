@@ -1481,6 +1481,339 @@ static void r7_goflate(nj_vm *vm)
 }
 
 
+/* ---- Vodafone V10 J3D compatibility layer ---- */
+#define JV3 "com/vodafone/v10/graphics/j3d/Vector3D"
+#define JXF "com/vodafone/v10/graphics/j3d/AffineTrans"
+#define JU3D "com/vodafone/v10/graphics/j3d/Util3D"
+#define JFIG "com/vodafone/v10/graphics/j3d/Figure"
+#define JFL "com/vodafone/v10/graphics/j3d/FigureLayout"
+#define JTEX "com/vodafone/v10/graphics/j3d/Texture"
+#define JLIG "com/vodafone/v10/graphics/j3d/Light"
+#define JFX "com/vodafone/v10/graphics/j3d/Effect3D"
+#define JAT "com/vodafone/v10/graphics/j3d/ActionTable"
+#define JG3D "com/vodafone/v10/graphics/j3d/Graphics3D"
+#define JV3_T "L" JV3 ";"
+#define JXF_T "L" JXF ";"
+#define JLIG_T "L" JLIG ";"
+#define JFX_T "L" JFX ";"
+
+static void test_j3d(nj_vm *vm)
+{
+    const char *classes[] = {
+        JV3, JXF, JU3D, JFIG, JFL, JTEX, JLIG, JFX, JAT, JG3D
+    };
+    nj_value a[5], r;
+    nj_ref v, xf, fl;
+    nj_u4 i;
+
+    for (i = 0; i < (nj_u4)(sizeof(classes) / sizeof(classes[0])); i++) {
+        check(nj_class_lookup(vm, classes[i]) != NULL,
+              "a Vodafone J3D class is registered");
+    }
+    {
+        nj_class *g = nj_class_lookup(vm, "javax/microedition/lcdui/Graphics");
+        nj_class *j3d = nj_class_lookup(vm, JG3D);
+
+        check(g && g->method_count == 70,
+              "Graphics declares 64 LCDUI methods plus the 6 Graphics3D methods");
+        check(g && j3d && nj_class_is_assignable(g, j3d),
+              "Graphics implements the J3D Graphics3D interface");
+        check(nj_method_lookup(g, "drawFigure",
+                               "(" JLIG_T "IIL" JFL ";L" JFX ";)V") == NULL,
+              "control: the Light descriptor is not a Figure descriptor");
+        check(nj_method_lookup(g, "drawFigure",
+                               "(L" JFIG ";IIL" JFL ";L" JFX ";)V") != NULL,
+              "Graphics has the J3D drawFigure method");
+        check(nj_method_lookup(g, "renderPrimitives",
+                               "(L" JTEX ";IIL" JFL ";L" JFX ";II[I[I[I[I)V") != NULL,
+              "Graphics has the J3D renderPrimitives method");
+        check(nj_method_lookup(g, "flush", "()V") != NULL,
+              "Graphics has the J3D flush method");
+    }
+    {
+        nj_field *f = nj_field_lookup(vm, JG3D, "ENV_ATTR_LIGHTING", "I", 1);
+        nj_field *end = nj_field_lookup(vm, JG3D, "COMMAND_END", "I", 1);
+        nj_field *tcoord = nj_field_lookup(vm, JG3D, "PDATA_TEXURE_COORD", "I", 1);
+        nj_field *toon = nj_field_lookup(vm, JFX, "TOON_SHADING", "I", 1);
+
+        check(f && end && tcoord && toon &&
+              nj_field_read_int(vm, NULL, f) == 1 &&
+              nj_field_read_int(vm, NULL, end) == (nj_s4)0x80000000u &&
+              nj_field_read_int(vm, NULL, tcoord) == 12288 &&
+              nj_field_read_int(vm, NULL, toon) == 1,
+              "J3D interface/Effect3D constants are initialized at late init");
+    }
+    {
+        typedef struct { const char *name; nj_s8 value; } g3d_constant;
+        static const g3d_constant expected[] = {
+            { "COMMAND_AFFINE_INDEX", -2030043136LL },
+            { "COMMAND_AMBIENT_LIGHT", -1610612736LL },
+            { "COMMAND_ATTRIBUTE", -2097152000LL },
+            { "COMMAND_CENTER", -2063597568LL },
+            { "COMMAND_CLIP", -2080374784LL },
+            { "COMMAND_DIRECTION_LIGHT", -1593835520LL },
+            { "COMMAND_END", -2147483648LL },
+            { "COMMAND_FLUSH", -2113929216LL },
+            { "COMMAND_LIST_VERSION_1_0", -33554431LL },
+            { "COMMAND_NOP", -2130706432LL },
+            { "COMMAND_PARALLEL_SCALE", -1879048192LL },
+            { "COMMAND_PARALLEL_SIZE", -1862270976LL },
+            { "COMMAND_PERSPECTIVE_FOV", -1845493760LL },
+            { "COMMAND_PERSPECTIVE_WH", -1828716544LL },
+            { "COMMAND_TEXTURE_INDEX", -2046820352LL },
+            { "COMMAND_THRESHOLD", -1358954496LL },
+            { "ENV_ATTR_LIGHTING", 1 },
+            { "ENV_ATTR_SEMI_TRANSPARENT", 8 },
+            { "ENV_ATTR_SPHERE_MAP", 2 },
+            { "ENV_ATTR_TOON_SHADING", 4 },
+            { "PATTR_BLEND_ADD", 64 },
+            { "PATTR_BLEND_HALF", 32 },
+            { "PATTR_BLEND_NORMAL", 0 },
+            { "PATTR_BLEND_SUB", 96 },
+            { "PATTR_COLORKEY", 16 },
+            { "PATTR_LIGHTING", 1 },
+            { "PATTR_SPHERE_MAP", 2 },
+            { "PDATA_COLOR_NONE", 0 },
+            { "PDATA_COLOR_PER_COMMAND", 1024 },
+            { "PDATA_COLOR_PER_FACE", 2048 },
+            { "PDATA_NORMAL_NONE", 0 },
+            { "PDATA_NORMAL_PER_FACE", 512 },
+            { "PDATA_NORMAL_PER_VERTEX", 768 },
+            { "PDATA_POINT_SPRITE_PARAMS_PER_CMD", 4096 },
+            { "PDATA_POINT_SPRITE_PARAMS_PER_FACE", 8192 },
+            { "PDATA_POINT_SPRITE_PARAMS_PER_VERTEX", 12288 },
+            { "PDATA_TEXURE_COORD", 12288 },
+            { "PDATA_TEXURE_COORD_NONE", 0 },
+            { "POINT_SPRITE_LOCAL_SIZE", 0 },
+            { "POINT_SPRITE_NO_PERS", 2 },
+            { "POINT_SPRITE_PERSPECTIVE", 0 },
+            { "POINT_SPRITE_PIXEL_SIZE", 1 },
+            { "PRIMITIVE_LINES", 33554432 },
+            { "PRIMITIVE_POINT_SPRITES", 83886080 },
+            { "PRIMITIVE_POINTS", 16777216 },
+            { "PRIMITIVE_QUADS", 67108864 },
+            { "PRIMITIVE_TRIANGLES", 50331648 }
+        };
+        nj_u4 k;
+
+        for (k = 0; k < (nj_u4)(sizeof(expected) / sizeof(expected[0])); k++) {
+            nj_field *cf = nj_field_lookup(vm, JG3D, expected[k].name, "I", 1);
+            check(cf && (nj_s8)nj_field_read_int(vm, NULL, cf) == expected[k].value,
+                  "J3D Graphics3D constants match the reference values");
+        }
+    }
+
+    /* Vector3D: inherited fields plus the J3D-typed static outer product. */
+    v = make(vm, JV3);
+    (void)call(vm, v, JV3, "<init>", "()V", NULL, &r);
+    check(field(vm, v, JV3, "x") == 0 && field(vm, v, JV3, "y") == 0 &&
+          field(vm, v, JV3, "z") == 0, "J3D Vector3D defaults to zero");
+    a[0].i = 1; a[1].i = 2; a[2].i = 3;
+    (void)call(vm, v, JV3, "set", "(III)V", a, NULL);
+    check(field(vm, v, JV3, "x") == 1 && field(vm, v, JV3, "y") == 2 &&
+          field(vm, v, JV3, "z") == 3, "J3D Vector3D.set stores all three");
+    {
+        nj_ref u = make(vm, JV3), w = make(vm, JV3);
+
+        a[0].i = 1; a[1].i = 0; a[2].i = 0;
+        (void)call(vm, u, JV3, "<init>", "(III)V", a, NULL);
+        a[0].i = 0; a[1].i = 1; a[2].i = 0;
+        (void)call(vm, w, JV3, "<init>", "(III)V", a, NULL);
+        a[0].r = u; a[1].r = w;
+        if (call_static(vm, JV3, "outerProduct",
+                        "(" JV3_T JV3_T ")" JV3_T, a, &r)) {
+            check(r.r != NULL && r.r->cls == nj_class_lookup(vm, JV3) &&
+                  field(vm, r.r, JV3, "x") == 0 &&
+                  field(vm, r.r, JV3, "y") == 0 &&
+                  field(vm, r.r, JV3, "z") == 1,
+                  "J3D Vector3D.outerProduct(a,b) returns a J3D vector");
+        }
+    }
+    {
+        nj_ref u = make(vm, JV3);
+
+        a[0].i = 3 * ONE; a[1].i = 4 * ONE; a[2].i = 0;
+        (void)call(vm, u, JV3, "<init>", "(III)V", a, NULL);
+        (void)call(vm, u, JV3, "unit", "()V", NULL, NULL);
+        check(field(vm, u, JV3, "x") >= 2457 && field(vm, u, JV3, "x") <= 2458 &&
+              field(vm, u, JV3, "y") >= 3276 && field(vm, u, JV3, "y") <= 3277 &&
+              field(vm, u, JV3, "z") == 0,
+              "J3D Vector3D.unit reuses the fixed-point normalisation");
+    }
+
+    /* AffineTrans: zero constructor, J3D transPoint is not rounded to nearest. */
+    xf = make(vm, JXF);
+    (void)call(vm, xf, JXF, "<init>", "()V", NULL, NULL);
+    check(field(vm, xf, JXF, "m00") == 0 && field(vm, xf, JXF, "m11") == 0 &&
+          field(vm, xf, JXF, "m22") == 0 && field(vm, xf, JXF, "m03") == 0,
+          "J3D AffineTrans default constructor is the zero matrix");
+    set_int(vm, xf, "m00", 1);
+    set_int(vm, xf, "m11", 1);
+    set_int(vm, xf, "m22", 1);
+    set_int(vm, xf, "m03", 100);
+    set_int(vm, xf, "m13", 200);
+    set_int(vm, xf, "m23", 300);
+    {
+        nj_ref p = make(vm, JV3);
+
+        a[0].i = 2047; a[1].i = 0; a[2].i = 0;
+        (void)call(vm, p, JV3, "<init>", "(III)V", a, NULL);
+        a[0].r = p;
+        if (call(vm, xf, JXF, "transPoint", "(" JV3_T ")" JV3_T, a, &r)) {
+            check(r.r != NULL && r.r->cls == nj_class_lookup(vm, JV3) &&
+                  field(vm, r.r, JV3, "x") == 100 &&
+                  field(vm, r.r, JV3, "y") == 200 &&
+                  field(vm, r.r, JV3, "z") == 300,
+                  "J3D AffineTrans.transPoint truncates the product and returns a J3D vector");
+        }
+    }
+    {
+        nj_ref bad = make(vm, JXF);
+        nj_status st;
+
+        a[0].r = 0;
+        st = nj_call(vm, bad, JXF, "<init>", "([[I)V", a, NULL);
+        expect_throw(vm, "J3D AffineTrans(int[][]) rejects null",
+                     st, "NullPointerException");
+    }
+
+    /* FigureLayout: default and setAffineTrans(null) hold a real identity. */
+    fl = make(vm, JFL);
+    (void)call(vm, fl, JFL, "<init>", "()V", NULL, NULL);
+    if (call(vm, fl, JFL, "getAffineTrans", "()" JXF_T, NULL, &r)) {
+        check(r.r != NULL && field(vm, r.r, JXF, "m00") == ONE &&
+              field(vm, r.r, JXF, "m11") == ONE &&
+              field(vm, r.r, JXF, "m22") == ONE,
+              "J3D FigureLayout starts with an identity AffineTrans object");
+        check(call(vm, fl, JFL, "getScaleX", "()I", NULL, &r) && r.i == 512 &&
+              call(vm, fl, JFL, "getScaleY", "()I", NULL, &r) && r.i == 512 &&
+              call(vm, fl, JFL, "getCenterX", "()I", NULL, &r) && r.i == 0 &&
+              call(vm, fl, JFL, "getCenterY", "()I", NULL, &r) && r.i == 0,
+              "J3D FigureLayout defaults are (512,512) at (0,0)");
+    }
+    a[0].i = 11; a[1].i = 22;
+    (void)call(vm, fl, JFL, "setCenter", "(II)V", a, NULL);
+    a[0].i = 1024; a[1].i = 2048;
+    (void)call(vm, fl, JFL, "setScale", "(II)V", a, NULL);
+    check(call(vm, fl, JFL, "getCenterX", "()I", NULL, &r) && r.i == 11 &&
+          call(vm, fl, JFL, "getCenterY", "()I", NULL, &r) && r.i == 22 &&
+          call(vm, fl, JFL, "getScaleX", "()I", NULL, &r) && r.i == 1024 &&
+          call(vm, fl, JFL, "getScaleY", "()I", NULL, &r) && r.i == 2048,
+          "J3D FigureLayout setters store center and scale");
+    a[0].r = 0;
+    (void)call(vm, fl, JFL, "setAffineTrans", "(" JXF_T ")V", a, NULL);
+    if (call(vm, fl, JFL, "getAffineTrans", "()" JXF_T, NULL, &r)) {
+        check(r.r != NULL && field(vm, r.r, JXF, "m00") == ONE &&
+              field(vm, r.r, JXF, "m22") == ONE,
+              "J3D FigureLayout.setAffineTrans(null) installs an identity");
+    }
+    {
+        nj_ref fl2 = make(vm, JFL);
+
+        a[0].r = 0; a[1].i = 300; a[2].i = 400; a[3].i = 5; a[4].i = 6;
+        (void)call(vm, fl2, JFL, "<init>", "(" JXF_T "IIII)V", a, NULL);
+        check(call(vm, fl2, JFL, "getScaleX", "()I", NULL, &r) && r.i == 300 &&
+              call(vm, fl2, JFL, "getScaleY", "()I", NULL, &r) && r.i == 400 &&
+              call(vm, fl2, JFL, "getCenterX", "()I", NULL, &r) && r.i == 5 &&
+              call(vm, fl2, JFL, "getCenterY", "()I", NULL, &r) && r.i == 6,
+              "J3D FigureLayout(null,x,y,cx,cy) stores all five values");
+    }
+
+    /* Light defaults, null checks and intensity setters. */
+    {
+        nj_ref lig = make(vm, JLIG), dir = make(vm, JV3), lig2 = make(vm, JLIG);
+        nj_status st;
+
+        (void)call(vm, lig, JLIG, "<init>", "()V", NULL, NULL);
+        if (call(vm, lig, JLIG, "getDirection", "()" JV3_T, NULL, &r)) {
+            check(r.r != NULL && field(vm, r.r, JV3, "x") == 0 &&
+                  field(vm, r.r, JV3, "y") == 0 &&
+                  field(vm, r.r, JV3, "z") == 4096,
+                  "J3D Light defaults its direction to (0,0,4096)");
+        }
+        check(call(vm, lig, JLIG, "getDirIntensity", "()I", NULL, &r) && r.i == 4096 &&
+              call(vm, lig, JLIG, "getAmbIntensity", "()I", NULL, &r) && r.i == 0,
+              "J3D Light defaults dir intensity 4096 and ambient 0");
+        a[0].i = 77; a[1].i = 88;
+        (void)call(vm, lig, JLIG, "setDirIntensity", "(I)V", a, NULL);
+        (void)call(vm, lig, JLIG, "setAmbIntensity", "(I)V", a + 1, NULL);
+        check(call(vm, lig, JLIG, "getDirIntensity", "()I", NULL, &r) && r.i == 77 &&
+              call(vm, lig, JLIG, "getAmbIntensity", "()I", NULL, &r) && r.i == 88,
+              "J3D Light intensity setters store their arguments");
+        a[0].r = 0;
+        st = nj_call(vm, lig, JLIG, "setDirection", "(" JV3_T ")V", a, NULL);
+        expect_throw(vm, "J3D Light rejects a null direction",
+                     st, "NullPointerException");
+        a[0].r = dir; a[1].i = 111; a[2].i = 222;
+        a[0].i = 1; a[1].i = 2; a[2].i = 3;
+        (void)call(vm, dir, JV3, "<init>", "(III)V", a, &r);
+        a[0].r = dir; a[1].i = 111; a[2].i = 222;
+        (void)call(vm, lig2, JLIG, "<init>", "(" JV3_T "II)V", a, NULL);
+        check(call(vm, lig2, JLIG, "getDirection", "()" JV3_T, NULL, &r) && r.r == dir &&
+              call(vm, lig2, JLIG, "getDirIntensity", "()I", NULL, &r) && r.i == 111 &&
+              call(vm, lig2, JLIG, "getAmbIntensity", "()I", NULL, &r) && r.i == 222,
+              "J3D Light(Vector3D,dir,amb) keeps the vector and intensities");
+    }
+
+    /* Effect3D defaults, validation, threshold packing and constructor. */
+    {
+        nj_ref fx = make(vm, JFX), fx2 = make(vm, JFX);
+        nj_ref lig = make(vm, JLIG);
+        nj_status st;
+
+        (void)call(vm, fx, JFX, "<init>", "()V", NULL, NULL);
+        check(call(vm, fx, JFX, "getShading", "()I", NULL, &r) && r.i == 0 &&
+              call(vm, fx, JFX, "isSemiTransparentEnabled", "()Z", NULL, &r) &&
+              r.i != 0 &&
+              call(vm, fx, JFX, "getThreshold", "()I", NULL, &r) && r.i == 0 &&
+              call(vm, fx, JFX, "getThresholdHigh", "()I", NULL, &r) && r.i == 0 &&
+              call(vm, fx, JFX, "getThresholdLow", "()I", NULL, &r) && r.i == 0,
+              "J3D Effect3D defaults: smooth shading, transparency on");
+        a[0].i = 1;
+        (void)call(vm, fx, JFX, "setShading", "(I)V", a, NULL);
+        check(call(vm, fx, JFX, "getShading", "()I", NULL, &r) && r.i == 1,
+              "J3D Effect3D.setShading(toon) stores the bit");
+        a[0].i = 2;
+        st = nj_call(vm, fx, JFX, "setShading", "(I)V", a, NULL);
+        expect_throw(vm, "J3D Effect3D rejects shading 2",
+                     st, "IllegalArgumentException");
+        a[0].i = 10; a[1].i = 20; a[2].i = 30;
+        (void)call(vm, fx, JFX, "setThreshold", "(III)V", a, NULL);
+        check(call(vm, fx, JFX, "getThreshold", "()I", NULL, &r) && r.i == 10 &&
+              call(vm, fx, JFX, "getThresholdHigh", "()I", NULL, &r) && r.i == 20 &&
+              call(vm, fx, JFX, "getThresholdLow", "()I", NULL, &r) && r.i == 30 &&
+              call(vm, fx, JFX, "getShading", "()I", NULL, &r) && r.i == 1,
+              "J3D Effect3D thresholds unpack correctly without losing shading");
+        a[0].i = 0;
+        (void)call(vm, fx, JFX, "setSemiTransparentEnabled", "(Z)V", a, NULL);
+        check(call(vm, fx, JFX, "isSemiTransparentEnabled", "()Z", NULL, &r) &&
+              r.i == 0, "J3D Effect3D can disable transparency");
+        a[0].r = lig; a[1].i = 1; a[2].i = 0; a[3].r = 0;
+        (void)call(vm, fx2, JFX, "<init>", "(" JLIG_T "IZL" JTEX ";)V", a, NULL);
+        check(call(vm, fx2, JFX, "getLight", "()" JLIG_T, NULL, &r) && r.r == lig &&
+              call(vm, fx2, JFX, "getShading", "()I", NULL, &r) && r.i == 1 &&
+              call(vm, fx2, JFX, "isSemiTransparentEnabled", "()Z", NULL, &r) &&
+              r.i == 0, "J3D Effect3D(Light,int,boolean,Texture) stores its arguments");
+    }
+
+    /* Util3D statics and the exception path. */
+    {
+        nj_status st;
+
+        a[0].i = 144;
+        check(call_static(vm, JU3D, "sqrt", "(I)I", a, &r) && r.i == 12,
+              "J3D Util3D.sqrt(144) is 12");
+        a[0].i = 0;
+        check(call_static(vm, JU3D, "sin", "(I)I", a, &r) && r.i == 0 &&
+              call_static(vm, JU3D, "cos", "(I)I", a, &r) && r.i == 4096,
+              "J3D Util3D sin/cos use the fixed-point angle");
+        a[0].i = -1;
+        st = nj_call_static(vm, JU3D, "sqrt", "(I)I", a, &r);
+        expect_throw(vm, "J3D Util3D.sqrt rejects negatives",
+                     st, "IllegalArgumentException");
+    }
+}
+
 /* ---- round-7 API checks ---- */
 int main(void)
 {
@@ -2645,6 +2978,7 @@ int main(void)
     r7_math(vm);
     r7_goflate(vm);
     r7_api(vm);
+    test_j3d(vm);
 
     /*
      * The control: prove that a lookup can fail, or every check above could be

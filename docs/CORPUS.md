@@ -2400,7 +2400,10 @@ A further out-of-tree fetch into `corpus-20261225-extra2` added 735 files. A
 launch scan of its 717 lowercase `.jar` names produced 690 `ok`, 13 `failure`,
 7 `bad-jar`, 3 `title-exception`, 2 `timeout`, 1 `title-exit` and 1 `no-frame`
 rows in `api-scan-20261225-extra2/rows.jsonl`; the only linkage error is a
-title-side missing class (`3D Boxing` refers to an unbundled Vodafone Vector3D).
+missing runtime class (`3D Boxing` refers to an unbundled Vodafone Vector3D).
+The nine Vodafone J3D classes were implemented after that scan; `3D Boxing`
+now passes the corpus gate (see
+[the J3D note](notes/2026-12-25-vodafone-j3d.md)).
 The remaining 18 uppercase `.JAR` files were run for 60 frames: 17 exited 0
 and `FOWLING.JAR` is not a usable MIDlet suite, with no linkage errors. The
 batch motivated fixes to a null `Form` item array, `DirectGraphics`' native

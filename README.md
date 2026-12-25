@@ -45,7 +45,7 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
 - **The whole phone, not a subset.** CLDC 1.1 bytecodes including `long`,
   `double`, exceptions, `synchronized` and `jsr`/`ret`; MIDP 2.0 LCDUI and game
   APIs; RMS, JSR 75 files, JSR 135 media, JSR 184 M3G, Mascot Capsule Micro3D,
-  JSR 82 Bluetooth discovery and JSR 256 sensors.
+  Vodafone V10 J3D, JSR 82 Bluetooth discovery and JSR 256 sensors.
 - **No dependencies.** `cc` and CMake are enough. No C++, no JVM, no libc
   requirement for freestanding builds, no zlib/libpng/libjpeg — DEFLATE, PNG,
   JPEG, GIF, WAV, AMR-NB, MP3, MIDI, H.263 and MPEG-4 Part 2 are in-tree.
@@ -53,8 +53,9 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
   extensions (`MultipointTouch`, `CanvasItem` overlays, `FullCanvas`, the
   clipboard/indicator/notification/gesture families), the Siemens
   `com.siemens.mp.*` game, 2D, IO, media, message and image families,
-  Vodafone `DeviceControl` and sound wrappers, RIM/BlackBerry `Application`
-  and listener interfaces, Samsung `AudioClip`, Sprint PCS carrier media
+  Vodafone `DeviceControl`, sound wrappers and J3D compatibility classes,
+  RIM/BlackBerry `Application` and listener interfaces, Samsung `AudioClip`,
+  Sprint PCS carrier media
   wrappers, the Motorola vibrator, the Immersion VibeTonz stub, the JSR-177
   `pki` certificate/exception linkage surface, the JSR-82 Bluetooth
   state/surface calls and JSR-75 file sizes are all present because shipped
@@ -374,6 +375,7 @@ that way:
 | JSR 135 media: tones, MIDI, WAV, AMR-NB, MP3, H.263 and MPEG-4 Part 2 video players | complete; every Player also answers `StopTimeControl` (`setStopTime`, `RESET`) |
 | JSR 184 M3G: scene graph, `.m3g` parser, animation, skinned meshes, camera/light/fog, software rasterizer | complete |
 | Mascot Capsule Micro3D v3: figures, command lists, affine/parallel/perspective projections | complete |
+| Vodafone V10 J3D (`com.vodafone.v10.graphics.j3d`): figures, transforms, lights, toon/semi-transparent effects, textures | complete; class layer over Micro3D |
 | Networking: `http(s)://` and `socket://` via portable port hooks; Bluetooth discovery and JSR 256 sensors | complete where a port supplies the radio |
 | Software rasterizer, bitmap fonts, image decoders, DEFLATE/ZIP | complete |
 | Vendor APIs: Nokia UI, Siemens, Vodafone, RIM/BlackBerry, Samsung, Motorola, Sprint PCS, Immersion | present for shipped games; hardware-less calls are documented no-ops |

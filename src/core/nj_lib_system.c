@@ -566,6 +566,7 @@ NJFN(runtime_exit)
 nj_status nj_rms_late_init(nj_vm *vm);
 nj_status nj_siemens_late_init(nj_vm *vm);
 nj_status nj_rim_late_init(nj_vm *vm);
+nj_status nj_mascot_late_init(nj_vm *vm);
 nj_status nj_m3g_late_init(nj_vm *vm);
 nj_status nj_http_late_init(nj_vm *vm);
 nj_status nj_sensor_late_init(nj_vm *vm);
@@ -608,6 +609,9 @@ nj_status nj_lib_late_init(nj_vm *vm)
         return NJ_ERR;
     }
     if (nj_media_late_init(vm) != NJ_OK) {
+        return NJ_ERR;
+    }
+    if (nj_mascot_late_init(vm) != NJ_OK) {
         return NJ_ERR;
     }
     if (nj_nokia_late_init(vm) != NJ_OK) {

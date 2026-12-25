@@ -1063,6 +1063,7 @@ nj_status nj_nokia_late_init(nj_vm *vm);
 nj_status nj_sprint_late_init(nj_vm *vm);
 nj_status nj_io_late_init(nj_vm *vm);
 nj_status nj_rim_late_init(nj_vm *vm);
+nj_status nj_mascot_late_init(nj_vm *vm);
 
 #ifdef __cplusplus
 }

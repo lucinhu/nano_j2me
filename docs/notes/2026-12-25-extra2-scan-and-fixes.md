@@ -22,6 +22,8 @@ below came from the failures in that batch.
 `3D Boxing` is the only row with a linkage error
 (`NoClassDefFoundError: com/vodafone/v10/graphics/j3d/Vector3D`); its own
 classes do not bundle that class, so it is recorded as `title-exception`.
+The missing Vodafone J3D classes were implemented later the same day, so
+`3D Boxing` now runs; see [the J3D note](2026-12-25-vodafone-j3d.md).
 The 18 uppercase files were run for 60 frames at 240x320: 17 exit 0 and
 `FOWLING.JAR` reports that it is not a usable MIDlet suite. Neither pass
 found a runtime API member missing.
@@ -70,6 +72,7 @@ found a runtime API member missing.
 The other scan failures stay title-side or known limitations: unsupported
 240x320 resource lookups (AlphaMania family and CannonBalls), missing
 `FullCn` hierarchy (3D Ferrari Experience), missing MIDlet classes or classes
-not bundled with the title (Caveman, El Castigador, Gasol Allstar, 3D Boxing),
+not bundled with the title (Caveman, El Castigador, Gasol Allstar; 3D Boxing's
+J3D classes were added afterwards),
 invalid colours in Decathlon, SMS URLs in PoolTime, and timeouts in
 MightySword/Galaxy Hero. None indicates a missing runtime API member.

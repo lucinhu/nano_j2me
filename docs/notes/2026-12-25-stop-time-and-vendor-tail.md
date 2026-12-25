@@ -50,9 +50,17 @@ entries in `src/core/nj_save.c` (saved 3→4 methods for SoundPlayer, saved
   extra2 JAR scan (`api-coverage-extra2.txt`) leaves only the 9 missing
   `com.vodafone.v10.graphics.j3d` classes referenced by `3DBoxing.jar` and the
   3 `javax.microedition.m2g.SVG*` classes referenced by the 119.jar game.
-  Those need a real J3D/SVG engine rather than a name-only stub and are not
+  Those need a real J3D/SVG engine rather than a name-only stub and were not
   implemented in this pass.
 - `JWhizTrial.jar` is a Java SE/Swing program (`ClockBox extends
   javax.swing.JLabel`), so its `FileOutputStream(File)`, `Integer(String)`,
   `Thread.resume/stop/suspend` and `Vector.clone/toArray` references are not
   J2ME gaps and were not added.
+
+## Update (same day): J3D implemented
+
+The nine `com.vodafone.v10.graphics.j3d` classes referenced by `3DBoxing.jar`
+were implemented after this note. `3DBoxing` now passes the corpus gate and
+`tests/test_mascot.c` reports 333 checks with 0 failures; the remaining known
+class gap from this pass is the three `javax.microedition.m2g.SVG*` classes.
+See [the Vodafone J3D note](2026-12-25-vodafone-j3d.md).
