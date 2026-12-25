@@ -114,6 +114,7 @@ struct nj_client_ui {
     int height;
     nj_u4 now_ms;
     int mode;
+    int english;                     /* effective UI language, 0 zh / 1 en */
 
     int library_sel;
     int library_sel_recent;          /* selection sits in the recent section */
@@ -181,6 +182,148 @@ static void ui_settings_clamp(nj_client_ui *ui);
 static void ui_binds_open(nj_client_ui *ui);
 static void ui_lib_activate(nj_client_ui *ui);
 
+/* Built-in UI strings, sorted by UTF-8 bytes for binary search. */
+typedef struct ui_trans_entry {
+    const char *zh;
+    const char *en;
+} ui_trans_entry;
+
+static const ui_trans_entry ui_trans_table[] = {
+    { "%d / %d 项", "%d / %d games" },
+    { "%d 项", "%d items" },
+    { "%s：%s", "%s: %s" },
+    { "Backspace 清除 · 数字键 · F3 速度 · F5 存档", "Backspace Clear · Number keys · F3 Speed · F5 Save" },
+    { "Enter 修改 · Backspace 恢复默认 · Esc 返回", "Enter Edit · Backspace Default · Esc Back" },
+    { "Enter 打开 · Backspace 上级 · Esc 取消", "Enter Open · Backspace Up · Esc Cancel" },
+    { "Esc 取消", "Esc Cancel" },
+    { "F1 或 Esc 关闭", "F1 or Esc Close" },
+    { "F10 回到库 · F11 全屏 · 拖放 .jar 切换", "F10 Library · F11 Fullscreen · Drop .jar to switch" },
+    { "F2 收藏 · 最近玩过", "F2 Favorite · Recently Played" },
+    { "LCD 网格", "LCD grid" },
+    { "S 设置 · 输入 搜索 · Esc 退出", "S Settings · Type Search · Esc Quit" },
+    { "↑↓ 选择 · Enter 运行 · O 打开 · R 刷新 · F2 收藏", "↑↓ Select · Enter Run · O Open · R Refresh · F2 Favorite" },
+    { "↑↓ 选择 · Enter 运行 · O 打开 · R 刷新 · S 设置", "↑↓ Select · Enter Run · O Open · R Refresh · S Settings" },
+    { "↑↓ 选择 · ←→ 修改 · Enter 确认 · Esc 返回", "↑↓ Select · ←→ Change · Enter OK · Esc Back" },
+    { "↑↓ 选择 · ←→ 调整 · Enter 确认 · Esc 返回", "↑↓ Select · ←→ Change · Enter OK · Esc Back" },
+    { "《%s》已退出", "“%s” exited" },
+    { "《%s》已退出（状态 %d）", "“%s” exited (status %d)" },
+    { "上", "Up" },
+    { "下", "Down" },
+    { "下次启动生效", "Applies next launch" },
+    { "不是可运行的 .jar", "Not a runnable .jar" },
+    { "不限", "Unlimited" },
+    { "中文", "Chinese" },
+    { "使用此目录", "Use this folder" },
+    { "修饰键不能单独绑定", "Modifier-only binding is not allowed" },
+    { "全屏", "Fullscreen" },
+    { "全部游戏", "All games" },
+    { "关", "Off" },
+    { "关闭", "Off" },
+    { "加速", "Accelerated" },
+    { "动作：%s", "Action: %s" },
+    { "右", "Right" },
+    { "右软键", "Right soft key" },
+    { "堆大小", "Heap size" },
+    { "屏幕键盘", "On-screen keys" },
+    { "左", "Left" },
+    { "左软键", "Left soft key" },
+    { "已取消", "Cancelled" },
+    { "已取消收藏「%s」", "Removed “%s” from favorites" },
+    { "已恢复默认", "Defaults restored" },
+    { "已恢复默认设置", "Settings restored to defaults" },
+    { "已收藏「%s」", "Added “%s” to favorites" },
+    { "帧率上限", "FPS limit" },
+    { "开", "On" },
+    { "开启（上限128 MB）", "On (max 128 MB)" },
+    { "开火", "Fire" },
+    { "快捷键", "Shortcuts" },
+    { "恢复默认", "Reset to defaults" },
+    { "或者按 O 打开文件选择器", "Or press O to open a file picker" },
+    { "手柄", "Controllers" },
+    { "打开…", "Open…" },
+    { "打开游戏", "Open Game" },
+    { "扫描线", "Scanlines" },
+    { "把 .jar 文件拖到窗口即可加入并运行", "Drop a .jar file here to add and run it" },
+    { "按 Backspace 修改，或按 Esc 清除搜索", "Backspace to edit, Esc to clear search" },
+    { "按下新按键…", "Press a key…" },
+    { "按键名太长", "Key name too long" },
+    { "按键映射", "Key bindings" },
+    { "搜索：", "Search:" },
+    { "方向键 移动 · Enter/空格 开火 · F1 左软键 · F2 右软键", "Arrows Move · Enter/Space Fire · F1 Left soft key · F2 Right soft key" },
+    { "无法扫描游戏目录", "Cannot scan games folder" },
+    { "无法识别的按键", "Unrecognized key" },
+    { "无法运行", "Cannot run" },
+    { "无法运行这个 .jar", "Cannot run this .jar" },
+    { "无法运行：路径为空", "Cannot run: empty path" },
+    { "最近玩过", "Recently Played" },
+    { "最近邻", "Nearest" },
+    { "正在扫描 %d/%d", "Scanning %d/%d" },
+    { "正在扫描…", "Scanning…" },
+    { "正在扫描游戏库…", "Scanning game library…" },
+    { "此目录中没有游戏或文件夹", "No games or folders in this folder" },
+    { "没有匹配的游戏", "No matching games" },
+    { "没有可用的设置，无法保存游戏目录", "No settings available; cannot save games folder" },
+    { "没有设置游戏目录", "Games folder not set" },
+    { "清除键", "Clear key" },
+    { "渲染加速", "Render acceleration" },
+    { "游戏已退出", "Game exited" },
+    { "游戏已退出（状态 %d）", "Game exited (status %d)" },
+    { "游戏库不可用", "Game library unavailable" },
+    { "游戏库是空的", "The game library is empty" },
+    { "游戏库：", "Game library:" },
+    { "游戏目录", "Games folder" },
+    { "游戏目录：%s", "Games folder: %s" },
+    { "游戏窗口：", "Game window:" },
+    { "游戏键 A", "Game key A" },
+    { "游戏键 B", "Game key B" },
+    { "游戏键 C", "Game key C" },
+    { "游戏键 D", "Game key D" },
+    { "画面缩放", "Display scale" },
+    { "界面缩放", "UI scale" },
+    { "目录路径太长，无法使用", "Folder path too long" },
+    { "线性", "Linear" },
+    { "缩放滤镜", "Scale filter" },
+    { "网络", "Network" },
+    { "自动", "Auto" },
+    { "自动扩展内存", "Auto-grow heap" },
+    { "自动扩展内存：下次游戏启动生效", "Auto-grow heap: applies next game launch" },
+    { "设置", "Settings" },
+    { "设置：", "Settings:" },
+    { "该键已用于「%s」", "Key already used for “%s”" },
+    { "该键是客户端快捷键", "That key is a client shortcut" },
+    { "语言", "Language" },
+    { "请先进入目录，再按 P 使用当前目录", "Enter a folder first, then press P to use it" },
+    { "路径太长，无法运行", "Path too long to run" },
+    { "软件", "Software" },
+    { "输入 搜索", "Type to search" },
+    { "输入 搜索 · F1 帮助 · Esc 退出", "Type to search · F1 Help · Esc Quit" },
+    { "输入名称或文件名搜索", "Type a name or filename to search" },
+    { "退出", "Quit" },
+    { "选择游戏目录", "Choose Games Folder" },
+    { "配置：$XDG_CONFIG_HOME/nano_j2me/client.conf", "Config: $XDG_CONFIG_HOME/nano_j2me/client.conf" },
+    { "静音", "Mute" },
+};
+
+static const char *ui_tr(const nj_client_ui *ui, const char *zh)
+{
+    int lo = 0;
+    int hi = (int)(sizeof(ui_trans_table) / sizeof(ui_trans_table[0])) - 1;
+
+    if (!ui || !ui->english || !zh) return zh;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        int cmp = strcmp(zh, ui_trans_table[mid].zh);
+        if (cmp == 0) return ui_trans_table[mid].en;
+        if (cmp < 0) hi = mid - 1;
+        else lo = mid + 1;
+    }
+    return zh;
+}
+
+const char *nj_client_ui_text(const nj_client_ui *ui, const char *chinese)
+{
+    return ui_tr(ui, chinese);
+}
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
 /* ------------------------------------------------------------------ */
@@ -962,7 +1105,7 @@ static void ui_emit_run(nj_client_ui *ui, const char *path)
     if (!ui || !path || !path[0]) return;
     if (ui->quit) return;
     if (!ui_copy(ui->action_jar, (int)sizeof(ui->action_jar), path)) {
-        ui_note_set(ui, "路径太长，无法运行");
+        ui_note_set(ui, ui_tr(ui, "路径太长，无法运行"));
         return;
     }
     ui->action = NJ_CLIENT_ACTION_RUN;
@@ -1231,18 +1374,18 @@ static void ui_browser_activate(nj_client_ui *ui)
         return;
     }
     if (ui->browser_pick_dir) {
-        ui_note_set(ui, "请先进入目录，再按 P 使用当前目录");
+        ui_note_set(ui, ui_tr(ui, "请先进入目录，再按 P 使用当前目录"));
         return;
     }
     if (!ui_join_path(path, (int)sizeof(path), ui->browser_dir, row.name)) {
-        ui_note_set(ui, "路径太长，无法运行");
+        ui_note_set(ui, ui_tr(ui, "路径太长，无法运行"));
         return;
     }
     if (ui->lib) {
         nj_lib_entry entry;
         memset(&entry, 0, sizeof(entry));
         if (!nj_lib_probe(path, &entry) || !entry.valid) {
-            ui_note_set(ui, "不是可运行的 .jar");
+            ui_note_set(ui, ui_tr(ui, "不是可运行的 .jar"));
             return;
         }
         (void)nj_lib_add(ui->lib, path);
@@ -1272,7 +1415,7 @@ static void ui_browser_pick(nj_client_ui *ui)
         return;
     }
     if (!ui_copy(s->games_dir, (int)sizeof(s->games_dir), dir)) {
-        ui_note_set(ui, "目录路径太长，无法使用");
+        ui_note_set(ui, ui_tr(ui, "目录路径太长，无法使用"));
         return;
     }
     (void)ui_copy(s->last_dir, (int)sizeof(s->last_dir), dir);
@@ -1280,7 +1423,7 @@ static void ui_browser_pick(nj_client_ui *ui)
     if (ui->lib) (void)nj_lib_scan_begin(ui->lib, dir);
     ui->library_sel = 0;
     ui->library_top = 0;
-    if (snprintf(msg, sizeof(msg), "游戏目录：%s", dir) > 0) {
+    if (snprintf(msg, sizeof(msg), ui_tr(ui, "游戏目录：%s"), dir) > 0) {
         ui_note_set(ui, msg);
     }
     ui_browser_leave(ui, NJ_CLIENT_MODE_LIBRARY);
@@ -1309,28 +1452,30 @@ enum {
     UI_SET_ROW_HEAP_GROW,
     UI_SET_ROW_MUTE,
     UI_SET_ROW_NETWORK,
+    UI_SET_ROW_LANGUAGE,
     UI_SET_ROW_UI_SCALE,
     UI_SET_ROW_RESET
 };
 
-static const char *ui_setting_label(int row)
+static const char *ui_setting_label(const nj_client_ui *ui, int row)
 {
     switch (row) {
-    case UI_SET_ROW_GAMES: return "游戏目录";
-    case UI_SET_ROW_SCALE: return "画面缩放";
-    case UI_SET_ROW_FILTER: return "缩放滤镜";
-    case UI_SET_ROW_FULLSCREEN: return "全屏";
-    case UI_SET_ROW_ACCEL: return "渲染加速";
-    case UI_SET_ROW_GAMEPAD: return "手柄";
-    case UI_SET_ROW_KEYS: return "屏幕键盘";
-    case UI_SET_ROW_FPS: return "帧率上限";
-    case UI_SET_ROW_BINDS: return "按键映射";
-    case UI_SET_ROW_HEAP: return "堆大小";
-    case UI_SET_ROW_HEAP_GROW: return "自动扩展内存";
-    case UI_SET_ROW_MUTE: return "静音";
-    case UI_SET_ROW_NETWORK: return "网络";
-    case UI_SET_ROW_UI_SCALE: return "界面缩放";
-    default: return "恢复默认";
+    case UI_SET_ROW_GAMES: return ui_tr(ui, "游戏目录");
+    case UI_SET_ROW_SCALE: return ui_tr(ui, "画面缩放");
+    case UI_SET_ROW_FILTER: return ui_tr(ui, "缩放滤镜");
+    case UI_SET_ROW_FULLSCREEN: return ui_tr(ui, "全屏");
+    case UI_SET_ROW_ACCEL: return ui_tr(ui, "渲染加速");
+    case UI_SET_ROW_GAMEPAD: return ui_tr(ui, "手柄");
+    case UI_SET_ROW_KEYS: return ui_tr(ui, "屏幕键盘");
+    case UI_SET_ROW_FPS: return ui_tr(ui, "帧率上限");
+    case UI_SET_ROW_BINDS: return ui_tr(ui, "按键映射");
+    case UI_SET_ROW_HEAP: return ui_tr(ui, "堆大小");
+    case UI_SET_ROW_HEAP_GROW: return ui_tr(ui, "自动扩展内存");
+    case UI_SET_ROW_MUTE: return ui_tr(ui, "静音");
+    case UI_SET_ROW_NETWORK: return ui_tr(ui, "网络");
+    case UI_SET_ROW_LANGUAGE: return ui_tr(ui, "语言");
+    case UI_SET_ROW_UI_SCALE: return ui_tr(ui, "界面缩放");
+    default: return ui_tr(ui, "恢复默认");
     }
 }
 
@@ -1365,7 +1510,7 @@ static void ui_settings_value(const nj_client_ui *ui, int row, char *out,
         if (s->game_scale >= 1 && s->game_scale <= 4) {
             snprintf(out, (size_t)cap, "%dx", s->game_scale);
         } else {
-            snprintf(out, (size_t)cap, "自动");
+            snprintf(out, (size_t)cap, ui_tr(ui, "自动"));
         }
         break;
     case UI_SET_ROW_FILTER:
@@ -1375,45 +1520,55 @@ static void ui_settings_value(const nj_client_ui *ui, int row, char *out,
             };
             int m = s->filter_mode;
             if (m < 0 || m > 4) m = 0;
-            snprintf(out, (size_t)cap, "%s", names[m]);
+            snprintf(out, (size_t)cap, "%s", ui_tr(ui, names[m]));
         }
         break;
     case UI_SET_ROW_FULLSCREEN:
-        snprintf(out, (size_t)cap, "%s", s->fullscreen ? "开" : "关");
+        snprintf(out, (size_t)cap, "%s", s->fullscreen ? ui_tr(ui, "开") : ui_tr(ui, "关"));
         break;
     case UI_SET_ROW_ACCEL:
-        snprintf(out, (size_t)cap, "%s", s->accel ? "加速" : "软件");
+        snprintf(out, (size_t)cap, "%s", s->accel ? ui_tr(ui, "加速") : ui_tr(ui, "软件"));
         break;
     case UI_SET_ROW_GAMEPAD:
-        snprintf(out, (size_t)cap, "%s", s->gamepad ? "开" : "关");
+        snprintf(out, (size_t)cap, "%s", s->gamepad ? ui_tr(ui, "开") : ui_tr(ui, "关"));
         break;
     case UI_SET_ROW_KEYS:
-        snprintf(out, (size_t)cap, "%s", s->keys_visible ? "开" : "关");
+        snprintf(out, (size_t)cap, "%s", s->keys_visible ? ui_tr(ui, "开") : ui_tr(ui, "关"));
         break;
     case UI_SET_ROW_FPS:
         if (s->fps_cap > 0) snprintf(out, (size_t)cap, "%d", s->fps_cap);
-        else snprintf(out, (size_t)cap, "不限");
+        else snprintf(out, (size_t)cap, ui_tr(ui, "不限"));
         break;
     case UI_SET_ROW_BINDS:
-        snprintf(out, (size_t)cap, "%d 项", NJ_PORT_BIND_COUNT);
+        snprintf(out, (size_t)cap, ui_tr(ui, "%d 项"), NJ_PORT_BIND_COUNT);
         break;
     case UI_SET_ROW_HEAP:
         if (s->heap_mb > 0) snprintf(out, (size_t)cap, "%d MB", s->heap_mb);
-        else snprintf(out, (size_t)cap, "自动");
+        else snprintf(out, (size_t)cap, ui_tr(ui, "自动"));
         break;
     case UI_SET_ROW_HEAP_GROW:
         snprintf(out, (size_t)cap, "%s", s->heap_auto_grow
-                 ? "开启（上限128 MB）" : "关闭");
+                 ? ui_tr(ui, "开启（上限128 MB）") : ui_tr(ui, "关闭"));
         break;
     case UI_SET_ROW_MUTE:
-        snprintf(out, (size_t)cap, "%s", s->mute ? "静音" : "关");
+        snprintf(out, (size_t)cap, "%s", s->mute ? ui->english ? "Muted" : "静音" : ui_tr(ui, "关"));
         break;
     case UI_SET_ROW_NETWORK:
-        snprintf(out, (size_t)cap, "%s", s->network ? "开" : "关");
+        snprintf(out, (size_t)cap, "%s", s->network ? ui_tr(ui, "开") : ui_tr(ui, "关"));
         break;
     case UI_SET_ROW_UI_SCALE:
-        if (s->ui_scale == 0) snprintf(out, (size_t)cap, "自动");
+        if (s->ui_scale == 0) snprintf(out, (size_t)cap, ui_tr(ui, "自动"));
         else snprintf(out, (size_t)cap, "%d%%", s->ui_scale);
+        break;
+    case UI_SET_ROW_LANGUAGE:
+        if (s->language == 1) {
+            snprintf(out, (size_t)cap, "%s",
+                     ui->english ? "Chinese" : "中文");
+        } else if (s->language == 2) {
+            snprintf(out, (size_t)cap, "%s", "English");
+        } else {
+            snprintf(out, (size_t)cap, "%s", ui_tr(ui, "自动"));
+        }
         break;
     default:
         break;
@@ -1499,13 +1654,17 @@ static void ui_settings_cycle(nj_client_ui *ui, int dir)
     }
     case UI_SET_ROW_HEAP_GROW:
         s->heap_auto_grow = s->heap_auto_grow ? 0 : 1;
-        ui_note_set(ui, "自动扩展内存：下次游戏启动生效");
+        ui_note_set(ui, ui_tr(ui, "自动扩展内存：下次游戏启动生效"));
         break;
     case UI_SET_ROW_MUTE:
         s->mute = s->mute ? 0 : 1;
         break;
     case UI_SET_ROW_NETWORK:
         s->network = s->network ? 0 : 1;
+        break;
+    case UI_SET_ROW_LANGUAGE:
+        s->language = (s->language + dir + 3) % 3;
+        ui->english = nj_client_language_effective(s->language);
         break;
     case UI_SET_ROW_UI_SCALE: {
         static const int scales[] = { 0, 100, 125, 150, 175, 200, 250, 300 };
@@ -1548,13 +1707,14 @@ static void ui_settings_reset(nj_client_ui *ui)
     ui->settings->recent_count = recent_count;
     memcpy(ui->settings->favorites, favorites, sizeof(favorites));
     ui->settings->favorite_count = favorite_count;
+    ui->english = nj_client_language_effective(ui->settings->language);
     ui_save_settings(ui);
     if (ui->lib && ui->settings->games_dir[0]) {
         (void)nj_lib_scan_begin(ui->lib, ui->settings->games_dir);
     }
     ui->library_sel = 0;
     ui->library_top = 0;
-    if (snprintf(msg, sizeof(msg), "已恢复默认设置") > 0) {
+    if (snprintf(msg, sizeof(msg), ui_tr(ui, "已恢复默认设置")) > 0) {
         ui_note_set(ui, msg);
     }
 }
@@ -1721,7 +1881,7 @@ static void ui_bind_clear(nj_client_ui *ui)
     if (!ui || !ui->settings) return;
     ui->settings->binds[ui->bind_row][0] = '\0';
     ui_save_settings(ui);
-    ui_note_set(ui, "已恢复默认");
+    ui_note_set(ui, ui_tr(ui, "已恢复默认"));
 }
 
 static void ui_rescan(nj_client_ui *ui)
@@ -1730,15 +1890,15 @@ static void ui_rescan(nj_client_ui *ui)
     if (!ui) return;
     dir = ui_games_dir(ui);
     if (!dir[0]) {
-        ui_note_set(ui, "没有设置游戏目录");
+        ui_note_set(ui, ui_tr(ui, "没有设置游戏目录"));
         return;
     }
     if (!ui->lib) {
-        ui_note_set(ui, "游戏库不可用");
+        ui_note_set(ui, ui_tr(ui, "游戏库不可用"));
         return;
     }
     if (!nj_lib_scan_begin(ui->lib, dir)) {
-        ui_note_set(ui, "无法扫描游戏目录");
+        ui_note_set(ui, ui_tr(ui, "无法扫描游戏目录"));
     }
 }
 
@@ -1957,8 +2117,8 @@ static void ui_draw_library_row(nj_client_ui *ui, nj_gfx *g, int row,
     badge_w = 0;
     badge_x = w - 12;
     if (!e->valid) {
-        badge_w = ui_text_width(medium, "无法运行");
-        ui_draw_text(g, "无法运行", medium, UI_COL_BADGE, badge_x,
+        badge_w = ui_text_width(medium, ui_tr(ui, "无法运行"));
+        ui_draw_text(g, ui_tr(ui, "无法运行"), medium, UI_COL_BADGE, badge_x,
                      row_y + 8, NJ_ANCHOR_RIGHT | NJ_ANCHOR_TOP, 0, 0);
     }
     /* The star column is reserved on every row so the names line up. */
@@ -2000,7 +2160,7 @@ static void ui_draw_empty(nj_client_ui *ui, nj_gfx *g)
 
     if (h <= 0) return;
     if (ui_scan_busy(ui)) {
-        ui_draw_text(g, "正在扫描游戏库…", large, UI_COL_ROW_TITLE, cx,
+        ui_draw_text(g, ui_tr(ui, "正在扫描游戏库…"), large, UI_COL_ROW_TITLE, cx,
                      y0 + h / 2, NJ_ANCHOR_HCENTER | NJ_ANCHOR_VCENTER,
                      w - 32, 0);
         return;
@@ -2011,10 +2171,10 @@ static void ui_draw_empty(nj_client_ui *ui, nj_gfx *g)
         total = large->height + 12 + medium->height + 6 + small->height;
         y = y0 + (h - total) / 2;
         if (y < y0 + 8) y = y0 + 8;
-        ui_draw_text(g, "没有匹配的游戏", large, UI_COL_ROW_TITLE, cx, y,
+        ui_draw_text(g, ui_tr(ui, "没有匹配的游戏"), large, UI_COL_ROW_TITLE, cx, y,
                      NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP, w - 32, 0);
         y += large->height + 12;
-        ui_draw_text(g, "按 Backspace 修改，或按 Esc 清除搜索", medium,
+        ui_draw_text(g, ui_tr(ui, "按 Backspace 修改，或按 Esc 清除搜索"), medium,
                      UI_COL_ROW_SUB, cx, y, NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP,
                      w - 32, 0);
         y += medium->height + 6;
@@ -2027,14 +2187,14 @@ static void ui_draw_empty(nj_client_ui *ui, nj_gfx *g)
     y = y0 + (h - total) / 2;
     if (y < y0 + 8) y = y0 + 8;
 
-    ui_draw_text(g, "游戏库是空的", large, UI_COL_ROW_TITLE, cx, y,
+    ui_draw_text(g, ui_tr(ui, "游戏库是空的"), large, UI_COL_ROW_TITLE, cx, y,
                  NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP, w - 32, 0);
     y += large->height + 12;
-    ui_draw_text(g, "把 .jar 文件拖到窗口即可加入并运行", medium,
+    ui_draw_text(g, ui_tr(ui, "把 .jar 文件拖到窗口即可加入并运行"), medium,
                  UI_COL_ROW_SUB, cx, y,
                  NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP, w - 32, 0);
     y += medium->height + 6;
-    ui_draw_text(g, "或者按 O 打开文件选择器", medium, UI_COL_ROW_SUB, cx, y,
+    ui_draw_text(g, ui_tr(ui, "或者按 O 打开文件选择器"), medium, UI_COL_ROW_SUB, cx, y,
                  NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP, w - 32, 0);
     y += medium->height + 16;
     if (dir[0]) {
@@ -2091,12 +2251,12 @@ static void ui_draw_library_list(nj_client_ui *ui, nj_gfx *g)
         int hy = ui->list_y - base;
         if (hy + UI_SECTION_H > ui->list_y &&
             hy < ui->list_y + ui->list_h) {
-            ui_draw_section_header(ui, g, hy, "最近玩过");
+            ui_draw_section_header(ui, g, hy, ui_tr(ui, "最近玩过"));
         }
         hy = ui->list_y + UI_SECTION_H + recent * ui->row_h - base;
         if (hy + UI_SECTION_H > ui->list_y &&
             hy < ui->list_y + ui->list_h) {
-            ui_draw_section_header(ui, g, hy, "全部游戏");
+            ui_draw_section_header(ui, g, hy, ui_tr(ui, "全部游戏"));
         }
     }
     for (row = top; row < rows; row++) {
@@ -2127,7 +2287,7 @@ static void ui_draw_header(nj_client_ui *ui, nj_gfx *g, int browser)
     nj_gfx_set_clip(g, 0, 0, w, h);
 
     if (browser) {
-        ui_draw_text(g, ui->browser_pick_dir ? "选择游戏目录" : "打开游戏",
+        ui_draw_text(g, ui->browser_pick_dir ? ui_tr(ui, "选择游戏目录") : ui_tr(ui, "打开游戏"),
                      large, UI_COL_TITLE, 16, mid,
                      NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, w - 32, 0);
         ui_clip_full(ui, g);
@@ -2154,9 +2314,9 @@ static void ui_draw_header(nj_client_ui *ui, nj_gfx *g, int browser)
             if (done < 0) done = 0;
             if (done > total) done = total;
             if (total > 0) {
-                snprintf(busy, sizeof(busy), "正在扫描 %d/%d", done, total);
+                snprintf(busy, sizeof(busy), ui_tr(ui, "正在扫描 %d/%d"), done, total);
             } else {
-                snprintf(busy, sizeof(busy), "正在扫描…");
+                snprintf(busy, sizeof(busy), ui_tr(ui, "正在扫描…"));
             }
             ui_draw_text(g, busy, medium, UI_COL_DIM_TEXT, w - 16, mid,
                          NJ_ANCHOR_RIGHT | NJ_ANCHOR_VCENTER, w - 16 - x, 0);
@@ -2213,12 +2373,12 @@ static void ui_draw_footer(nj_client_ui *ui, nj_gfx *g, int browser)
             ui->pick_btn_rect[2] = UI_PICK_BTN_W;
             ui->pick_btn_rect[3] = UI_BTN_H;
             ui_draw_button(ui, g, ui->pick_btn_rect[0], by, UI_PICK_BTN_W,
-                           "使用此目录");
+                           ui_tr(ui, "使用此目录"));
             bx -= UI_PICK_BTN_W + UI_BTN_GAP;
         } else {
             memset(ui->pick_btn_rect, 0, sizeof(ui->pick_btn_rect));
         }
-        ui_draw_footer_hint(ui, g, "Enter 打开 · Backspace 上级 · Esc 取消",
+        ui_draw_footer_hint(ui, g, ui_tr(ui, "Enter 打开 · Backspace 上级 · Esc 取消"),
                             bx - 8);
     } else {
         bx = w - 16 - (3 * UI_BTN_W + 2 * UI_BTN_GAP);
@@ -2228,19 +2388,19 @@ static void ui_draw_footer(nj_client_ui *ui, nj_gfx *g, int browser)
             ui->button_rect[i][2] = UI_BTN_W;
             ui->button_rect[i][3] = UI_BTN_H;
         }
-        ui_draw_button(ui, g, ui->button_rect[0][0], by, UI_BTN_W, "打开…");
-        ui_draw_button(ui, g, ui->button_rect[1][0], by, UI_BTN_W, "设置");
-        ui_draw_button(ui, g, ui->button_rect[2][0], by, UI_BTN_W, "退出");
+        ui_draw_button(ui, g, ui->button_rect[0][0], by, UI_BTN_W, ui_tr(ui, "打开…"));
+        ui_draw_button(ui, g, ui->button_rect[1][0], by, UI_BTN_W, ui_tr(ui, "设置"));
+        ui_draw_button(ui, g, ui->button_rect[2][0], by, UI_BTN_W, ui_tr(ui, "退出"));
         /* The library has more shortcuts than one medium line fits next to
          * the three buttons, and search must stay discoverable: two small
          * lines list everything including "输入 搜索". */
         if (bx - 8 - 24 >= 180) {
             nj_gfx_set_clip(g, 0, y, bx - 8, h);
-            ui_draw_text(g, "↑↓ 选择 · Enter 运行 · O 打开 · R 刷新 · F2 收藏",
+            ui_draw_text(g, ui_tr(ui, "↑↓ 选择 · Enter 运行 · O 打开 · R 刷新 · F2 收藏"),
                          ui_font_small(), UI_COL_ROW_SUB, 16,
                          y + h / 2 - 8,
                          NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, bx - 8 - 24, 0);
-            ui_draw_text(g, "S 设置 · 输入 搜索 · Esc 退出",
+            ui_draw_text(g, ui_tr(ui, "S 设置 · 输入 搜索 · Esc 退出"),
                          ui_font_small(), UI_COL_ROW_SUB, 16,
                          y + h / 2 + 8,
                          NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, bx - 8 - 24, 0);
@@ -2272,13 +2432,13 @@ static void ui_draw_search_bar(nj_client_ui *ui, nj_gfx *g)
 
     matched = ui_filter_active(ui) ? ui_filter_count(ui) : ui_lib_count(ui);
     total = ui_lib_count(ui);
-    snprintf(count, sizeof(count), "%d / %d 项", matched, total);
+    snprintf(count, sizeof(count), ui_tr(ui, "%d / %d 项"), matched, total);
     right = ui->width - 16 - ui_text_width(medium, count);
     if (right < x + 40) right = x + 40;
 
-    ui_draw_text(g, "搜索：", medium, UI_COL_DIM_TEXT, x, cy,
+    ui_draw_text(g, ui_tr(ui, "搜索："), medium, UI_COL_DIM_TEXT, x, cy,
                  NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, 0, 0);
-    x += ui_text_width(medium, "搜索：") + 4;
+    x += ui_text_width(medium, ui_tr(ui, "搜索：")) + 4;
     avail = right - 8 - x;
     if (avail < 0) avail = 0;
     if (ui->filter_len > 0) {
@@ -2290,7 +2450,7 @@ static void ui_draw_search_bar(nj_client_ui *ui, nj_gfx *g)
                          NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, 0, 0);
         }
     } else {
-        ui_draw_text(g, "输入名称或文件名搜索", medium, UI_COL_MUTED, x, cy,
+        ui_draw_text(g, ui_tr(ui, "输入名称或文件名搜索"), medium, UI_COL_MUTED, x, cy,
                      NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, avail, 0);
     }
     ui_draw_text(g, count, medium, UI_COL_ROW_SUB, ui->width - 16, cy,
@@ -2347,7 +2507,7 @@ static void ui_draw_help(nj_client_ui *ui, nj_gfx *g)
     ui_fill_round(g, px, py, pw, ph, 10, UI_COL_PANEL);
     nj_gfx_set_color(g, UI_COL_PANEL_EDGE);
     nj_gfx_round_rect(g, px, py, pw - 1, ph - 1, 10, 10);
-    ui_draw_text(g, "快捷键", large, UI_COL_TITLE, px + 24, py + 14,
+    ui_draw_text(g, ui_tr(ui, "快捷键"), large, UI_COL_TITLE, px + 24, py + 14,
                  NJ_ANCHOR_LEFT | NJ_ANCHOR_TOP, pw - 48, 0);
 
     y = py + 14 + large->height + 8;
@@ -2355,12 +2515,12 @@ static void ui_draw_help(nj_client_ui *ui, nj_gfx *g)
     for (i = 0; i < (int)n; i++) {
         const ui_help_entry *e = &ui_help_entries[i];
         if (e->heading) {
-            ui_draw_text(g, e->heading, medium, UI_COL_ROW_TITLE, px + 24, y,
+            ui_draw_text(g, ui_tr(ui, e->heading), medium, UI_COL_ROW_TITLE, px + 24, y,
                          NJ_ANCHOR_LEFT | NJ_ANCHOR_TOP, pw - 48, 0);
             y += medium->height + 2;
         } else if (e->text && e->text[0]) {
             int muted = (i >= (int)n - 2);
-            ui_draw_text(g, e->text, small,
+            ui_draw_text(g, ui_tr(ui, e->text), small,
                          muted ? UI_COL_MUTED : UI_COL_ROW_SUB, px + 32, y,
                          NJ_ANCHOR_LEFT | NJ_ANCHOR_TOP, pw - 56, 1);
             y += small->height + 4;
@@ -2368,7 +2528,7 @@ static void ui_draw_help(nj_client_ui *ui, nj_gfx *g)
             y += 8;
         }
     }
-    ui_draw_text(g, "F1 或 Esc 关闭", medium, UI_COL_DIM_TEXT, px + pw / 2,
+    ui_draw_text(g, ui_tr(ui, "F1 或 Esc 关闭"), medium, UI_COL_DIM_TEXT, px + pw / 2,
                  py + ph - 20, NJ_ANCHOR_HCENTER | NJ_ANCHOR_VCENTER, pw - 48,
                  0);
     ui_clip_full(ui, g);
@@ -2476,7 +2636,7 @@ static void ui_draw_browser(nj_client_ui *ui, nj_gfx *g)
 
     nj_gfx_set_clip(g, 0, rows_y, w, rows_h);
     if (n <= 0) {
-        ui_draw_text(g, "此目录中没有游戏或文件夹", medium, UI_COL_ROW_SUB,
+        ui_draw_text(g, ui_tr(ui, "此目录中没有游戏或文件夹"), medium, UI_COL_ROW_SUB,
                      w / 2, rows_y + rows_h / 2,
                      NJ_ANCHOR_HCENTER | NJ_ANCHOR_VCENTER, w - 32, 0);
     } else {
@@ -2567,7 +2727,7 @@ static void ui_draw_settings(nj_client_ui *ui, nj_gfx *g)
     int px, py, pw, ph, rows_y, rh, vis, i;
     int count = ui_setting_count();
 
-    if (!ui_draw_panel(ui, g, "设置", &px, &py, &pw, &ph)) return;
+    if (!ui_draw_panel(ui, g, ui_tr(ui, "设置"), &px, &py, &pw, &ph)) return;
 
     ui_panel_rows(py, ph, count, &rows_y, &rh, &vis);
     ui->settings_visible = vis;
@@ -2583,7 +2743,7 @@ static void ui_draw_settings(nj_client_ui *ui, nj_gfx *g)
     for (i = ui->settings_top; i < ui->settings_top + vis && i < count; i++) {
         int ry = rows_y + (i - ui->settings_top) * rh;
         int selected = i == ui->settings_row;
-        const char *label = ui_setting_label(i);
+        const char *label = ui_tr(ui, ui_setting_label(ui, i));
         int label_x = px + 24;
         int vx = px + pw - 24;
         int label_w;
@@ -2610,8 +2770,8 @@ static void ui_draw_settings(nj_client_ui *ui, nj_gfx *g)
     ui_draw_scrollbar(g, px + pw - 10, rows_y, vis * rh, count,
                       ui->settings_top, vis);
     ui_draw_text(g, ui->settings_row == UI_SET_ROW_HEAP_GROW
-                  ? "下次启动生效"
-                  : "↑↓ 选择 · ←→ 调整 · Enter 确认 · Esc 返回", medium,
+                  ? ui_tr(ui, "下次启动生效")
+                  : ui_tr(ui, "↑↓ 选择 · ←→ 调整 · Enter 确认 · Esc 返回"), medium,
                  UI_COL_ROW_SUB, px + 24, py + ph - 18,
                  NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, pw - 48, 0);
     ui_draw_panel_end(ui, g);
@@ -2630,11 +2790,11 @@ static void ui_draw_capture(nj_client_ui *ui, nj_gfx *g, int px, int py,
     char action[UI_TEXT_MAX];
 
     if (!ui->capture_active) return;
-    snprintf(action, sizeof(action), "动作：%s",
-             nj_client_bind_label(ui->capture_bind));
-    text_w = ui_max(ui_text_width(large, "按下新按键…"),
+    snprintf(action, sizeof(action), ui_tr(ui, "动作：%s"),
+             ui_tr(ui, nj_client_bind_label(ui->capture_bind)));
+    text_w = ui_max(ui_text_width(large, ui_tr(ui, "按下新按键…")),
                     ui_max(ui_text_width(medium, action),
-                           ui_text_width(medium, "Esc 取消")));
+                           ui_text_width(medium, ui_tr(ui, "Esc 取消"))));
     box_w = ui_min(pw - 40, text_w + 48);
     if (box_w < 180) box_w = ui_min(pw - 40, 180);
     if (box_w < 80) box_w = pw - 8;
@@ -2648,12 +2808,12 @@ static void ui_draw_capture(nj_client_ui *ui, nj_gfx *g, int px, int py,
     nj_gfx_set_color(g, UI_COL_PANEL_EDGE);
     nj_gfx_round_rect(g, bx, by, box_w - 1, box_h - 1, 8, 8);
     avail = ui_max(8, box_w - 24);
-    ui_draw_text(g, "按下新按键…", large, UI_COL_TITLE, bx + box_w / 2,
+    ui_draw_text(g, ui_tr(ui, "按下新按键…"), large, UI_COL_TITLE, bx + box_w / 2,
                  by + 14, NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP, avail, 0);
     ui_draw_text(g, action, medium, UI_COL_ROW_TITLE, bx + box_w / 2,
                  by + 14 + large->height + 8,
                  NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP, avail, 0);
-    ui_draw_text(g, "Esc 取消", medium, UI_COL_DIM_TEXT, bx + box_w / 2,
+    ui_draw_text(g, ui_tr(ui, "Esc 取消"), medium, UI_COL_DIM_TEXT, bx + box_w / 2,
                  by + box_h - 14, NJ_ANCHOR_HCENTER | NJ_ANCHOR_VCENTER,
                  avail, 0);
 }
@@ -2664,7 +2824,7 @@ static void ui_draw_binds(nj_client_ui *ui, nj_gfx *g)
     int px, py, pw, ph, rows_y, rh, vis, i;
     int count = ui_bind_count();
 
-    if (!ui_draw_panel(ui, g, "按键映射", &px, &py, &pw, &ph)) return;
+    if (!ui_draw_panel(ui, g, ui_tr(ui, "按键映射"), &px, &py, &pw, &ph)) return;
 
     ui_panel_rows(py, ph, count, &rows_y, &rh, &vis);
     ui->bind_visible = vis;
@@ -2681,7 +2841,7 @@ static void ui_draw_binds(nj_client_ui *ui, nj_gfx *g)
         int ry = rows_y + (i - ui->bind_top) * rh;
         int selected = i == ui->bind_row;
         int custom = ui->settings && ui->settings->binds[i][0] != '\0';
-        const char *label = nj_client_bind_label(i);
+        const char *label = ui_tr(ui, nj_client_bind_label(i));
         const char *name = ui_bind_effective(ui, i);
         int label_x = px + 24;
         int vx = px + pw - 24;
@@ -2708,7 +2868,7 @@ static void ui_draw_binds(nj_client_ui *ui, nj_gfx *g)
     }
     ui_draw_scrollbar(g, px + pw - 10, rows_y, vis * rh, count, ui->bind_top,
                       vis);
-    ui_draw_text(g, "Enter 修改 · Backspace 恢复默认 · Esc 返回", medium,
+    ui_draw_text(g, ui_tr(ui, "Enter 修改 · Backspace 恢复默认 · Esc 返回"), medium,
                  UI_COL_ROW_SUB, px + 24, py + ph - 18,
                  NJ_ANCHOR_LEFT | NJ_ANCHOR_VCENTER, pw - 48, 0);
     ui_draw_capture(ui, g, px, py, pw, ph);
@@ -2781,7 +2941,7 @@ static void ui_favorite_toggle(nj_client_ui *ui)
         }
         s->favorites[n - 1][0] = '\0';
         s->favorite_count = n - 1;
-        if (snprintf(msg, sizeof(msg), "已取消收藏「%s」", name) <= 0) {
+        if (snprintf(msg, sizeof(msg), ui_tr(ui, "已取消收藏「%s」"), name) <= 0) {
             msg[0] = '\0';
         }
     } else {
@@ -2796,7 +2956,7 @@ static void ui_favorite_toggle(nj_client_ui *ui)
             return;
         }
         s->favorite_count = n + 1;
-        if (snprintf(msg, sizeof(msg), "已收藏「%s」", name) <= 0) {
+        if (snprintf(msg, sizeof(msg), ui_tr(ui, "已收藏「%s」"), name) <= 0) {
             msg[0] = '\0';
         }
     }
@@ -2984,11 +3144,11 @@ static void ui_lib_activate(nj_client_ui *ui)
     if (ui->library_sel < 0 || ui->library_sel >= n) return;
     e = &ui->lib->entries[ui->library_sel];
     if (!e->valid) {
-        ui_note_set(ui, "无法运行这个 .jar");
+        ui_note_set(ui, ui_tr(ui, "无法运行这个 .jar"));
         return;
     }
     if (!e->path[0]) {
-        ui_note_set(ui, "无法运行：路径为空");
+        ui_note_set(ui, ui_tr(ui, "无法运行：路径为空"));
         return;
     }
     ui_emit_run(ui, e->path);
@@ -3104,6 +3264,7 @@ nj_client_ui *nj_client_ui_new(nj_client_settings *settings, nj_library *lib)
     if (!ui) return NULL;
     ui->settings = settings;
     ui->lib = lib;
+    ui->english = nj_client_language_effective(settings ? settings->language : 0);
     ui->mode = NJ_CLIENT_MODE_LIBRARY;
     ui->library_sel = -1;
     ui->browser_sel = -1;
@@ -3296,12 +3457,12 @@ void nj_client_ui_drop(nj_client_ui *ui, const char *path)
     if (ui->help_active) return;          /* the sheet is modal for drops */
     if (ui_is_dir(path)) {
         if (!ui->settings) {
-            ui_note_set(ui, "没有可用的设置，无法保存游戏目录");
+            ui_note_set(ui, ui_tr(ui, "没有可用的设置，无法保存游戏目录"));
             return;
         }
         if (!ui_copy(ui->settings->games_dir,
                      (int)sizeof(ui->settings->games_dir), path)) {
-            ui_note_set(ui, "目录路径太长，无法使用");
+            ui_note_set(ui, ui_tr(ui, "目录路径太长，无法使用"));
             return;
         }
         (void)ui_copy(ui->settings->last_dir,
@@ -3312,20 +3473,20 @@ void nj_client_ui_drop(nj_client_ui *ui, const char *path)
         ui->mode = NJ_CLIENT_MODE_LIBRARY;
         ui->library_sel = 0;
         ui->library_top = 0;
-        if (snprintf(msg, sizeof(msg), "游戏目录：%s", path) > 0) {
+        if (snprintf(msg, sizeof(msg), ui_tr(ui, "游戏目录：%s"), path) > 0) {
             ui_note_set(ui, msg);
         }
         return;
     }
     if (!nj_lib_is_jar_name(path)) {
-        ui_note_set(ui, "不是可运行的 .jar");
+        ui_note_set(ui, ui_tr(ui, "不是可运行的 .jar"));
         return;
     }
     if (ui->lib) {
         nj_lib_entry entry;
         memset(&entry, 0, sizeof(entry));
         if (!nj_lib_probe(path, &entry) || !entry.valid) {
-            ui_note_set(ui, "不是可运行的 .jar");
+            ui_note_set(ui, ui_tr(ui, "不是可运行的 .jar"));
             return;
         }
         (void)nj_lib_add(ui->lib, path);
@@ -3350,14 +3511,14 @@ void nj_client_ui_note_game_exit(nj_client_ui *ui, const char *jar, int status)
     base = ui_basename(jar);
     if (!base[0]) {
         if (status != 0) {
-            snprintf(msg, sizeof(msg), "游戏已退出（状态 %d）", status);
+            snprintf(msg, sizeof(msg), ui_tr(ui, "游戏已退出（状态 %d）"), status);
         } else {
-            snprintf(msg, sizeof(msg), "游戏已退出");
+            snprintf(msg, sizeof(msg), ui_tr(ui, "游戏已退出"));
         }
     } else if (status != 0) {
-        snprintf(msg, sizeof(msg), "《%s》已退出（状态 %d）", base, status);
+        snprintf(msg, sizeof(msg), ui_tr(ui, "《%s》已退出（状态 %d）"), base, status);
     } else {
-        snprintf(msg, sizeof(msg), "《%s》已退出", base);
+        snprintf(msg, sizeof(msg), ui_tr(ui, "《%s》已退出"), base);
     }
     ui_note_set(ui, msg);
 }
@@ -3506,13 +3667,13 @@ int nj_client_ui_capture_key(nj_client_ui *ui, const char *sdl_key_name)
         ui->capture_bind = -1;
         return 0;
     }
-    label = nj_client_bind_label(slot);
+    label = ui_tr(ui, nj_client_bind_label(slot));
 
     /* Esc closes the overlay; it never binds a slot. */
     if (ui_name_eq(sdl_key_name, "Escape")) {
         ui->capture_active = 0;
         ui->capture_bind = -1;
-        ui_note_set(ui, "已取消");
+        ui_note_set(ui, ui_tr(ui, "已取消"));
         return 0;
     }
     /* Pressing the slot's own default drops the override instead of pinning
@@ -3522,21 +3683,21 @@ int nj_client_ui_capture_key(nj_client_ui *ui, const char *sdl_key_name)
         ui_save_settings(ui);
         ui->capture_active = 0;
         ui->capture_bind = -1;
-        ui_note_set(ui, "已恢复默认");
+        ui_note_set(ui, ui_tr(ui, "已恢复默认"));
         return 1;
     }
     if (ui_name_reserved(sdl_key_name)) {
-        ui_note_set(ui, "该键是客户端快捷键");
+        ui_note_set(ui, ui_tr(ui, "该键是客户端快捷键"));
         return 0;
     }
     if (ui_name_modifier(sdl_key_name)) {
-        ui_note_set(ui, "修饰键不能单独绑定");
+        ui_note_set(ui, ui_tr(ui, "修饰键不能单独绑定"));
         return 0;
     }
     if (!ui_name_storable(sdl_key_name)) {
         len = sdl_key_name ? (int)strlen(sdl_key_name) : 0;
-        ui_note_set(ui, len >= NJ_CLIENT_BIND_NAME_MAX ? "按键名太长"
-                                                       : "无法识别的按键");
+        ui_note_set(ui, len >= NJ_CLIENT_BIND_NAME_MAX ? ui_tr(ui, "按键名太长")
+                                                       : ui_tr(ui, "无法识别的按键"));
         return 0;
     }
     /* One key, one action: compare with every other slot's effective name. */
@@ -3546,8 +3707,8 @@ int nj_client_ui_capture_key(nj_client_ui *ui, const char *sdl_key_name)
         other = ui_bind_effective(ui, i);
         if (!other) continue;
         if (!ui_name_eq(sdl_key_name, other)) continue;
-        snprintf(msg, sizeof(msg), "该键已用于「%s」",
-                 nj_client_bind_label(i) ? nj_client_bind_label(i) : "");
+        snprintf(msg, sizeof(msg), ui_tr(ui, "该键已用于「%s」"),
+                 ui_tr(ui, nj_client_bind_label(i)) ? ui_tr(ui, nj_client_bind_label(i)) : "");
         ui_note_set(ui, msg);
         return 0;
     }
@@ -3557,7 +3718,7 @@ int nj_client_ui_capture_key(nj_client_ui *ui, const char *sdl_key_name)
     ui_save_settings(ui);
     ui->capture_active = 0;
     ui->capture_bind = -1;
-    snprintf(msg, sizeof(msg), "%s：%s", label ? label : "", sdl_key_name);
+    snprintf(msg, sizeof(msg), ui_tr(ui, "%s：%s"), label ? label : "", sdl_key_name);
     ui_note_set(ui, msg);
     return 1;
 }

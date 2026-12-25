@@ -85,7 +85,7 @@ final class JarFiles {
     static synchronized File importJar(Context context, Uri source) throws IOException {
         String scheme = source == null ? null : source.getScheme();
         if (!"file".equals(scheme) && !"content".equals(scheme)) {
-            throw new IOException("只支持 file:// 或 content:// 文件。");
+            throw new IOException(Loc.t("只支持 file:// 或 content:// 文件。"));
         }
         File temporary = null;
         try {
@@ -93,7 +93,7 @@ final class JarFiles {
             ArrayList<File> existing = list(context);
             // Keep exactly this library path so its path-based RMS/state identity survives.
             if ("file".equals(scheme)) {
-                if (source.getPath() == null) { throw new IOException("文件路径为空。"); }
+                if (source.getPath() == null) { throw new IOException(Loc.t("文件路径为空。")); }
                 File original = new File(source.getPath()).getCanonicalFile();
                 for (File candidate : existing) {
                     if (candidate.getCanonicalFile().equals(original)) {
@@ -115,7 +115,7 @@ final class JarFiles {
             temporary = File.createTempFile(".import-", ".part", root);
             MessageDigest hash = digest();
             InputStream input = context.getContentResolver().openInputStream(source);
-            if (input == null) { throw new IOException("无法打开所选文件。"); }
+            if (input == null) { throw new IOException(Loc.t("无法打开所选文件。")); }
             try {
                 FileOutputStream output = new FileOutputStream(temporary);
                 try {
@@ -124,7 +124,7 @@ final class JarFiles {
                     long copied = 0;
                     while ((count = readChunk(input, buffer)) != -1) {
                         copied += count;
-                        if (copied > MAX_JAR_BYTES) { throw new IOException("JAR 文件超过导入上限（64 MiB）。"); }
+                        if (copied > MAX_JAR_BYTES) { throw new IOException(Loc.t("JAR 文件超过导入上限（64 MiB）。")); }
                         output.write(buffer, 0, count);
                         hash.update(buffer, 0, count);
                     }
@@ -145,13 +145,13 @@ final class JarFiles {
             for (int suffix = 2; destination.exists(); suffix++) {
                 destination = new File(root, stem + " (" + suffix + ").jar");
             }
-            if (!temporary.renameTo(destination)) { throw new IOException("无法完成导入，请检查应用存储空间。"); }
+            if (!temporary.renameTo(destination)) { throw new IOException(Loc.t("无法完成导入，请检查应用存储空间。")); }
             temporary = null;
             return destination;
         } catch (SecurityException e) {
-            throw new IOException("没有读取该文件的权限，请重新选择文件，或复制到 SD 卡后导入。");
+            throw new IOException(Loc.t("没有读取该文件的权限，请重新选择文件，或复制到 SD 卡后导入。"));
         } catch (IllegalArgumentException e) {
-            throw new IOException("无效的文件地址：" + e.getMessage());
+            throw new IOException(Loc.t("无效的文件地址：") + e.getMessage());
         } finally {
             if (temporary != null) { temporary.delete(); }
         }
@@ -183,12 +183,12 @@ final class JarFiles {
     }
 
     private static void validateJar(File file) throws IOException {
-        if (file.length() > MAX_JAR_BYTES) { throw new IOException("JAR 文件超过导入上限（64 MiB）。"); }
+        if (file.length() > MAX_JAR_BYTES) { throw new IOException(Loc.t("JAR 文件超过导入上限（64 MiB）。")); }
         JarFile jar = new JarFile(file, false);
         try {
-            if (jar.size() > MAX_JAR_ENTRIES) { throw new IOException("JAR 条目超过导入上限（65536 个）。"); }
+            if (jar.size() > MAX_JAR_ENTRIES) { throw new IOException(Loc.t("JAR 条目超过导入上限（65536 个）。")); }
             if (jar.getJarEntry("META-INF/MANIFEST.MF") == null) {
-                throw new IOException("不是可用的 JAR：缺少 META-INF/MANIFEST.MF。");
+                throw new IOException(Loc.t("不是可用的 JAR：缺少 META-INF/MANIFEST.MF。"));
             }
             // Bound inflation before parsing the manifest, which may also be compressed.
             byte[] buffer = new byte[16384];
@@ -205,17 +205,17 @@ final class JarFiles {
                     while ((count = readChunk(input, buffer)) != -1) {
                         expanded += count;
                         if (expanded > MAX_UNPACKED_BYTES) {
-                            throw new IOException("JAR 累计解压数据超过导入上限（256 MiB）。");
+                            throw new IOException(Loc.t("JAR 累计解压数据超过导入上限（256 MiB）。"));
                         }
                         crc.update(buffer, 0, count);
                         size += count;
                     }
                     if (size != entry.getSize() || crc.getValue() != entry.getCrc()) {
-                        throw new IOException("JAR 数据损坏：" + entry.getName());
+                        throw new IOException(Loc.t("JAR 数据损坏：") + entry.getName());
                     }
                 } finally { input.close(); }
             }
-            if (jar.getManifest() == null) { throw new IOException("无法解析 JAR 清单。"); }
+            if (jar.getManifest() == null) { throw new IOException(Loc.t("无法解析 JAR 清单。")); }
         } finally { jar.close(); }
     }
 

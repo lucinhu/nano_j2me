@@ -623,52 +623,52 @@ final class PadConfig {
     /** What a preset is for, one line, for the picker. */
     static String presetHint(int id) {
         if (id == PRESET_CLASSIC) {
-            return "左数字 · 右八向 + 火力";
+            return Loc.t("左数字 · 右八向 + 火力");
         }
         if (id == PRESET_FULL) {
-            return "方向 + 数字 + A/B/C/D";
+            return Loc.t("方向 + 数字 + A/B/C/D");
         }
         if (id == PRESET_LANDSCAPE) {
-            return "左手方向，右手 A/B/确定";
+            return Loc.t("左手方向，右手 A/B/确定");
         }
         if (id == PRESET_ARCADE) {
-            return "左方向 + 右侧三个大键";
+            return Loc.t("左方向 + 右侧三个大键");
         }
         if (id == PRESET_PHONE) {
-            return "整台手机：软键 + 方向 + 数字";
+            return Loc.t("整台手机：软键 + 方向 + 数字");
         }
         if (id == PRESET_ONEHAND) {
-            return "全在右下角，一只手能按";
+            return Loc.t("全在右下角，一只手能按");
         }
         if (id == PRESET_CUSTOM) {
-            return "清空，自己摆";
+            return Loc.t("清空，自己摆");
         }
-        return "左下方向 + 右下火力 + 软键";
+        return Loc.t("左下方向 + 右下火力 + 软键");
     }
 
     static String presetName(int id) {
         if (id == PRESET_CLASSIC) {
-            return "经典手机";
+            return Loc.t("经典手机");
         }
         if (id == PRESET_FULL) {
-            return "全按键";
+            return Loc.t("全按键");
         }
         if (id == PRESET_LANDSCAPE) {
-            return "横屏双手";
+            return Loc.t("横屏双手");
         }
         if (id == PRESET_ARCADE) {
-            return "街机双键";
+            return Loc.t("街机双键");
         }
         if (id == PRESET_PHONE) {
-            return "手机键盘";
+            return Loc.t("手机键盘");
         }
         if (id == PRESET_ONEHAND) {
-            return "单手右下";
+            return Loc.t("单手右下");
         }
         if (id == PRESET_CUSTOM) {
-            return "自定义";
+            return Loc.t("自定义");
         }
-        return "方向盘";
+        return Loc.t("方向盘");
     }
 
     /** Switching preset throws the old keys away: applying one and keeping both

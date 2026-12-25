@@ -694,7 +694,7 @@ final class Md3 {
                         ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) {
                     cm.setPrimaryClip(ClipData.newPlainText("nano_j2me", text));
-                    Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, Loc.t("已复制"), Toast.LENGTH_SHORT).show();
                 }
             }
         });
@@ -833,7 +833,7 @@ final class Md3 {
         }
         void select(int index) {
             selected = Math.max(0, Math.min(labels.length - 1, index));
-            setText(title + "：" + labels[selected]);
+            setText(title + Loc.t("：") + labels[selected]);
         }
     }
 
@@ -876,7 +876,7 @@ final class Md3 {
         }
         holder[0] = show(new AlertDialog.Builder(ctx)
                 .setView(scroller(ctx, box))
-                .setNegativeButton("关闭", null), ctx);
+                .setNegativeButton(Loc.t("关闭"), null), ctx);
         return holder[0];
     }
 

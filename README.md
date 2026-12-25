@@ -1,20 +1,35 @@
-# nano_j2me
+<p align="center">
+  <img src="data/nj2me.png" width="112" alt="nano_j2me icon">
+</p>
 
-**English** | [简体中文](README.zh-CN.md)
-
-[![latest release](https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue)](https://github.com/lucinhu/nano_j2me/releases/latest)
-[![licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![tests](https://img.shields.io/badge/ctest-235%20passing-brightgreen)](docs/VERIFICATION.md)
-[![sanitized](https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen)](tools/run_sanitized_tests.sh)
-[![C99](https://img.shields.io/badge/C99-no%20dependencies-informational)](#design-commitments)
+<h1 align="center">nano_j2me</h1>
 
 <p align="center">
-  <img src="data/nj2me.png" width="96" alt="">
+  <strong>A complete J2ME runtime in portable C99 — desktop, Android, browser, and tiny hardware.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/lucinhu/nano_j2me/releases/latest"><img src="https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue" alt="latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
+  <a href="docs/VERIFICATION.md"><img src="https://img.shields.io/badge/ctest-235%20passing-brightgreen" alt="235 tests passing"></a>
+  <a href="tools/run_sanitized_tests.sh"><img src="https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen" alt="sanitized"></a>
+  <a href="#design-commitments"><img src="https://img.shields.io/badge/C99-no%20dependencies-informational" alt="C99, no dependencies"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20Android%20%7C%20Web%20%7C%20libretro%20%7C%20ESP32-blue" alt="platforms">
+  <img src="https://img.shields.io/badge/interface-English%20%7C%20%E4%B8%AD%E6%96%87-informational" alt="English and Chinese interfaces">
+</p>
+
+<p align="center">
+  <a href="README.zh-CN.md">简体中文</a> · <strong>English</strong>
 </p>
 
 A J2ME (CLDC 1.1 / MIDP 2.0) runtime written in portable C99. It runs the `.jar`
 games written for feature phones on a PC, a phone, a microcontroller, or a web
 browser — the same runtime everywhere, with one small `nj_port` per platform.
+
+**Jump to:** [Why nano_j2me?](#why-nano-j2me) · [Screenshots](#screenshots) · [Language support](#language-support) · [Platforms](#platforms) · [Documentation](#documentation)
 
 > **AI-driven development.** This is an AI-programming-driven project: the
 > design, implementation, debugging and verification loop is driven by
@@ -24,6 +39,8 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
 > **Try it now:** [web emulator](https://lucinhu.github.io/nano_j2me/) ·
 > [ESP32-S31 (Korvo) port](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) ·
 > [latest release](https://github.com/lucinhu/nano_j2me/releases/latest)
+
+## Why nano_j2me?
 
 - **The whole phone, not a subset.** CLDC 1.1 bytecodes including `long`,
   `double`, exceptions, `synchronized` and `jsr`/`ret`; MIDP 2.0 LCDUI and game
@@ -52,6 +69,9 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
   (about ten callbacks). The runtime keeps zero mutable global state; several VMs
   can coexist in one process, and `nj_vm_destroy()` returns the bytes it released.
 - **Cheatable.** The libretro core accepts `<arena offset>:<hex bytes>` cheat codes over the exposed Java arena and re-applies them every frame (frontend cheat search gives the offsets); the Android APK has the same engine with an in-game panel that **searches** for a value, narrows the candidate list, **change-searches** by the control-variable method (record a baseline, then keep addresses that changed / stayed / grew / shrank) and generates the code, with a choice between a continuous code and a single write. Both read the same file format. See [the cheat note](docs/notes/2026-11-19-android-cheat-editor.md), [the search note](docs/notes/2026-11-19-cheat-search.md) and [the change-search note](docs/notes/2026-11-22-cheat-change-search.md).
+- **Speaks your language.** The desktop client, both Android editions, and the
+  bundled web shell have complete English and Simplified Chinese interfaces,
+  selected automatically or switched in-app. See [Language support](#language-support).
 - **Verifiable.** 235 registered tests pass under `ctest`; 399 of the 404
   in-repository corpus titles run (the exceptions are one game that throws
   inside its own thread, one title that exits by itself after 91 frames, two
@@ -168,6 +188,23 @@ headers, the libretro core and a desktop entry:
 yay -S nano-j2me        # releases; nano-j2me-git tracks master
 ```
 
+## Language support
+
+The desktop client, the standard and legacy Android apps, and the bundled web
+shell ship with **English** and **简体中文** interfaces.
+
+| Platform | How the language is selected |
+|---|---|
+| **Desktop client** | **Settings → Language** offers **Auto**, **中文**, and **English**. Auto checks `LC_ALL`, `LC_MESSAGES`, and `LANG`; `C`/`POSIX` and non-Chinese locales use English, and an unset locale falls back to Chinese. |
+| **Android** | Follows the device language: Chinese when the system language starts with `zh`, English otherwise. |
+| **Web shell** | Uses the saved preference, or the browser language on the first visit, with a one-click **中文 / English** switcher in the library header. The choice is remembered in `localStorage`. |
+
+The browser shell's manifest and page title are language-neutral, and a small
+bootstrap script sets the document language before the styles load. Details and
+test evidence are in the [language-support note](docs/notes/2026-12-25-language-support.md).
+Desktop and Android translations live next to their UI; the web shell's two
+message tables are in `web/js/i18n.js`.
+
 ## Building
 
 On native builds with Python 3.8+, the [original MIT-licensed GM bank](docs/GM_BANK.md) is generated locally. The compact renderer remains available with `-DNJ_MIDI_GM=OFF`. Cross builds opt in with `-DNJ_MIDI_GM=ON`.
@@ -244,8 +281,9 @@ build/nj2me --prop microedition.platform=Nokia6230/05.50 game.jar
 
 ## Web version (WebAssembly)
 
-The same runtime compiles to WebAssembly with Emscripten. There is no
-server-side emulation and no pthreads: the interpreter is driven one frame per
+The same runtime compiles to WebAssembly with Emscripten. The bundled shell is
+available in English and Simplified Chinese (see [Language support](#language-support)).
+There is no server-side emulation and no pthreads: the interpreter is driven one frame per
 `requestAnimationFrame` through a virtual clock, so any static file host is
 enough, and imported games never leave the browser. A live demo is published
 at <https://lucinhu.github.io/nano_j2me/> by
@@ -392,7 +430,9 @@ docs/               architecture, porting, compatibility, performance
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | known behavioural limits of the runtime and the libretro core, with evidence |
 | [docs/CORPUS.md](docs/CORPUS.md) | the 404-title compatibility corpus, fetched batches and API-linkage scans |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | measured performance, per platform |
+| [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) | per-platform support matrix and known gaps |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | the test ledger: what was run, on which build |
+| [docs/notes/2026-12-25-language-support.md](docs/notes/2026-12-25-language-support.md) | desktop, Android and web English localisation: detection, coverage and tests |
 
 ## Licence
 

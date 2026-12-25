@@ -6,7 +6,19 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#11141B">
   <meta name="description" content="nano_j2me — a C99 J2ME runtime running in the browser as WebAssembly.">
-  <title>nano_j2me · 网页版</title>
+  <title>nano_j2me</title>
+  <script>
+    /* Keep the first paint in the same language as the shell (no title flash). */
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('nj2me.lang'); } catch (e) {}
+      var lang = (saved === 'en' || saved === 'zh-CN' || saved === 'zh')
+        ? (saved === 'en' ? 'en' : 'zh-CN')
+        : (/^zh/i.test(navigator.language || '') ? 'zh-CN' : 'en');
+      document.documentElement.lang = lang;
+      document.title = lang === 'en' ? 'nano_j2me · Web' : 'nano_j2me · 网页版';
+    })();
+  </script>
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
   <link rel="manifest" href="manifest.json">

@@ -63,7 +63,7 @@ final class JarStore {
         if (heapMB > 0) {
             return heapMB + " MB";
         }
-        return "自动（约 " + autoHeapMB(ctx) + " MB）";
+        return Loc.t("自动（约 ") + autoHeapMB(ctx) + Loc.t(" MB）");
     }
 
     /** Screen sizes worth offering before asking for a custom one. */
@@ -141,7 +141,7 @@ final class JarStore {
         }
 
         String screenText() {
-            return w + "x" + h + " · " + (heapMB > 0 ? heapMB + "MB" : "自动");
+            return w + "x" + h + " · " + (heapMB > 0 ? heapMB + "MB" : Loc.t("自动"));
         }
 
         /** What the port measured the MIDlet to paint, or null if never run. */
@@ -196,7 +196,7 @@ final class JarStore {
     }
 
     static String slotName(int slot) {
-        return slot <= 0 ? "快速存档" : "存档位 " + slot;
+        return slot <= 0 ? Loc.t("快速存档") : Loc.t("存档位 ") + slot;
     }
 
     static boolean hasSlot(Context ctx, String jar, int slot) {
@@ -223,9 +223,9 @@ final class JarStore {
     static String slotTimeText(Context ctx, String jar, int slot) {
         File f = slotFile(ctx, jar, slot);
         if (!f.isFile() || f.length() == 0) {
-            return "空";
+            return Loc.t("空");
         }
-        return new java.text.SimpleDateFormat("M月d日 HH:mm",
+        return new java.text.SimpleDateFormat(Loc.t("M月d日 HH:mm"),
                 java.util.Locale.getDefault()).format(new java.util.Date(f.lastModified()));
     }
 

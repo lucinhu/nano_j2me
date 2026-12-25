@@ -527,7 +527,30 @@ async function runRealShellChecks() {
     await realPage.waitForSelector('#library-view', { state: 'visible' });
     const htmlLang = await realPage.evaluate(() => document.documentElement.lang);
     assert(htmlLang === 'zh-CN', `expected <html lang="zh-CN">, got ${htmlLang}`);
-    return `html lang ${htmlLang}`;
+    const zhTitle = await realPage.title();
+    assert(zhTitle === 'nano_j2me · 网页版', `unexpected zh title: ${zhTitle}`);
+
+    await realPage.click('#lang-toggle');
+    await realPage.waitForFunction(
+      () => document.documentElement.lang === 'en' && document.title === 'nano_j2me · Web'
+    );
+    const en = await realPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      title: document.title,
+      button: document.querySelector('#lang-toggle').textContent,
+      search: document.querySelector('#search-input').placeholder,
+      stored: localStorage.getItem('nj2me.lang')
+    }));
+    assert(en.lang === 'en' && en.title === 'nano_j2me · Web', `English shell did not apply: ${JSON.stringify(en)}`);
+    assert(en.button === '中文', `language button should offer 中文, got ${JSON.stringify(en.button)}`);
+    assert(en.search === 'Search games…', `search placeholder did not translate: ${JSON.stringify(en.search)}`);
+    assert(en.stored === 'en', `language choice was not persisted: ${JSON.stringify(en.stored)}`);
+
+    await realPage.click('#lang-toggle');
+    await realPage.waitForFunction(
+      () => document.documentElement.lang === 'zh-CN' && document.title === 'nano_j2me · 网页版'
+    );
+    return `html lang ${htmlLang}, English toggle verified`;
   });
 
   await check('no banner / mock fallback in the real shell', async () => {

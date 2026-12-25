@@ -714,7 +714,7 @@ class PadView extends View {
     /** What the editor prints under a selected cap: 左上, not 左. */
     private static String label(PadConfig.Key k) {
         if (isArrow(k.code) && isArrow(k.code2)) {
-            return (dirX(k.code) < 0 ? "左" : "右") + (dirY(k.code) < 0 ? "上" : "下");
+            return (dirX(k.code) < 0 ? Loc.t("左") : Loc.t("右")) + (dirY(k.code) < 0 ? Loc.t("上") : Loc.t("下"));
         }
         return KeyCatalog.labelOf(k.code);
     }

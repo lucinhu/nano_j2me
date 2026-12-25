@@ -89,6 +89,7 @@ static void test_defaults(const char *data_home)
     CHECK(s.mute == 0, "sound starts on");
     CHECK(s.network == 1, "the network starts on");
     CHECK(s.gamepad == 1, "game controllers start enabled");
+    CHECK(s.language == 0, "the UI language follows the system locale");
     CHECK(s.launcher_w == 0 && s.launcher_h == 0,
           "the library window starts at its default size");
     {
@@ -179,6 +180,7 @@ static void test_round_trip(const char *config_home)
     a.mute = 1;
     a.network = 0;
     a.gamepad = 0;
+    a.language = 2;
     a.launcher_w = 900;
     a.launcher_h = 700;
     strcpy(a.binds[NJ_PORT_BIND_UP], "W");
@@ -204,6 +206,7 @@ static void test_round_trip(const char *config_home)
     CHECK(b.mute == 1, "mute survives");
     CHECK(b.network == 0, "the network switch survives");
     CHECK(b.gamepad == 0, "a disabled gamepad survives");
+    CHECK(b.language == 2, "the UI language survives");
     CHECK(b.launcher_w == 900 && b.launcher_h == 700,
           "the library window size survives");
     CHECK(strcmp(b.binds[NJ_PORT_BIND_UP], "W") == 0, "a rebind survives");
@@ -234,6 +237,8 @@ static void test_round_trip(const char *config_home)
               "the presentation filter is in the file");
         CHECK(strstr(text, "gamepad = 0") != NULL,
               "the gamepad switch is in the file");
+        CHECK(strstr(text, "language = 2") != NULL,
+              "the UI language is in the file");
         CHECK(strstr(text, "window = 900x700") != NULL,
               "the library window size is in the file");
     }
@@ -251,7 +256,46 @@ static void test_round_trip(const char *config_home)
               "missing file keeps the new defaults too");
         CHECK(c.gamepad == 1 && c.launcher_w == 0 && c.launcher_h == 0,
               "missing file keeps the gamepad and window defaults");
+        CHECK(c.language == 0, "missing file keeps the language on auto");
     }
+}
+
+static void test_language_selection(void)
+{
+    const char *saved_lc_all = getenv("LC_ALL");
+    const char *saved_lc_messages = getenv("LC_MESSAGES");
+    const char *saved_lang = getenv("LANG");
+    char *copy_all = saved_lc_all ? strdup(saved_lc_all) : NULL;
+    char *copy_messages = saved_lc_messages ? strdup(saved_lc_messages) : NULL;
+    char *copy_lang = saved_lang ? strdup(saved_lang) : NULL;
+
+    printf("-- UI language selection --\n");
+    CHECK(nj_client_language_effective(1) == 0, "explicit Chinese resolves to Chinese");
+    CHECK(nj_client_language_effective(2) == 1, "explicit English resolves to English");
+
+    unsetenv("LC_ALL");
+    unsetenv("LC_MESSAGES");
+    setenv("LANG", "zh_CN.UTF-8", 1);
+    CHECK(nj_client_language_effective(0) == 0, "a Chinese locale chooses Chinese");
+    setenv("LANG", "en_US.UTF-8", 1);
+    CHECK(nj_client_language_effective(0) == 1, "an English locale chooses English");
+    setenv("LANG", "fr_FR.UTF-8", 1);
+    CHECK(nj_client_language_effective(0) == 1, "other locales choose English");
+    setenv("LC_MESSAGES", "zh_TW.UTF-8", 1);
+    CHECK(nj_client_language_effective(0) == 0, "LC_MESSAGES overrides LANG");
+    setenv("LC_ALL", "C", 1);
+    CHECK(nj_client_language_effective(0) == 1, "LC_ALL overrides LC_MESSAGES");
+    unsetenv("LC_ALL");
+    unsetenv("LC_MESSAGES");
+    unsetenv("LANG");
+    CHECK(nj_client_language_effective(0) == 0, "an unset locale keeps Chinese");
+
+    if (copy_all) setenv("LC_ALL", copy_all, 1); else unsetenv("LC_ALL");
+    if (copy_messages) setenv("LC_MESSAGES", copy_messages, 1); else unsetenv("LC_MESSAGES");
+    if (copy_lang) setenv("LANG", copy_lang, 1); else unsetenv("LANG");
+    free(copy_all);
+    free(copy_messages);
+    free(copy_lang);
 }
 
 static void test_bad_files(const char *config_home)
@@ -276,6 +320,7 @@ static void test_bad_files(const char *config_home)
                "window = 100x100\n"
                "heap_mb = 999\n"
                "mute = -2\n"
+               "language = 7\n"
                "map_up = W\n"
                "map_fire = ThisNameIsWayTooLongForASlot\n"
                "map_left = Left Mouse Button\n");
@@ -292,6 +337,7 @@ static void test_bad_files(const char *config_home)
     CHECK(s.heap_mb == 64, "an oversized heap request clamps to 64 MB");
     CHECK(s.mute == 0, "a negative switch is ignored");
     CHECK(s.gamepad == 1, "a switch value other than 0/1 leaves it on");
+    CHECK(s.language == 0, "an invalid language falls back to auto");
     CHECK(s.launcher_w == 0 && s.launcher_h == 0,
           "a too-small window size is ignored");
     CHECK(strcmp(s.binds[NJ_PORT_BIND_UP], "W") == 0,
@@ -522,6 +568,7 @@ int main(void)
     test_paths(config_home, home);
     test_round_trip(config_home);
     test_heap_growth(config_home);
+    test_language_selection();
     test_bad_files(config_home);
     test_recent_and_favorites(config_home);
 

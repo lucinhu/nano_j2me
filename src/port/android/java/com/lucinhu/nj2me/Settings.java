@@ -96,9 +96,9 @@ final class Settings {
     /** The cap as a row title reads it. */
     static String frameCapText(int cap) {
         if (cap < 0) {
-            return "不限制（默认）";
+            return Loc.t("不限制（默认）");
         }
-        return cap == 0 ? "不限制" : cap + " 帧";
+        return cap == 0 ? Loc.t("不限制") : cap + Loc.t(" 帧");
     }
 
     /** Rewind window in seconds: 0 off, otherwise 1/2/5 (0.5 s granularity). */
@@ -111,7 +111,7 @@ final class Settings {
     }
 
     static String rewindText(int seconds) {
-        return seconds <= 0 ? "关闭" : seconds + " 秒";
+        return seconds <= 0 ? Loc.t("关闭") : seconds + Loc.t(" 秒");
     }
 
     /** The next value in the cycle: default -> 60 -> 30 -> default. */

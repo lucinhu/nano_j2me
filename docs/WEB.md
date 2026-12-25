@@ -165,6 +165,22 @@ apply immediately, and survive a reload.
   (`js/nj2me.js`, `js/nj2me.wasm`) on install, so a second visit works offline
   from the address bar / home screen. See *Install and offline use* below.
 
+### Interface language
+
+The shell is available in **English** and **简体中文**. Its language state is kept
+in `localStorage` under `nj2me.lang`; on a first visit it falls back to
+`navigator.language`, using Chinese for `zh` locales and English otherwise.
+`web/js/i18n.js` contains both message tables and `applyTranslations()` updates
+the document title, text nodes, placeholders and ARIA labels. `main.js` also
+updates the library header's `中文 / English` button.
+
+`web/index.html` is language-neutral: a small inline bootstrap in `<head>` sets
+the initial `<html lang>` and title before the stylesheet loads, avoiding a
+flash of the wrong language. The manifest name and description are likewise
+language-neutral. The browser test in `tools/web_test/web_browser_test.mjs`
+clicks the language button, checks `html[lang]`, the title, the button label,
+the search placeholder and `localStorage`, and switches back to Chinese.
+
 To use the shell with a custom engine build, serve `build/web/`; to develop the
 shell alone, serve `web/` (`python3 -m http.server 8001 -d web`).
 

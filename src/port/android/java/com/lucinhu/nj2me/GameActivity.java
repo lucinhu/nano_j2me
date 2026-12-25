@@ -588,7 +588,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         imeEditor.setVisibility(View.GONE);
         imeEditor.setTextColor(Color.BLACK);
         imeEditor.setBackgroundColor(Color.WHITE);
-        imeEditor.setHint("输入文字");
+        imeEditor.setHint(Loc.t("输入文字"));
         FrameLayout.LayoutParams imeLayout = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM);
@@ -1062,7 +1062,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
     }
 
     private void toastThenFinish() {
-        android.widget.Toast.makeText(this, "无法启动这个 MIDlet（看 logcat 的 nj2me 日志）",
+        android.widget.Toast.makeText(this, Loc.t("无法启动这个 MIDlet（看 logcat 的 nj2me 日志）"),
                 android.widget.Toast.LENGTH_LONG).show();
         finish();
     }
@@ -1616,7 +1616,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         String path = FontPicker.install(this, data.getData());
         applyDisplaySettings();
         Log.i(TAG, path != null ? "font: using " + path : "font: not a font file");
-        toast(path != null ? "字体已更换" : "这个文件不是字体，还是用系统字体");
+        toast(path != null ? Loc.t("字体已更换") : Loc.t("这个文件不是字体，还是用系统字体"));
     }
 
     /* ----------------------------------------------------------------- panel */
@@ -1646,34 +1646,34 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         LinearLayout box = Md3.body(this);
         box.addView(Md3.title(this, jarTitle));
         box.addView(Md3.supporting(this, screenW + "x" + screenH
-                + (detW > 0 ? " · 画面 " + detW + "x" + detH : "")), Md3.gap(this, 6));
+                + (detW > 0 ? Loc.t(" · 画面 ") + detW + "x" + detH : "")), Md3.gap(this, 6));
 
-        LinearLayout adjust = Md3.row(this, Md3.IC_TUNE, "调整画面和按键", null, false, null);
+        LinearLayout adjust = Md3.row(this, Md3.IC_TUNE, Loc.t("调整画面和按键"), null, false, null);
         final String fontPath = Settings.fontFile(this);
         int[] glyphs = GlyphSource.stats();
-        LinearLayout fontRow = Md3.row(this, Md3.IC_IMPORT, "更换字体…",
-                fontPath == null ? "系统字体" : new File(fontPath).getName(), false, null);
-        LinearLayout subsetRow = Md3.row(this, Md3.IC_TUNE, "只保留这个游戏用到的字",
-                "字形缓存 " + glyphs[0] + " 个 · " + FontKit.size(glyphs[1]), false, null);
+        LinearLayout fontRow = Md3.row(this, Md3.IC_IMPORT, Loc.t("更换字体…"),
+                fontPath == null ? Loc.t("系统字体") : new File(fontPath).getName(), false, null);
+        LinearLayout subsetRow = Md3.row(this, Md3.IC_TUNE, Loc.t("只保留这个游戏用到的字"),
+                Loc.t("字形缓存 ") + glyphs[0] + Loc.t(" 个 · ") + FontKit.size(glyphs[1]), false, null);
         final TextView graphicsDetails = Md3.supporting(this, "");
         graphicsPanelStatus = graphicsDetails;
         updateGraphicsPanel(readGraphicsInfo());
         final File cheatFile = cheatFileFor(jarName);
         final boolean cheatFileExists = cheatFile.isFile();
-        LinearLayout cheatRow = Md3.row(this, Md3.IC_CHECK, "作弊码",
-                cheatFileExists ? "已启用 · " + cheatFile.getName() : null,
+        LinearLayout cheatRow = Md3.row(this, Md3.IC_CHECK, Loc.t("作弊码"),
+                cheatFileExists ? Loc.t("已启用 · ") + cheatFile.getName() : null,
                 false, null);
-        LinearLayout searchRow = Md3.row(this, Md3.IC_TUNE, "搜索作弊数值",
+        LinearLayout searchRow = Md3.row(this, Md3.IC_TUNE, Loc.t("搜索作弊数值"),
                 null, false, null);
-        LinearLayout save = Md3.row(this, Md3.IC_MEMORY, "保存状态", null, false, null);
-        LinearLayout exportSaves = Md3.row(this, Md3.IC_IMPORT, "导出存档",
-                "ZIP · 存档槽和全部 RMS 存档", false, null);
-        LinearLayout gamepadRow = Md3.row(this, Md3.IC_KEYS, "手柄映射",
+        LinearLayout save = Md3.row(this, Md3.IC_MEMORY, Loc.t("保存状态"), null, false, null);
+        LinearLayout exportSaves = Md3.row(this, Md3.IC_IMPORT, Loc.t("导出存档"),
+                Loc.t("ZIP · 存档槽和全部 RMS 存档"), false, null);
+        LinearLayout gamepadRow = Md3.row(this, Md3.IC_KEYS, Loc.t("手柄映射"),
                 gamepadSummary(), false, null);
-        LinearLayout quit = Md3.dangerRow(this, Md3.IC_POWER, "退出游戏", null);
+        LinearLayout quit = Md3.dangerRow(this, Md3.IC_POWER, Loc.t("退出游戏"), null);
 
-        box.addView(Md3.header(this, "画面"));
-        box.addView(new Md3.Setting(this, "屏幕方向", ScreenOrientation.labels(),
+        box.addView(Md3.header(this, Loc.t("画面")));
+        box.addView(new Md3.Setting(this, Loc.t("屏幕方向"), ScreenOrientation.labels(),
                 orientation.ordinal(), new Md3.Pick() {
             @Override public void set(int index) {
                 ScreenOrientation next = ScreenOrientation.values()[index];
@@ -1690,7 +1690,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         box.addView(Md3.divider(this));
         box.addView(adjust, Md3.gap(this, 12));
         box.addView(Md3.divider(this));
-        box.addView(new Md3.Setting(this, "状态信息", DisplayControls.OFF_ON,
+        box.addView(new Md3.Setting(this, Loc.t("状态信息"), DisplayControls.OFF_ON,
                 status.getVisibility() == View.VISIBLE ? 1 : 0, new Md3.Pick() {
             @Override public void set(int i) {
                 status.setVisibility(i == 1 ? View.VISIBLE : View.GONE);
@@ -1708,20 +1708,20 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         box.addView(Md3.divider(this));
         box.addView(glPresentScaleSetting());
         box.addView(glPresentSharpSetting());
-        addHdChoice(box, "高清渲染倍率", "hd_scale", 1, scaleLabels(false), true);
-        addHdChoice(box, "高清素材采样", "hd_smooth_assets", 0,
-                new String[]{"原始像素", "柔和平滑", "像素画清晰", "FSR1 锐利", "FSR1 超锐"}, true);
-        addHdChoice(box, "超采样抗锯齿", "hd_ssaa", 1, new String[]{"关闭", "四采样"}, true);
-        addHdChoice(box, "3D 面片细分", "hd_subdivide", 0, new String[]{"关闭", "开启"}, true);
-        addHdChoice(box, "Vulkan 3D 面片渲染", "hd_vulkan", 0,
-                new String[]{"关闭", "请求启用（设备不支持时回退）"}, nativeVulkanBuilt());
-        addHdChoice(box, "FSR2 时域放大", "hd_fsr2", 0,
-                new String[]{"关闭", "请求启用（需设备支持）"}, nativeFsr2Built());
+        addHdChoice(box, Loc.t("高清渲染倍率"), "hd_scale", 1, scaleLabels(false), true);
+        addHdChoice(box, Loc.t("高清素材采样"), "hd_smooth_assets", 0,
+                new String[]{Loc.t("原始像素"), Loc.t("柔和平滑"), Loc.t("像素画清晰"), Loc.t("FSR1 锐利"), Loc.t("FSR1 超锐")}, true);
+        addHdChoice(box, Loc.t("超采样抗锯齿"), "hd_ssaa", 1, new String[]{Loc.t("关闭"), Loc.t("四采样")}, true);
+        addHdChoice(box, Loc.t("3D 面片细分"), "hd_subdivide", 0, new String[]{Loc.t("关闭"), Loc.t("开启")}, true);
+        addHdChoice(box, Loc.t("Vulkan 3D 面片渲染"), "hd_vulkan", 0,
+                new String[]{Loc.t("关闭"), Loc.t("请求启用（设备不支持时回退）")}, nativeVulkanBuilt());
+        addHdChoice(box, Loc.t("FSR2 时域放大"), "hd_fsr2", 0,
+                new String[]{Loc.t("关闭"), Loc.t("请求启用（需设备支持）")}, nativeFsr2Built());
         box.addView(Md3.divider(this));
         box.addView(DisplayControls.control(this, DisplayControls.Option.FPS, new Runnable() {
             @Override public void run() { applyDisplaySettings(); }
         }));
-        box.addView(Md3.header(this, "文字"));
+        box.addView(Md3.header(this, Loc.t("文字")));
         box.addView(DisplayControls.control(this, DisplayControls.Option.FONT, new Runnable() {
             @Override public void run() { applyDisplaySettings(); }
         }));
@@ -1729,7 +1729,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         box.addView(fontRow);
         box.addView(Md3.divider(this));
         box.addView(subsetRow);
-        box.addView(Md3.header(this, "游戏"));
+        box.addView(Md3.header(this, Loc.t("游戏")));
         box.addView(speedSetting());
         box.addView(Md3.divider(this));
         box.addView(DisplayControls.control(this, DisplayControls.Option.GLES, new Runnable() {
@@ -1738,17 +1738,17 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         box.addView(graphicsDetails, Md3.gap(this, 6));
         box.addView(Md3.divider(this));
         box.addView(gamepadRow);
-        box.addView(Md3.header(this, "存档"));
+        box.addView(Md3.header(this, Loc.t("存档")));
         box.addView(save);
         box.addView(exportSaves);
         box.addView(Md3.divider(this));
         box.addView(rewindSetting());
-        box.addView(Md3.header(this, "高级"));
+        box.addView(Md3.header(this, Loc.t("高级")));
         box.addView(cheatRow);
         box.addView(Md3.divider(this));
         box.addView(searchRow);
         box.addView(Md3.divider(this));
-        box.addView(new Md3.Setting(this, "菜单按钮", DisplayControls.OFF_ON, padConfig.menuVisible ? 1 : 0, new Md3.Pick() {
+        box.addView(new Md3.Setting(this, Loc.t("菜单按钮"), DisplayControls.OFF_ON, padConfig.menuVisible ? 1 : 0, new Md3.Pick() {
             @Override public void set(int i) {
                 padConfig.menuVisible = i == 1;
                 positionHandle();
@@ -1759,7 +1759,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
         final AlertDialog dlg = Md3.show(new AlertDialog.Builder(this)
                 .setView(Md3.scroller(this, box))
-                .setNegativeButton("关闭", null), this);
+                .setNegativeButton(Loc.t("关闭"), null), this);
 
         dlg.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
             @Override
@@ -1825,7 +1825,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 applyDisplaySettings();
                 Log.i(TAG, "font: back to the system typeface");
                 dlg.dismiss();
-                toast("已换回系统字体");
+                toast(Loc.t("已换回系统字体"));
                 return true;
             }
         });
@@ -1837,7 +1837,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 int[] r = GlyphSource.trimToUsed();
                 Log.i(TAG, "font: subset " + r[1] + " -> " + r[2] + " glyphs, "
                         + r[3] + " -> " + r[4] + " bytes");
-                toast("字形缓存 " + r[1] + " → " + r[2] + " 个 · "
+                toast(Loc.t("字形缓存 ") + r[1] + " → " + r[2] + Loc.t(" 个 · ")
                         + FontKit.size(r[3]) + " → " + FontKit.size(r[4]));
                 dlg.dismiss();
             }
@@ -1871,8 +1871,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
     private String gamepadSummary() {
         int n = gamepadMap.changedCount();
-        return (n == 0 ? "默认映射" : n + " 个按键已自定义")
-                + " · 蓝牙/有线手柄";
+        return (n == 0 ? Loc.t("默认映射") : n + Loc.t(" 个按键已自定义"))
+                + Loc.t(" · 蓝牙/有线手柄");
     }
 
     /**
@@ -1887,36 +1887,36 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         final GamepadMap map = GamepadMap.load(this);
         gamepadMap = map;
         LinearLayout box = Md3.body(this);
-        box.addView(Md3.titleWith(this, Md3.IC_KEYS, "手柄映射"));
+        box.addView(Md3.titleWith(this, Md3.IC_KEYS, Loc.t("手柄映射")));
         box.addView(Md3.supporting(this,
-                "点一个手柄按键，再选它对应的 J2ME 按键。方向键和左摇杆固定为上下左右；"
-                        + "设为“不映射”的按键不会传给游戏。"), Md3.gap(this, 6));
+                Loc.t("点一个手柄按键，再选它对应的 J2ME 按键。方向键和左摇杆固定为上下左右；")
+                        + Loc.t("设为“不映射”的按键不会传给游戏。")), Md3.gap(this, 6));
         final List<GamepadMap.Button> buttons = map.buttons();
         final LinearLayout[] rows = new LinearLayout[buttons.size()];
         boolean extension = false;
         for (int i = 0; i < buttons.size(); i++) {
             final GamepadMap.Button button = buttons.get(i);
             if (i == 0) {
-                box.addView(Md3.header(this, "标准按键"));
+                box.addView(Md3.header(this, Loc.t("标准按键")));
             } else if (button.code >= 188 && !extension) {
                 extension = true;
-                box.addView(Md3.header(this, "扩展按键"));
+                box.addView(Md3.header(this, Loc.t("扩展按键")));
             }
             LinearLayout row = Md3.row(this, 0, button.label,
                     button.target == GamepadMap.NONE
-                            ? "未映射" : KeyCatalog.labelOf(button.target),
+                            ? Loc.t("未映射") : KeyCatalog.labelOf(button.target),
                     false, null);
             rows[i] = row;
             box.addView(row);
         }
-        final LinearLayout reset = Md3.row(this, Md3.IC_CHECK, "恢复默认映射",
-                "A 确定 · B 右软键 · X 左软键 · Y 游戏 A", false, null);
+        final LinearLayout reset = Md3.row(this, Md3.IC_CHECK, Loc.t("恢复默认映射"),
+                Loc.t("A 确定 · B 右软键 · X 左软键 · Y 游戏 A"), false, null);
         box.addView(Md3.divider(this), Md3.gap(this, 12));
         box.addView(reset);
 
         final AlertDialog dlg = Md3.show(new AlertDialog.Builder(this)
                 .setView(Md3.scroller(this, box))
-                .setNegativeButton("关闭", null), this);
+                .setNegativeButton(Loc.t("关闭"), null), this);
         for (int i = 0; i < rows.length; i++) {
             final GamepadMap.Button button = buttons.get(i);
             rows[i].setOnClickListener(new View.OnClickListener() {
@@ -1942,19 +1942,19 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             final GamepadMap.Button button, final AlertDialog parent) {
         final List<KeyCatalog.Item> catalog = KeyCatalog.items();
         String[] labels = new String[catalog.size() + 1];
-        labels[0] = "不映射";
+        labels[0] = Loc.t("不映射");
         int checked = button.target == GamepadMap.NONE ? 0 : -1;
         for (int i = 0; i < catalog.size(); i++) {
             KeyCatalog.Item item = catalog.get(i);
-            labels[i + 1] = item.label + "　(" + item.code + ")";
+            labels[i + 1] = item.label + Loc.t("　(") + item.code + ")";
             if (item.code == button.target) {
                 checked = i + 1;
             }
         }
         Md3.chooser(this, Md3.IC_KEYS, button.label,
                 button.target == GamepadMap.NONE
-                        ? "选择要发送的 J2ME 按键"
-                        : "当前：" + KeyCatalog.labelOf(button.target),
+                        ? Loc.t("选择要发送的 J2ME 按键")
+                        : Loc.t("当前：") + KeyCatalog.labelOf(button.target),
                 labels, null, checked, new Md3.Choice() {
                     @Override public void picked(int which, AlertDialog dialog) {
                         map.setTarget(button.code, which == 0
@@ -1978,22 +1978,22 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
     /** Choose the slot to write; an existing one asks before it is replaced. */
     private String glPresentText() {
         if (glPresent == 0) {
-            return "关闭（软件呈现）";
+            return Loc.t("关闭（软件呈现）");
         }
         switch (glPresentMode) {
-            case 2: return "扫描线（GL）";
-            case 3: return "LCD 网格（GL）";
-            case 4: return "CRT（GL）";
-            case 5: return "FSR1（GL）";
-            case 6: return "双三次（GL）";
-            default: return "最近邻（GL）";
+            case 2: return Loc.t("扫描线（GL）");
+            case 3: return Loc.t("LCD 网格（GL）");
+            case 4: return Loc.t("CRT（GL）");
+            case 5: return Loc.t("FSR1（GL）");
+            case 6: return Loc.t("双三次（GL）");
+            default: return Loc.t("最近邻（GL）");
         }
     }
 
     private static String[] scaleLabels(boolean autoFirst) {
         String[] labels = new String[PictureFit.MAX_RENDER_SCALE];
         for (int i = 0; i < labels.length; ++i) labels[i] = (i + 1) + "×";
-        if (autoFirst) labels[0] = "自动（填满画面）";
+        if (autoFirst) labels[0] = Loc.t("自动（填满画面）");
         return labels;
     }
 
@@ -2015,7 +2015,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         final int def = "hd_scale".equals(key) ? DEFAULT_HD_SCALE
                 : "hd_vulkan".equals(key) ? DEFAULT_VULKAN_3D : base;
         final int current = Math.max(0, Math.min(labels.length - 1, prefs.getInt(key, def) - base));
-        Md3.Setting row = new Md3.Setting(this, title + "（下次启动）", labels, current, new Md3.Pick() {
+        Md3.Setting row = new Md3.Setting(this, title + Loc.t("（下次启动）"), labels, current, new Md3.Pick() {
             @Override public void set(int which) {
                 int value = which + base;
                 SharedPreferences.Editor edit = prefs.edit().putInt(key, value);
@@ -2036,21 +2036,21 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                         prefs.getInt("hd_fsr2", 0) != 0) {
                     edit.putInt("hd_fsr2", 0);
                     ((Md3.Setting)box.findViewWithTag("hd_fsr2")).select(0);
-                    toast("FSR2 时域放大需要 2× 或 3× 高清渲染，已关闭 FSR2");
+                    toast(Loc.t("FSR2 时域放大需要 2× 或 3× 高清渲染，已关闭 FSR2"));
                 }
                 edit.apply();
             }
         });
         row.setTag(key);
         row.setEnabled(available);
-        if (!available) row.setText(title + "：此安装包未含此后端");
+        if (!available) row.setText(title + Loc.t("：此安装包未含此后端"));
         box.addView(row);
     }
 
     private View glPresentScaleSetting() {
         final String[] labels = scaleLabels(true);
         int checked = glPresentScale == 0 ? 0 : glPresentScale - 1;
-        Md3.Setting row = new Md3.Setting(this, "GL 放大", labels, checked, new Md3.Pick() {
+        Md3.Setting row = new Md3.Setting(this, Loc.t("GL 放大"), labels, checked, new Md3.Pick() {
                     @Override
                     public void set(int which) {
                         glPresentScale = which == 0 ? 0 : which + 1;
@@ -2065,35 +2065,35 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
     private String glPresentSharpText() {
         if (Math.abs(glPresentSharp - 0.30f) < 0.01f) {
-            return "0.30（柔和）";
+            return Loc.t("0.30（柔和）");
         }
         if (Math.abs(glPresentSharp - 0.55f) < 0.01f) {
-            return "0.55（中等）";
+            return Loc.t("0.55（中等）");
         }
         if (Math.abs(glPresentSharp - 1.00f) < 0.01f) {
-            return "1.00（锐利）";
+            return Loc.t("1.00（锐利）");
         }
-        return "0.87（默认）";
+        return Loc.t("0.87（默认）");
     }
 
     private View glPresentSharpSetting() {
         final float[] values = { 0.30f, 0.55f, 0.87f, 1.00f };
-        final String[] names = { "0.30（柔和，光晕最少）", "0.55（中等）",
-                "0.87（默认，AMD 参考）", "1.00（最锐，光晕更强）" };
+        final String[] names = { Loc.t("0.30（柔和，光晕最少）"), Loc.t("0.55（中等）"),
+                Loc.t("0.87（默认，AMD 参考）"), Loc.t("1.00（最锐，光晕更强）") };
         int selected = 2;
         for (int i = 0; i < values.length; i++) {
             if (Math.abs(values[i] - glPresentSharp) < 0.01f) {
                 selected = i;
             }
         }
-        Md3.Setting row = new Md3.Setting(this, "FSR1 锐度", names, selected, new Md3.Pick() {
+        Md3.Setting row = new Md3.Setting(this, Loc.t("FSR1 锐度"), names, selected, new Md3.Pick() {
                     @Override
                     public void set(int which) {
                         glPresentSharp = values[which];
                         getSharedPreferences("nano_j2me", MODE_PRIVATE).edit()
                                 .putFloat("gl_present_sharp", glPresentSharp).apply();
                         applyGlPresentSettings();
-                        toast("FSR1 锐度：" + glPresentSharpText());
+                        toast(Loc.t("FSR1 锐度：") + glPresentSharpText());
                     }
                 });
         row.setEnabled(graphicsSupported());
@@ -2102,23 +2102,23 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
     private View glPresentSetting() {
         final int[] modes = { -1, 0, 2, 3, 4, 5, 6 };
-        final String[] labels = { "关闭（软件呈现）", "最近邻（GL）", "扫描线（GL）",
-                "LCD 网格（GL）", "CRT（GL）", "FSR1（GL）", "双三次（GL）" };
+        final String[] labels = { Loc.t("关闭（软件呈现）"), Loc.t("最近邻（GL）"), Loc.t("扫描线（GL）"),
+                Loc.t("LCD 网格（GL）"), Loc.t("CRT（GL）"), Loc.t("FSR1（GL）"), Loc.t("双三次（GL）") };
         final String[] hints = {
-                "保持现有软件呈现；完全不占用 GPU 呈现资源",
-                "GPU 把原始帧放大到屏幕，像素清晰、开销低；与软件呈现逐像素一致",
-                "GPU 呈现时叠加扫描线；只作用于窗口显示",
-                "GPU 呈现时叠加 LCD 网格；只作用于窗口显示",
-                "GPU 呈现时叠加 CRT 扫描线/荫罩效果；只作用于窗口显示",
-                "放大时用立方核重建原始像素并锐化，等大时保留原像素，缩小时按覆盖面积采样",
-                "立方核插值、不做锐化；比 FSR1 柔和，无锐化光晕" };
+                Loc.t("保持现有软件呈现；完全不占用 GPU 呈现资源"),
+                Loc.t("GPU 把原始帧放大到屏幕，像素清晰、开销低；与软件呈现逐像素一致"),
+                Loc.t("GPU 呈现时叠加扫描线；只作用于窗口显示"),
+                Loc.t("GPU 呈现时叠加 LCD 网格；只作用于窗口显示"),
+                Loc.t("GPU 呈现时叠加 CRT 扫描线/荫罩效果；只作用于窗口显示"),
+                Loc.t("放大时用立方核重建原始像素并锐化，等大时保留原像素，缩小时按覆盖面积采样"),
+                Loc.t("立方核插值、不做锐化；比 FSR1 柔和，无锐化光晕") };
         int checked = 0;
         for (int i = 0; i < modes.length; i++) {
             if (modes[i] == (glPresent != 0 ? glPresentMode : -1)) {
                 checked = i;
             }
         }
-        Md3.Setting row = new Md3.Setting(this, "GL 呈现", labels, checked, new Md3.Pick() {
+        Md3.Setting row = new Md3.Setting(this, Loc.t("GL 呈现"), labels, checked, new Md3.Pick() {
                     @Override
                     public void set(int which) {
                         if (modes[which] < 0) {
@@ -2132,7 +2132,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 .putInt("gl_present", glPresent)
                                 .putInt("gl_present_mode", glPresentMode).apply();
                         applyGlPresentSettings();
-                        toast("GL 呈现：" + glPresentText());
+                        toast(Loc.t("GL 呈现：") + glPresentText());
                     }
                 });
         row.setEnabled(graphicsSupported());
@@ -2141,15 +2141,15 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
     private void saveSlotDialog() {
         LinearLayout box = Md3.body(this);
-        box.addView(Md3.title(this, "保存状态"));
+        box.addView(Md3.title(this, Loc.t("保存状态")));
         box.addView(Md3.supporting(this,
-                "每个槽位单独保存；覆盖前会再确认。读取在游戏卡片的「读取存档」里。"),
+                Loc.t("每个槽位单独保存；覆盖前会再确认。读取在游戏卡片的「读取存档」里。")),
                 Md3.gap(this, 6));
         for (int slot = 0; slot <= JarStore.SLOT_MAX; slot++) {
             final int s = slot;
             String when = JarStore.slotTimeText(this, jarName, s);
             box.addView(Md3.row(this, Md3.IC_MEMORY, JarStore.slotName(s),
-                    "空".equals(when) ? "空，点击保存" : "已保存 " + when + "，点击覆盖",
+                    Loc.t("空").equals(when) ? Loc.t("空，点击保存") : Loc.t("已保存 ") + when + Loc.t("，点击覆盖"),
                     false, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
@@ -2159,7 +2159,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         }
         Md3.show(new AlertDialog.Builder(this)
                 .setView(Md3.scroller(this, box))
-                .setNegativeButton("关闭", null), this);
+                .setNegativeButton(Loc.t("关闭"), null), this);
     }
 
     private void confirmSave(final int slot) {
@@ -2168,10 +2168,10 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             return;
         }
         new AlertDialog.Builder(this)
-                .setTitle("覆盖" + JarStore.slotName(slot) + "？")
-                .setMessage("这个槽位里的进度会被替换，不能撤销。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("覆盖", new DialogInterface.OnClickListener() {
+                .setTitle(Loc.t("覆盖") + JarStore.slotName(slot) + Loc.t("？"))
+                .setMessage(Loc.t("这个槽位里的进度会被替换，不能撤销。"))
+                .setNegativeButton(Loc.t("取消"), null)
+                .setPositiveButton(Loc.t("覆盖"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         saveState(JarStore.slotFile(GameActivity.this, jarName, slot), slot);
@@ -2185,21 +2185,21 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         String path = file.getAbsolutePath();
         synchronized (lock) {
             if (handle == 0) {
-                toast("游戏还没跑起来，稍等一下再存");
+                toast(Loc.t("游戏还没跑起来，稍等一下再存"));
                 return;
             }
             rc = nativeSaveState(handle, path);
         }
         if (rc == 0) {
-            toast("已保存到" + JarStore.slotName(slot) + "，在游戏卡片里读取");
+            toast(Loc.t("已保存到") + JarStore.slotName(slot) + Loc.t("，在游戏卡片里读取"));
         } else if (rc == -8) {
             /* NJ_ERR_STATE: the frame boundary landed while the MIDlet thread
              * was parked inside a native call (serviceRepaints-driven loops),
              * which a snapshot cannot encode.  Retrying does not help for
              * those titles, so say what is going on instead of a bare error. */
-            toast("这次没能保存：游戏线程正忙，这类游戏暂不支持中途存档");
+            toast(Loc.t("这次没能保存：游戏线程正忙，这类游戏暂不支持中途存档"));
         } else {
-            toast("这次没能保存（错误 " + rc + "）");
+            toast(Loc.t("这次没能保存（错误 ") + rc + Loc.t("）"));
         }
     }
 
@@ -2233,7 +2233,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             }
         }
         if (states.isEmpty() && rms.isEmpty()) {
-            toast("没有可导出的存档：先在游戏里存档，或在面板里保存状态");
+            toast(Loc.t("没有可导出的存档：先在游戏里存档，或在面板里保存状态"));
             return;
         }
 
@@ -2242,7 +2242,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         final File zip = new File(dir, SaveArchive.fileName(jarTitle, time));
         final String title = jarTitle;
         final String jar = jarName;
-        toast("正在打包存档…");
+        toast(Loc.t("正在打包存档…"));
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -2256,7 +2256,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                         @Override
                         public void run() {
                             if (!finishing) {
-                                toast("导出失败，可能存储空间不足");
+                                toast(Loc.t("导出失败，可能存储空间不足"));
                             }
                         }
                     });
@@ -2269,7 +2269,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                         @Override
                         public void run() {
                             if (!finishing) {
-                                toast("没有可导出的存档文件");
+                                toast(Loc.t("没有可导出的存档文件"));
                             }
                         }
                     });
@@ -2294,12 +2294,12 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         send.putExtra(Intent.EXTRA_STREAM, uri);
         send.setClipData(ClipData.newRawUri("save", uri));
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        Intent chooser = Intent.createChooser(send, "分享存档");
+        Intent chooser = Intent.createChooser(send, Loc.t("分享存档"));
         chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivity(chooser);
         } catch (ActivityNotFoundException e) {
-            toast("没有可以分享文件的 app");
+            toast(Loc.t("没有可以分享文件的 app"));
         }
     }
 
@@ -2333,13 +2333,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         final EditText input = new EditText(this);
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setTypeface(Typeface.MONOSPACE);
-        input.setHint("每行一条：<竞技场偏移>:<十六进制字节>\n例如 1A2B0:05\n# 以 # 开头是注释");
+        input.setHint(Loc.t("每行一条：<竞技场偏移>:<十六进制字节>\n例如 1A2B0:05\n# 以 # 开头是注释"));
         input.setMinLines(6);
         input.setText(readTextFile(file));
         new AlertDialog.Builder(this)
-                .setTitle("作弊码 · " + jarTitle)
+                .setTitle(Loc.t("作弊码 · ") + jarTitle)
                 .setView(Md3.scroller(this, input))
-                .setPositiveButton("保存并重新加载",
+                .setPositiveButton(Loc.t("保存并重新加载"),
                         new android.content.DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(android.content.DialogInterface d,
@@ -2347,7 +2347,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 saveCheats(file, input.getText().toString());
                             }
                         })
-                .setNeutralButton("清空",
+                .setNeutralButton(Loc.t("清空"),
                         new android.content.DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(android.content.DialogInterface d,
@@ -2355,14 +2355,14 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 saveCheats(file, "");
                             }
                         })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(Loc.t("取消"), null)
                 .show();
     }
 
     private void saveCheats(File file, String text) {
         File parent = file.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            toast("建不了作弊码目录");
+            toast(Loc.t("建不了作弊码目录"));
             return;
         }
         try {
@@ -2374,7 +2374,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 w.close();
             }
         } catch (java.io.IOException e) {
-            toast("写不了作弊码文件：" + e.getMessage());
+            toast(Loc.t("写不了作弊码文件：") + e.getMessage());
             return;
         }
         int n;
@@ -2382,9 +2382,9 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             n = handle != 0 ? nativeCheatReload(handle, file.getPath()) : -1;
         }
         if (n >= 0) {
-            toast(n == 0 ? "作弊码已清空" : "已重新加载 " + n + " 条作弊码");
+            toast(n == 0 ? Loc.t("作弊码已清空") : Loc.t("已重新加载 ") + n + Loc.t(" 条作弊码"));
         } else {
-            toast("文件已保存，但这次没能重新加载");
+            toast(Loc.t("文件已保存，但这次没能重新加载"));
         }
     }
 
@@ -2461,7 +2461,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                     r.close();
                 }
             } catch (java.io.IOException e) {
-                sb.append("# 读取失败: ").append(e.getMessage()).append('\n');
+                sb.append(Loc.t("# 读取失败: ")).append(e.getMessage()).append('\n');
             }
         }
         return sb.toString();
@@ -2472,11 +2472,11 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         final EditText input = new EditText(this);
         input.setTypeface(Typeface.MONOSPACE);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
-        input.setHint("当前数值：十进制（如 120）或 0x 开头的十六进制");
+        input.setHint(Loc.t("当前数值：十进制（如 120）或 0x 开头的十六进制"));
         final RadioGroup group = new RadioGroup(this);
         group.setOrientation(RadioGroup.HORIZONTAL);
         final int[] widths = {1, 2, 4};
-        final String[] labels = {"1 字节", "2 字节", "4 字节"};
+        final String[] labels = {Loc.t("1 字节"), Loc.t("2 字节"), Loc.t("4 字节")};
         for (int i = 0; i < widths.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setText(labels[i]);
@@ -2493,13 +2493,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             box2.addView(group);
         }
         new AlertDialog.Builder(this)
-                .setTitle(narrowing ? "缩小候选范围" : "搜索作弊数值")
+                .setTitle(narrowing ? Loc.t("缩小候选范围") : Loc.t("搜索作弊数值"))
                 .setMessage(narrowing
-                        ? "上次找到 " + cheatCandidateCount
-                                + " 个候选。输入游戏里现在显示的数值继续缩小："
-                        : "输入游戏里能看到的数值（金币、血量等数字）")
+                        ? Loc.t("上次找到 ") + cheatCandidateCount
+                                + Loc.t(" 个候选。输入游戏里现在显示的数值继续缩小：")
+                        : Loc.t("输入游戏里能看到的数值（金币、血量等数字）"))
                 .setView(box2)
-                .setPositiveButton(narrowing ? "继续缩小" : "搜索",
+                .setPositiveButton(narrowing ? Loc.t("继续缩小") : Loc.t("搜索"),
                         new android.content.DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(android.content.DialogInterface d,
@@ -2517,14 +2517,14 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 Long value = parseCheatValue(
                                         input.getText().toString(), width);
                                 if (value == null) {
-                                    toast("数值格式不对，或超出 " + width
-                                            + " 字节范围");
+                                    toast(Loc.t("数值格式不对，或超出 ") + width
+                                            + Loc.t(" 字节范围"));
                                     return;
                                 }
                                 runCheatSearch(value, width, narrowing);
                             }
                         })
-                .setNeutralButton(narrowing ? "重新搜索" : "变化搜索",
+                .setNeutralButton(narrowing ? Loc.t("重新搜索") : Loc.t("变化搜索"),
                         new android.content.DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(android.content.DialogInterface d,
@@ -2554,16 +2554,16 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
         TextView hint = new TextView(this);
         hint.setText(cheatBaselineSet
-                ? "基准已记录。回游戏里让数值变化，再点下面的条件筛选；"
-                  + "命中后会以当前内存作为新基准继续缩小。"
-                : "第 1 步：点“记录基准”。回游戏里让数值变化（打怪、买东西），"
-                  + "再点“变了”或“变大/变小”筛选。");
+                ? Loc.t("基准已记录。回游戏里让数值变化，再点下面的条件筛选；")
+                  + Loc.t("命中后会以当前内存作为新基准继续缩小。")
+                : Loc.t("第 1 步：点“记录基准”。回游戏里让数值变化（打怪、买东西），")
+                  + Loc.t("再点“变了”或“变大/变小”筛选。"));
         box.addView(hint);
 
         final RadioGroup group = new RadioGroup(this);
         group.setOrientation(RadioGroup.HORIZONTAL);
         final int[] widths = {1, 2, 4};
-        final String[] widthLabels = {"1 字节", "2 字节", "4 字节"};
+        final String[] widthLabels = {Loc.t("1 字节"), Loc.t("2 字节"), Loc.t("4 字节")};
         for (int i = 0; i < widths.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setText(widthLabels[i]);
@@ -2573,7 +2573,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         }
         box.addView(group);
 
-        final String[] labels = {"记录基准（重设）", "变了", "没变", "变大", "变小"};
+        final String[] labels = {Loc.t("记录基准（重设）"), Loc.t("变了"), Loc.t("没变"), Loc.t("变大"), Loc.t("变小")};
         final int[] modes = {-1, 0, 1, 2, 3};
         final AlertDialog[] holder = new AlertDialog[1];
         for (int i = 0; i < labels.length; i++) {
@@ -2603,9 +2603,9 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             box.addView(b);
         }
         holder[0] = new AlertDialog.Builder(this)
-                .setTitle("变化搜索（控制变量法）")
+                .setTitle(Loc.t("变化搜索（控制变量法）"))
                 .setView(box)
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(Loc.t("关闭"), null)
                 .show();
     }
 
@@ -2613,29 +2613,29 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         int n;
         synchronized (lock) {
             if (handle == 0) {
-                toast("游戏还没跑起来，稍等一下再搜");
+                toast(Loc.t("游戏还没跑起来，稍等一下再搜"));
                 return;
             }
             n = nativeCheatSnapshot(handle);
         }
         if (n <= 0) {
-            toast("没能记录基准（游戏可能还没跑起来）");
+            toast(Loc.t("没能记录基准（游戏可能还没跑起来）"));
             return;
         }
         cheatBaselineSet = true;
         cheatCandidateCount = 0;
-        toast("基准已记录（" + n + " 字节）。回游戏改变数值后再点变化条件");
+        toast(Loc.t("基准已记录（") + n + Loc.t(" 字节）。回游戏改变数值后再点变化条件"));
     }
 
     private void runCheatChangeFilter(int width, int mode) {
         int n;
         synchronized (lock) {
             if (handle == 0) {
-                toast("游戏还没跑起来，稍等一下再搜");
+                toast(Loc.t("游戏还没跑起来，稍等一下再搜"));
                 return;
             }
             if (!cheatBaselineSet) {
-                toast("先点“记录基准”，再去游戏里改变数值");
+                toast(Loc.t("先点“记录基准”，再去游戏里改变数值"));
                 return;
             }
             if (cheatCandidateCount > 0) {
@@ -2646,17 +2646,17 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             }
         }
         if (n < 0) {
-            toast("这次没能筛选（游戏可能还没跑起来）");
+            toast(Loc.t("这次没能筛选（游戏可能还没跑起来）"));
             return;
         }
         cheatSearchWidth = width;
         cheatCandidateCount = Math.min(n, cheatCandidates.length);
         if (n == 0) {
-            toast("没有符合条件的地址：再让数值变化一次，或重设基准");
+            toast(Loc.t("没有符合条件的地址：再让数值变化一次，或重设基准"));
             return;
         }
         if (n > cheatCandidates.length) {
-            toast("命中 " + n + " 个地址，只保留前 " + cheatCandidates.length + " 个");
+            toast(Loc.t("命中 ") + n + Loc.t(" 个地址，只保留前 ") + cheatCandidates.length + Loc.t(" 个"));
         }
         /* Rebase so the next pass compares against the state we just kept. */
         synchronized (lock) {
@@ -2671,7 +2671,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         int n;
         synchronized (lock) {
             if (handle == 0) {
-                toast("游戏还没跑起来，稍等一下再搜");
+                toast(Loc.t("游戏还没跑起来，稍等一下再搜"));
                 return;
             }
             n = narrow
@@ -2680,18 +2680,18 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                     : nativeCheatSearch(handle, value, width, cheatCandidates);
         }
         if (n < 0) {
-            toast("这次没能搜索（游戏可能还没跑起来）");
+            toast(Loc.t("这次没能搜索（游戏可能还没跑起来）"));
             return;
         }
         cheatSearchWidth = width;
         cheatCandidateCount = Math.min(n, cheatCandidates.length);
         if (n == 0) {
-            toast("没有找到匹配的数值：换一个数值，或先让游戏显示那个数字再搜");
+            toast(Loc.t("没有找到匹配的数值：换一个数值，或先让游戏显示那个数字再搜"));
             return;
         }
         if (n > cheatCandidates.length) {
-            toast("命中 " + n + " 个地址，只保留前 " + cheatCandidates.length
-                    + " 个");
+            toast(Loc.t("命中 ") + n + Loc.t(" 个地址，只保留前 ") + cheatCandidates.length
+                    + Loc.t(" 个"));
         }
         showCheatCandidates(value, width);
     }
@@ -2738,8 +2738,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             items[i] = text;
         }
         new AlertDialog.Builder(this)
-                .setTitle("候选地址 · 共 " + cheatCandidateCount + " 个"
-                        + (cheatCandidateCount > shown ? "（显示前 " + shown + "）" : ""))
+                .setTitle(Loc.t("候选地址 · 共 ") + cheatCandidateCount + Loc.t(" 个")
+                        + (cheatCandidateCount > shown ? Loc.t("（显示前 ") + shown + Loc.t("）") : ""))
                 .setItems(items, new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int which) {
@@ -2747,10 +2747,10 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 ? live[which] : value;
                         final long offset = cheatCandidates[which];
                         new AlertDialog.Builder(GameActivity.this)
-                                .setTitle("怎么改这个地址？")
+                                .setTitle(Loc.t("怎么改这个地址？"))
                                 .setItems(new String[] {
-                                        "持续修改（写成作弊码，每帧保持）",
-                                        "单次修改（只写一次，游戏可覆盖）"},
+                                        Loc.t("持续修改（写成作弊码，每帧保持）"),
+                                        Loc.t("单次修改（只写一次，游戏可覆盖）")},
                                         new android.content.DialogInterface.OnClickListener() {
                                             @Override
                                             public void onClick(
@@ -2765,16 +2765,16 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                                                 offset, current, width);
                                                     }
                                                     toast(r == 1
-                                                            ? "已写入一次（游戏之后可以改回去）"
-                                                            : "这次没能写入");
+                                                            ? Loc.t("已写入一次（游戏之后可以改回去）")
+                                                            : Loc.t("这次没能写入"));
                                                 }
                                             }
                                         })
-                                .setNegativeButton("取消", null)
+                                .setNegativeButton(Loc.t("取消"), null)
                                 .show();
                     }
                 })
-                .setPositiveButton("缩小范围",
+                .setPositiveButton(Loc.t("缩小范围"),
                         new android.content.DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(android.content.DialogInterface d,
@@ -2782,7 +2782,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 cheatSearchDialog(true);
                             }
                         })
-                .setNeutralButton("重新搜索",
+                .setNeutralButton(Loc.t("重新搜索"),
                         new android.content.DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(android.content.DialogInterface d,
@@ -2791,7 +2791,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 cheatSearchDialog(false);
                             }
                         })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(Loc.t("取消"), null)
                 .show();
     }
 
@@ -2847,14 +2847,14 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         int checked = 2;
         for (int i = 0; i < percents.length; i++) {
             labels[i] = (percents[i] / 100f) + "x";
-            hints[i] = percents[i] == 100 ? "和手机上的原速一样"
-                    : (percents[i] < 100 ? "慢下来，看剧情或过场"
-                                         : "时间是 MIDlet 的，不是画面的");
+            hints[i] = percents[i] == 100 ? Loc.t("和手机上的原速一样")
+                    : (percents[i] < 100 ? Loc.t("慢下来，看剧情或过场")
+                                         : Loc.t("时间是 MIDlet 的，不是画面的"));
             if (percents[i] == speed) {
                 checked = i;
             }
         }
-        Md3.Setting row = new Md3.Setting(this, "游戏速度", labels, checked, new Md3.Pick() {
+        Md3.Setting row = new Md3.Setting(this, Loc.t("游戏速度"), labels, checked, new Md3.Pick() {
                     @Override
                     public void set(int which) {
                         speed = percents[which];
@@ -2868,7 +2868,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                             e.speed = speed;
                             JarStore.write(GameActivity.this, e);
                         }
-                        toast("游戏速度 " + speedText());
+                        toast(Loc.t("游戏速度 ") + speedText());
                     }
                 });
         return row;
@@ -2893,13 +2893,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
      */
     private View rewindSetting() {
         final int[] values = { 0, 1, 2, 5 };
-        final String[] labels = { "关闭（不占内存）", "1 秒", "2 秒", "5 秒", "倒带一步（立刻回退）" };
+        final String[] labels = { Loc.t("关闭（不占内存）"), Loc.t("1 秒"), Loc.t("2 秒"), Loc.t("5 秒"), Loc.t("倒带一步（立刻回退）") };
         final String[] hints = {
-                "不保留任何快照，默认",
-                "每 0.5 秒一张快照，可回退 1 秒",
-                "可回退 2 秒",
-                "可回退 5 秒；大堆游戏可能先触到 256 MiB 上限",
-                "立即载入最近一张快照"
+                Loc.t("不保留任何快照，默认"),
+                Loc.t("每 0.5 秒一张快照，可回退 1 秒"),
+                Loc.t("可回退 2 秒"),
+                Loc.t("可回退 5 秒；大堆游戏可能先触到 256 MiB 上限"),
+                Loc.t("立即载入最近一张快照")
         };
         int checked = 0;
         for (int i = 0; i < values.length; i++) {
@@ -2907,7 +2907,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 checked = i;
             }
         }
-        Md3.Setting row = new Md3.Setting(this, "倒带", labels, checked, new Md3.Pick() {
+        Md3.Setting row = new Md3.Setting(this, Loc.t("倒带"), labels, checked, new Md3.Pick() {
                     @Override
                     public void set(int which) {
                         if (which == 4) {
@@ -2916,7 +2916,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                     nativeRewindStep(handle);
                                 }
                             }
-                            toast("倒带一步");
+                            toast(Loc.t("倒带一步"));
                             return;
                         }
                         rewindSeconds = values[which];
@@ -2925,7 +2925,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                             applyRewindSetting();
                         }
                         Log.i(TAG, "rewind: window " + rewindSeconds + " s");
-                        toast("倒带 " + Settings.rewindText(rewindSeconds));
+                        toast(Loc.t("倒带 ") + Settings.rewindText(rewindSeconds));
                     }
                 });
         return row;
@@ -2938,13 +2938,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
      * one.  Stored per install, applied on the next frame.
      */
     private View filterSetting() {
-        final String[] labels = { "关闭（像素原样）", "扫描线", "LCD 网格", "CRT" };
+        final String[] labels = { Loc.t("关闭（像素原样）"), Loc.t("扫描线"), Loc.t("LCD 网格"), "CRT" };
         final int[] modes = { 0, 2, 3, 4 };
         final String[] hints = {
-                "窗口原样显示，默认",
-                "每隔一行压暗，模拟老电视扫描线",
-                "每隔三行/列画暗线，模拟 LCD 像素栅格",
-                "更重的扫描线 + 栅格，接近 CRT 观感"
+                Loc.t("窗口原样显示，默认"),
+                Loc.t("每隔一行压暗，模拟老电视扫描线"),
+                Loc.t("每隔三行/列画暗线，模拟 LCD 像素栅格"),
+                Loc.t("更重的扫描线 + 栅格，接近 CRT 观感")
         };
         int checked = 0;
         for (int i = 0; i < modes.length; i++) {
@@ -2952,7 +2952,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                 checked = i;
             }
         }
-        Md3.Setting row = new Md3.Setting(this, "画面滤镜", labels, checked, new Md3.Pick() {
+        Md3.Setting row = new Md3.Setting(this, Loc.t("画面滤镜"), labels, checked, new Md3.Pick() {
                     @Override
                     public void set(int which) {
                         presentFilter = modes[which];
@@ -2963,7 +2963,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
                                 nativeSetPresentFilter(handle, presentFilter);
                             }
                         }
-                        toast("画面滤镜 " + labels[which]);
+                        toast(Loc.t("画面滤镜 ") + labels[which]);
                     }
                 });
         return row;
@@ -2981,26 +2981,26 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
 
     private static String graphicsStateText(long[] info) {
         if (info == null || info.length < 6) {
-            return "绘制状态暂不可用";
+            return Loc.t("绘制状态暂不可用");
         }
         switch ((int) info[0]) {
             case 0:
-                return "软件绘制（本局未启用 GLES2）";
+                return Loc.t("软件绘制（本局未启用 GLES2）");
             case 1:
-                return "GLES2 等待启动";
+                return Loc.t("GLES2 等待启动");
             case 2:
                 return info[1] > 0 || info[2] > 0 || info[3] > 0
                         || (info.length >= 8 && info[6] > 0)
-                        ? "GLES2 已就绪，已执行 GPU 绘制"
-                        : "GLES2 已就绪，等待支持的绘制";
+                        ? Loc.t("GLES2 已就绪，已执行 GPU 绘制")
+                        : Loc.t("GLES2 已就绪，等待支持的绘制");
             case 3:
-                return "GLES2 出错，已回退软件";
+                return Loc.t("GLES2 出错，已回退软件");
             case 4:
-                return "本局运行已结束";
+                return Loc.t("本局运行已结束");
             case 5:
-                return "此安装包未含 GLES2，使用软件绘制";
+                return Loc.t("此安装包未含 GLES2，使用软件绘制");
             default:
-                return "绘制状态暂不可用";
+                return Loc.t("绘制状态暂不可用");
         }
     }
 
@@ -3008,16 +3008,16 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         if (graphicsPanelStatus == null) {
             return;
         }
-        String detail = "本局状态：" + graphicsStateText(info);
+        String detail = Loc.t("本局状态：") + graphicsStateText(info);
         if (info != null && info.length >= 9 && info[8] > 0) {
-            detail += "\n实际渲染倍率 " + info[8] + "×";
+            detail += Loc.t("\n实际渲染倍率 ") + info[8] + "×";
         }
         if (info != null && info.length >= 6) {
-            detail += "\n本局启动选择：" + (info[5] == 1 ? "硬件加速（GLES2）" : "软件绘制")
-                    + "\nGPU 填充 " + info[1] + " · 图像 " + info[2] + " · 栅格 " + info[3]
-                    + "\n转交软件 " + info[4] + " 次";
+            detail += Loc.t("\n本局启动选择：") + (info[5] == 1 ? Loc.t("硬件加速（GLES2）") : Loc.t("软件绘制"))
+                    + Loc.t("\nGPU 填充 ") + info[1] + Loc.t(" · 图像 ") + info[2] + Loc.t(" · 栅格 ") + info[3]
+                    + Loc.t("\n转交软件 ") + info[4] + Loc.t(" 次");
             if (info.length >= 8) {
-                detail += "\nGPU 三角形 " + info[6] + " · 三维批次 " + info[7];
+                detail += Loc.t("\nGPU 三角形 ") + info[6] + Loc.t(" · 三维批次 ") + info[7];
             }
         }
         graphicsPanelStatus.setText(detail);

@@ -74,7 +74,7 @@ final class GamepadMap {
         add(109, "Select", SOFT_RIGHT);   /* KEYCODE_BUTTON_SELECT */
         add(110, "Mode", NONE);           /* KEYCODE_BUTTON_MODE */
         for (int i = 0; i < 16; i++) {
-            add(188 + i, "扩展 " + (i + 1), NONE);  /* KEYCODE_BUTTON_1..16 */
+            add(188 + i, Loc.t("扩展 ") + (i + 1), NONE);  /* KEYCODE_BUTTON_1..16 */
         }
     }
 

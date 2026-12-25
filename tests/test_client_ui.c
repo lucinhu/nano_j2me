@@ -473,9 +473,16 @@ int main(void)
                "        only prove NULL safety and the quit latch)\n");
         memset(&settings, 0, sizeof(settings));
         nj_client_settings_default(&settings);
+        settings.language = 2;
         ui = nj_client_ui_new(&settings, NULL);
         CHECK(ui != NULL, "model allocates without a library");
         if (ui) {
+            CHECK(strcmp(nj_client_ui_text(ui, "设置"), "Settings") == 0,
+                  "reduced: English UI strings translate");
+            CHECK(strcmp(nj_client_ui_text(ui, "语言"), "Language") == 0,
+                  "reduced: the language row translates");
+            CHECK(strcmp(nj_client_ui_text(ui, "unknown"), "unknown") == 0,
+                  "reduced: unknown strings pass through");
             s = surface_new(TEST_W, TEST_H);
             CHECK(s != NULL, "surface allocates");
             if (s) {
@@ -514,6 +521,7 @@ int main(void)
     CHECK(settings.game_scale == 0, "settings default scale is auto");
     CHECK(settings.keys_visible == 1, "settings default keys visible");
     CHECK(settings.gamepad == 1, "settings default gamepad on");
+    CHECK(settings.language == 0, "settings default language is auto");
     CHECK(settings.fps_cap == 0, "settings default fps uncapped");
 
     /* Point the library at our tree rather than the XDG default. */
@@ -1466,6 +1474,25 @@ int main(void)
     key(ui, NJ_CLIENT_KEY_RIGHT);
     CHECK(settings.network == 1, "network row turns on");
 
+    /* 语言: auto -> 中文 -> English -> auto -> 中文 -> English */
+    key(ui, NJ_CLIENT_KEY_DOWN);
+    CHECK(settings.language == 0, "language row starts on auto");
+    key(ui, NJ_CLIENT_KEY_RIGHT);
+    CHECK(settings.language == 1, "language row selects Chinese");
+    CHECK(strcmp(nj_client_ui_text(ui, "设置"), "设置") == 0,
+          "Chinese mode keeps the Chinese string");
+    key(ui, NJ_CLIENT_KEY_RIGHT);
+    CHECK(settings.language == 2, "language row selects English");
+    CHECK(strcmp(nj_client_ui_text(ui, "设置"), "Settings") == 0,
+          "English mode translates the UI immediately");
+    draw_dump(ui, s, env.out, "05f_settings_english.ppm");
+    key(ui, NJ_CLIENT_KEY_RIGHT);
+    CHECK(settings.language == 0, "language row wraps back to auto");
+    key(ui, NJ_CLIENT_KEY_RIGHT);
+    CHECK(settings.language == 1, "language row selects Chinese again");
+    key(ui, NJ_CLIENT_KEY_RIGHT);
+    CHECK(settings.language == 2, "language row selects English again");
+
     /* Persistence: the same values must come back through save/load. */
     {
         nj_client_settings loaded;
@@ -1489,6 +1516,7 @@ int main(void)
         CHECK(loaded.mute == settings.mute, "load kept mute");
         CHECK(loaded.network == settings.network, "load kept network");
         CHECK(loaded.gamepad == settings.gamepad, "load kept gamepad");
+        CHECK(loaded.language == settings.language, "load kept language");
         CHECK(strcmp(loaded.games_dir, settings.games_dir) == 0,
               "load kept the games dir");
         CHECK(nj_client_settings_path(path, (int)sizeof(path)) == 1,
@@ -1578,6 +1606,7 @@ int main(void)
               settings.mute == 0 && settings.network == 1,
           "reset restores the new settings");
     CHECK(settings.binds[0][0] == '\0', "reset clears every binding");
+    CHECK(settings.language == 0, "reset restores automatic language");
     CHECK(nj_client_default_games_dir(dflt, (int)sizeof(dflt)) == 1,
           "default games dir available");
     CHECK(strcmp(settings.games_dir, dflt) == 0,

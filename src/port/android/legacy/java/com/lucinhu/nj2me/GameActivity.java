@@ -91,24 +91,24 @@ public final class GameActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
-        if (loadError != null) { fail("无法加载旧版 libnj2me.so：\n" + loadError); return; }
+        if (loadError != null) { fail(Loc.t("无法加载旧版 libnj2me.so：\n") + loadError); return; }
         try {
             if (nativeLegacyVersion() != 1) {
-                fail("此 APK 需要支持 API5 bitmap 回调的 legacy native 库。"); return;
+                fail(Loc.t("此 APK 需要支持 API5 bitmap 回调的 legacy native 库。")); return;
             }
         } catch (LinkageError e) {
-            fail("此 APK 混入了现代 native 库；请使用 legacy 构建（需要 nativeLegacyVersion / blitFrame）。");
+            fail(Loc.t("此 APK 混入了现代 native 库；请使用 legacy 构建（需要 nativeLegacyVersion / blitFrame）。"));
             return;
         }
         GameActivity previous = current.get();
         if (previous != null && previous != this) {
-            fail("上一游戏仍在关闭，请返回游戏库稍后重试。"); return;
+            fail(Loc.t("上一游戏仍在关闭，请返回游戏库稍后重试。")); return;
         }
         String path = getIntent().getStringExtra("jarpath");
         if (path == null) { path = getIntent().getStringExtra("jar"); }
-        if (path == null) { fail("未指定 JAR 文件。"); return; }
+        if (path == null) { fail(Loc.t("未指定 JAR 文件。")); return; }
         File jar = new File(path);
-        if (!jar.isFile() || !jar.canRead()) { fail("无法读取 JAR：" + path); return; }
+        if (!jar.isFile() || !jar.canRead()) { fail(Loc.t("无法读取 JAR：") + path); return; }
         SharedPreferences prefs = JarFiles.settings(this);
         int[] size = JarFiles.SIZES[JarFiles.sizeIndex(prefs)];
         keypadVisible = prefs.getBoolean("keypad", true);
@@ -116,7 +116,7 @@ public final class GameActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.BLACK);
         Button menu = new Button(this);
-        menu.setText("菜单 / 存档 / 返回游戏库");
+        menu.setText(Loc.t("菜单 / 存档 / 返回游戏库"));
         menu.setOnClickListener(new View.OnClickListener() {
             public void onClick(View view) { showPanel(); }
         });
@@ -135,7 +135,7 @@ public final class GameActivity extends Activity {
             String fs = JarFiles.directory(gameDir, "fs").getAbsolutePath();
             handle = nativeCreate(null, jar.getAbsolutePath(), size[0], size[1],
                     JarFiles.HEAPS[JarFiles.heapIndex(prefs)], rms, fs);
-            if (handle == 0) { fail("无法创建游戏，可能内存不足。"); return; }
+            if (handle == 0) { fail(Loc.t("无法创建游戏，可能内存不足。")); return; }
             nativeSetActive(handle, false);
             if (getIntent().getBooleanExtra("restore", false) && stateFile.isFile()) {
                 nativeSetRestore(handle, stateFile.getAbsolutePath());
@@ -144,14 +144,14 @@ public final class GameActivity extends Activity {
                 try { audio = new LegacyAudio(handle); }
                 catch (RuntimeException e) {
                     Log.w("nj2me", "AudioTrack unavailable", e);
-                    Toast.makeText(this, "此设备无法开启 PCM 声音，继续静音运行。", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, Loc.t("此设备无法开启 PCM 声音，继续静音运行。"), Toast.LENGTH_LONG).show();
                 }
             }
         } catch (IOException e) {
             fail(e.getMessage());
             return;
         } catch (LinkageError e) {
-            fail("旧版 JNI 接口不完整：" + e.getMessage());
+            fail(Loc.t("旧版 JNI 接口不完整：") + e.getMessage());
             return;
         }
         runner = new Thread(new Runnable() {
@@ -239,8 +239,8 @@ public final class GameActivity extends Activity {
 
     private void fail(String message) {
         if (panel != null) { panel.dismiss(); }
-        panel = new AlertDialog.Builder(this).setTitle("无法启动游戏").setMessage(message)
-            .setCancelable(false).setPositiveButton("返回", new DialogInterface.OnClickListener() {
+        panel = new AlertDialog.Builder(this).setTitle(Loc.t("无法启动游戏")).setMessage(message)
+            .setCancelable(false).setPositiveButton(Loc.t("返回"), new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface dialog, int which) { finish(); }
             }).create();
         panel.show();
@@ -263,8 +263,8 @@ public final class GameActivity extends Activity {
         synchronized (lock) { if (handle == 0 || closing || quitting) { return; } }
         if (panel != null && panel.isShowing()) { return; }
         releaseInputs();
-        panel = new AlertDialog.Builder(this).setTitle("游戏菜单")
-            .setItems(new String[]{"继续游戏", "保存即时存档", keypadVisible ? "隐藏键盘" : "显示键盘", "退出并返回游戏库"},
+        panel = new AlertDialog.Builder(this).setTitle(Loc.t("游戏菜单"))
+            .setItems(new String[]{Loc.t("继续游戏"), Loc.t("保存即时存档"), keypadVisible ? Loc.t("隐藏键盘") : Loc.t("显示键盘"), Loc.t("退出并返回游戏库")},
                 new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int which) {
                         panel = null;
@@ -275,10 +275,10 @@ public final class GameActivity extends Activity {
                         } else if (which == 3) {
                             requestQuit();
                             // Keep this Activity until the worker finishes native teardown.
-                            Toast.makeText(GameActivity.this, "正在退出…", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(GameActivity.this, Loc.t("正在退出…"), Toast.LENGTH_SHORT).show();
                         }
                     }
-                }).setNegativeButton("取消", null).create();
+                }).setNegativeButton(Loc.t("取消"), null).create();
         panel.show();
     }
 
@@ -293,7 +293,7 @@ public final class GameActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         public void run() {
                             if (!isFinishing()) {
-                                Toast.makeText(GameActivity.this, result == 0 ? "即时存档已保存" : "即时存档失败（" + result + "），请用游戏内存档。", Toast.LENGTH_LONG).show();
+                                Toast.makeText(GameActivity.this, result == 0 ? Loc.t("即时存档已保存") : Loc.t("即时存档失败（") + result + Loc.t("），请用游戏内存档。"), Toast.LENGTH_LONG).show();
                             }
                         }
                     });
@@ -468,9 +468,9 @@ public final class GameActivity extends Activity {
 
     /** Four rows with independent pointer ownership allow direction + fire chords. */
     private final class Keypad extends View {
-        private final String[] labels = {"左软", "↑", "右软", "1", "2", "3",
+        private final String[] labels = {Loc.t("左软"), "↑", Loc.t("右软"), "1", "2", "3",
             "←", "OK", "→", "4", "5", "6", "*", "↓", "#", "7", "8", "9",
-            "菜单", "删除", "隐藏", "*", "0", "#"};
+            Loc.t("菜单"), Loc.t("删除"), Loc.t("隐藏"), "*", "0", "#"};
         private final int[] codes = {82, 19, 4, 8, 9, 10, 21, 23, 22, 11, 12, 13,
             17, 20, 18, 14, 15, 16, -1, 67, -2, 17, 7, 18};
         private final SparseIntArray pointers = new SparseIntArray();

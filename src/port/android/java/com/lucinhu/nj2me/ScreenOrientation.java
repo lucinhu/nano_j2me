@@ -4,13 +4,13 @@ import android.content.pm.ActivityInfo;
 
 /** The host window can rotate independently of the MIDlet's logical canvas. */
 enum ScreenOrientation {
-    GAME("game", "按游戏比例", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
-    SYSTEM("system", "跟随系统", ActivityInfo.SCREEN_ORIENTATION_FULL_USER),
-    LANDSCAPE("landscape", "横屏", ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
-    REVERSE_LANDSCAPE("reverse_landscape", "反向横屏",
+    GAME("game", Loc.t("按游戏比例"), ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
+    SYSTEM("system", Loc.t("跟随系统"), ActivityInfo.SCREEN_ORIENTATION_FULL_USER),
+    LANDSCAPE("landscape", Loc.t("横屏"), ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
+    REVERSE_LANDSCAPE("reverse_landscape", Loc.t("反向横屏"),
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE),
-    PORTRAIT("portrait", "竖屏", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
-    REVERSE_PORTRAIT("reverse_portrait", "反向竖屏",
+    PORTRAIT("portrait", Loc.t("竖屏"), ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
+    REVERSE_PORTRAIT("reverse_portrait", Loc.t("反向竖屏"),
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT);
 
     final String key;

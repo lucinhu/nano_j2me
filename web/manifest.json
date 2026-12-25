@@ -1,8 +1,7 @@
 {
-  "name": "nano_j2me · 网页版",
+  "name": "nano_j2me",
   "short_name": "nano_j2me",
-  "description": "nano_j2me — a C99 J2ME runtime running in the browser as WebAssembly. 导入 JAR 即可在网页里运行 MIDP 游戏。",
-  "lang": "zh-CN",
+  "description": "A C99 J2ME runtime running in the browser as WebAssembly.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

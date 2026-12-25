@@ -215,9 +215,25 @@ void nj_client_settings_default(nj_client_settings *s)
     s->mute = 0;          /* sound on */
     s->network = 1;       /* network on, as before this setting existed */
     s->gamepad = 1;       /* pads work without being asked, like the keys */
+    s->language = 0;      /* follow the system locale by default */
     s->launcher_w = 0;    /* the library window remembers its size once it has
                              been resized; 0 means "default 720 x 540"       */
     s->launcher_h = 0;
+}
+
+int nj_client_language_effective(int setting)
+{
+    const char *loc;
+
+    if (setting == 1) return 0;
+    if (setting == 2) return 1;
+    loc = getenv("LC_ALL");
+    if (!loc || !loc[0]) loc = getenv("LC_MESSAGES");
+    if (!loc || !loc[0]) loc = getenv("LANG");
+    if (!loc || !loc[0]) return 0;
+    if (loc[0] == 'C' && (loc[1] == '\0' || loc[1] == '.')) return 1;
+    if (loc[0] == 'P' && strncmp(loc, "POSIX", 5) == 0) return 1;
+    return strncmp(loc, "zh", 2) != 0;
 }
 
 nj_size nj_client_heap_limit(const nj_client_settings *s, int override,
@@ -454,6 +470,9 @@ int nj_client_settings_load(nj_client_settings *s, const char *path)
             s->network = cfg_bool(val, s->network);
         } else if (strcmp(key, "gamepad") == 0) {
             s->gamepad = cfg_bool(val, s->gamepad);
+        } else if (strcmp(key, "language") == 0) {
+            int v = cfg_int(val, s->language);
+            if (v >= 0 && v <= 2) s->language = v;
         } else if (strcmp(key, "window") == 0) {
             cfg_window(val, &s->launcher_w, &s->launcher_h);
         } else if (strcmp(key, "recent") == 0) {
@@ -548,6 +567,7 @@ int nj_client_settings_save(const nj_client_settings *s, const char *path)
     fprintf(f, "mute = %d\n", s->mute ? 1 : 0);
     fprintf(f, "network = %d\n", s->network ? 1 : 0);
     fprintf(f, "gamepad = %d\n", s->gamepad ? 1 : 0);
+    fprintf(f, "language = %d\n", s->language);
     /* Only a window the user actually resized carries a size. */
     if (s->launcher_w > 0 && s->launcher_h > 0) {
         fprintf(f, "window = %dx%d\n", s->launcher_w, s->launcher_h);

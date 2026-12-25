@@ -1,20 +1,35 @@
-# nano_j2me
+<p align="center">
+  <img src="data/nj2me.png" width="112" alt="nano_j2me 图标">
+</p>
 
-[English](README.md) | **简体中文**
-
-[![最新版本](https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue)](https://github.com/lucinhu/nano_j2me/releases/latest)
-[![许可证](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![测试](https://img.shields.io/badge/ctest-235%20passing-brightgreen)](docs/VERIFICATION.md)
-[![sanitized](https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen)](tools/run_sanitized_tests.sh)
-[![C99](https://img.shields.io/badge/C99-no%20dependencies-informational)](#设计承诺)
+<h1 align="center">nano_j2me</h1>
 
 <p align="center">
-  <img src="data/nj2me.png" width="96" alt="">
+  <strong>完整的 J2ME 运行时，用可移植 C99 写成——桌面、Android、浏览器和小小硬件都能跑。</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/lucinhu/nano_j2me/releases/latest"><img src="https://img.shields.io/github/v/release/lucinhu/nano_j2me?sort=semver&label=release&color=blue" alt="最新版本"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT 许可证"></a>
+  <a href="docs/VERIFICATION.md"><img src="https://img.shields.io/badge/ctest-235%20passing-brightgreen" alt="235 个测试通过"></a>
+  <a href="tools/run_sanitized_tests.sh"><img src="https://img.shields.io/badge/sanitized-ASan%20%2B%20UBSan%20%2B%20LSan-brightgreen" alt="sanitized"></a>
+  <a href="#设计承诺"><img src="https://img.shields.io/badge/C99-no%20dependencies-informational" alt="C99，零依赖"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20Android%20%7C%20Web%20%7C%20libretro%20%7C%20ESP32-blue" alt="支持平台">
+  <img src="https://img.shields.io/badge/interface-English%20%7C%20%E4%B8%AD%E6%96%87-informational" alt="支持英文和中文界面">
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
 一个用可移植 C99 编写的 J2ME（CLDC 1.1 / MIDP 2.0）运行时。它让为功能手机写的
 `.jar` 游戏跑在 PC、手机、单片机和网页浏览器上——各处是同一个运行时，每个平台只
 需要一份很小的 `nj_port` 实现。
+
+**快速跳转：** [为什么是 nano_j2me？](#为什么是-nano_j2me) · [截图](#截图) · [界面语言](#界面语言) · [平台](#平台) · [文档](#文档)
 
 > **AI 编程驱动。** 本项目由 AI 编程驱动：设计、实现、调试与验证的闭环由
 > DeepSeek Harness 中的 DeepSeek 编程模型完成。感谢 **DeepSeek**。
@@ -22,6 +37,8 @@
 > **马上试试：**[网页模拟器](https://lucinhu.github.io/nano_j2me/) ·
 > [ESP32-S31（Korvo）移植版](https://github.com/lucinhu/esp32s31-korvo-nano-j2me) ·
 > [最新版本](https://github.com/lucinhu/nano_j2me/releases/latest)
+
+## 为什么是 nano_j2me？
 
 - **是整台手机，不是一个子集。** CLDC 1.1 字节码包含 `long`、`double`、异常、
   `synchronized` 和 `jsr`/`ret`；MIDP 2.0 的 LCDUI 与游戏 API；RMS、JSR 75 文件、
@@ -46,6 +63,7 @@
   回调）。运行时不保存任何可写全局状态；同一进程可以共存多个 VM，
   `nj_vm_destroy()` 会返回它释放的字节数。
 - **可作弊。** libretro 内核接受针对已暴露 Java arena 的 `<arena 偏移>:<十六进制字节>` 作弊码，并在每帧重新写入（偏移来自前端作弊搜索）；Android APK 用同一套引擎，游戏内面板既能编辑作弊码，也能**搜索数值**、缩小候选并一键生成代码，两边读写同一种文件格式。详见 [作弊说明](docs/notes/2026-11-19-android-cheat-editor.md) 与 [搜索说明](docs/notes/2026-11-19-cheat-search.md)。
+- **会说两种语言。** 桌面客户端、两代 Android 版和内置网页外壳都提供完整的英文与简体中文界面，可自动选择，也能在应用内切换。详见[界面语言](#界面语言)。
 - **可验证。** `ctest` 里 235 个测试全部通过；404 个真实游戏的兼容性语料中 399 个
   可运行（其余 5 个是游戏自身原因：1 个在自己的线程里抛异常，1 个绘制 91 帧后
   自行退出，2 个不显示画面，1 个是截断的 ZIP）；另 646 个已抓取语料使实测可运行
@@ -152,6 +170,21 @@ Arch Linux 上，AUR 包会安装桌面客户端、静态库和头文件、libre
 yay -S nano-j2me        # 按发行版；nano-j2me-git 跟踪 master
 ```
 
+## 界面语言
+
+桌面客户端、Android 标准版与旧版以及内置网页外壳都提供 **简体中文** 与 **English**
+界面。
+
+| 平台 | 语言选择方式 |
+|---|---|
+| **桌面客户端** | 在 **设置 → 语言** 中选择 **自动**、**中文** 或 **English**。自动模式依次读取 `LC_ALL`、`LC_MESSAGES`、`LANG`：`C`/`POSIX` 和非中文 locale 使用英文，locale 未设置时默认中文。 |
+| **Android** | 跟随系统语言：系统语言以 `zh` 开头时显示中文，否则显示英文。 |
+| **网页版** | 首次打开时读取浏览器语言，之后使用已保存的选择；游戏库标题栏提供 **中文 / English** 一键切换，选择会记在 `localStorage` 中。 |
+
+网页外壳的 manifest 和页面标题保持语言中立，页面头部有一小段启动脚本，在样式加载前设置
+文档语言。实现细节与验证证据见[语言支持说明](docs/notes/2026-12-25-language-support.md)；
+桌面和 Android 的翻译位于各自 UI 旁，网页外壳的两张翻译表位于 `web/js/i18n.js`。
+
 ## 构建
 
 原生构建检测到 Python 3.8+ 时默认生成[原创 MIT 音色库](docs/GM_BANK.md)。传入 `-DNJ_MIDI_GM=OFF` 可保留轻量合成器。交叉编译默认使用轻量版，传入 `-DNJ_MIDI_GM=ON` 启用完整音色。
@@ -217,7 +250,8 @@ build/nj2me --prop microedition.platform=Nokia6230/05.50 game.jar
 
 ## 网页版（WebAssembly）
 
-同一个运行时可以用 Emscripten 编译为 WebAssembly。在线演示由
+同一个运行时可以用 Emscripten 编译为 WebAssembly。内置网页外壳提供简体中文和英文界面
+（见[界面语言](#界面语言)）。在线演示由
 [web-demo 工作流](.github/workflows/web-demo.yml) 发布在
 <https://lucinhu.github.io/nano_j2me/>（该工作流每次部署后还会用无头 Firefox
 打开线上地址，确认 wasm 引擎能启动）：
@@ -335,7 +369,9 @@ docs/               架构、移植、兼容性、性能文档
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | 已实现与未实现的内容，以及游戏如何失败 |
 | [docs/CORPUS.md](docs/CORPUS.md) | 404 个游戏的兼容性语料、抓取批次与 API 链接扫描 |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | 各平台的实测性能 |
+| [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) | 各平台支持矩阵与已知缺口 |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | 测试清单：在哪个构建上跑过什么 |
+| [docs/notes/2026-12-25-language-support.md](docs/notes/2026-12-25-language-support.md) | 桌面、Android 与网页英文支持：语言检测、覆盖范围与测试 |
 
 ## 许可
 

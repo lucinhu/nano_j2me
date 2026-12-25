@@ -69,14 +69,14 @@ final class KeyCatalog {
             }
         }
         if (out.isEmpty()) {
-            out.add(new Item(19, "上"));
-            out.add(new Item(20, "下"));
-            out.add(new Item(21, "左"));
-            out.add(new Item(22, "右"));
-            out.add(new Item(23, "确定"));
-            out.add(new Item(4, "右软键"));
-            out.add(new Item(82, "左软键"));
-            out.add(new Item(67, "清除"));
+            out.add(new Item(19, Loc.t("上")));
+            out.add(new Item(20, Loc.t("下")));
+            out.add(new Item(21, Loc.t("左")));
+            out.add(new Item(22, Loc.t("右")));
+            out.add(new Item(23, Loc.t("确定")));
+            out.add(new Item(4, Loc.t("右软键")));
+            out.add(new Item(82, Loc.t("左软键")));
+            out.add(new Item(67, Loc.t("清除")));
         }
         cached = out;
         return cached;
@@ -95,20 +95,20 @@ final class KeyCatalog {
     /** Chinese name for a key the port knows; the native label is the floor. */
     private static String zh(int code, String fallback) {
         switch (code) {
-            case 19: return "上";
-            case 20: return "下";
-            case 21: return "左";
-            case 22: return "右";
-            case 23: return "确定";
-            case 66: return "确定";
-            case 62: return "确定";
-            case 4:  return "右软键";
-            case 82: return "左软键";
-            case 67: return "清除";
+            case 19: return Loc.t("上");
+            case 20: return Loc.t("下");
+            case 21: return Loc.t("左");
+            case 22: return Loc.t("右");
+            case 23: return Loc.t("确定");
+            case 66: return Loc.t("确定");
+            case 62: return Loc.t("确定");
+            case 4:  return Loc.t("右软键");
+            case 82: return Loc.t("左软键");
+            case 67: return Loc.t("清除");
             /* The two the pad can carry that the handset did not have a MIDP
              * code for: they arrive as the platform's own volume key codes. */
-            case 24: return "音量+";
-            case 25: return "音量-";
+            case 24: return Loc.t("音量+");
+            case 25: return Loc.t("音量-");
             case 17: return "*";
             case 18: return "#";
             default:
@@ -116,7 +116,7 @@ final class KeyCatalog {
                     return String.valueOf(code - 7);
                 }
                 if (code >= 29 && code <= 32) {
-                    return "游戏 " + (char) ('A' + code - 29);
+                    return Loc.t("游戏 ") + (char) ('A' + code - 29);
                 }
                 return fallback;
         }

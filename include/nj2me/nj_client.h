@@ -68,6 +68,8 @@ typedef struct nj_client_settings {
     int  network;                       /* games may use the network, 0/1    */
     int  gamepad;                       /* SDL game controllers drive the
                                            game keys, 0/1                     */
+    int  language;                      /* UI language: 0 = system, 1 = zh,
+                                           2 = en                             */
     int  launcher_w;                    /* library window, 0 = 720 x 540     */
     int  launcher_h;
     /*
@@ -98,6 +100,15 @@ typedef struct nj_client_settings {
  * slot on its default.
  */
 void nj_client_settings_default(nj_client_settings *s);
+
+/*
+ * Resolve the effective UI language from a settings value: 0 follows the
+ * system locale (LC_ALL, LC_MESSAGES, LANG in that order), 1 is Chinese and
+ * 2 is English.  Returns 0 for Chinese and 1 for English.  An unset or
+ * unrecognised locale keeps the historical Chinese default; locales whose
+ * language tag does not start with "zh" are treated as English.
+ */
+int nj_client_language_effective(int setting);
 
 /* Heap growth for the next game: override 0 reads the current settings,
  * negative forces off, positive forces on. Off returns 0; on returns a
@@ -243,6 +254,12 @@ const char *nj_client_ui_filter(const nj_client_ui *ui);
 int nj_client_ui_help_visible(const nj_client_ui *ui);
 /* True when the selected row carries a star (0 when nothing is selected). */
 int nj_client_ui_selected_favorite(const nj_client_ui *ui);
+/*
+ * Translate a built-in string for the UI's current language.  `chinese` is
+ * the original Chinese table key; unknown strings are returned unchanged.
+ * Exposed for tests and embedders that want to match the client's wording.
+ */
+const char *nj_client_ui_text(const nj_client_ui *ui, const char *chinese);
 
 /*
  * Record `path` as the most recently played jar (moved to the front, capped,
