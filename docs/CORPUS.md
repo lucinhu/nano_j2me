@@ -2396,5 +2396,13 @@ fields are `jar`, `rc`, `timeout`, `bytes`, `thrown`, `uncaught`, `escaped`,
   played. The fixes it motivated, and the title cases, are recorded in
   [the corpus-gap note](notes/2026-12-25-corpus-gaps-and-vendor-apis.md).
 
-A further out-of-tree fetch into `corpus-20261225-extra2` completed with 735
-new JARs; it has not been launch-scanned or swept yet.
+A further out-of-tree fetch into `corpus-20261225-extra2` added 735 files. A
+launch scan of its 717 lowercase `.jar` names produced 690 `ok`, 13 `failure`,
+7 `bad-jar`, 3 `title-exception`, 2 `timeout`, 1 `title-exit` and 1 `no-frame`
+rows in `api-scan-20261225-extra2/rows.jsonl`; the only linkage error is a
+title-side missing class (`3D Boxing` refers to an unbundled Vodafone Vector3D).
+The remaining 18 uppercase `.JAR` files were run for 60 frames: 17 exited 0
+and `FOWLING.JAR` is not a usable MIDlet suite, with no linkage errors. The
+batch motivated fixes to a null `Form` item array, `DirectGraphics`' native
+format and invalid Nokia `Sound` data; see
+[the extra2 fixes note](notes/2026-12-25-extra2-scan-and-fixes.md).

@@ -32,8 +32,10 @@ NJFN(form_init_items)
     if (form_init(vm, th, args, ret) != NJ_OK) {
         return NJ_ERR;
     }
+    /* JSR 118: a null Item[] creates an empty Form (J2ME-Loader's Form.java
+     * documents and implements this explicitly).  Pro Mahjong passes null. */
     if (!items) {
-        return nj_throw(vm, "java/lang/NullPointerException", "items is null");
+        return NJ_OK;
     }
     for (i = 0u; i < items->length; i++) {
         nj_ref it = nj_array_get_ref(items, i);

@@ -13,7 +13,7 @@
  *   2. getDirectGraphics(g) hands back a Graphics that can draw;
  *   3. setARGBColor + fillTriangle fill the triangle and nothing else;
  *   4. fillPolygon / drawPolygon fill the inside but not the outline;
- *   5. getNativePixelFormat describes the actual image or screen surface;
+ *   5. getNativePixelFormat describes the display's native pixel format;
  *   6. int/short drawPixels support Nokia SDK formats, alpha and manipulation;
  *   7. int/short getPixels convert colors, apply translation, ignore clipping,
  *      handle negative scanlength and validate the entire range before writing.
@@ -368,9 +368,13 @@ static void test_drawing(nj_vm *vm)
         ret.bits = 0u;
         OK(nj_call(vm, g, NJ_C_GRAPHICS, "getNativePixelFormat", "()I", NULL,
                    &ret) == NJ_OK);
-        OK_MSG(ret.i == NJ_DG_TYPE_INT_8888_ARGB,
-               "getNativePixelFormat = %d, want image ARGB8888 %d",
-               (int)ret.i, NJ_DG_TYPE_INT_8888_ARGB);
+        {
+            int want = vm->screen.format == NJ_PIXFMT_RGB565 ? 565
+                     : vm->screen.format == NJ_PIXFMT_RGB888 ? 888 : 8888;
+            OK_MSG(ret.i == want,
+                   "getNativePixelFormat = %d, want display format %d",
+                   (int)ret.i, want);
+        }
     }
 
     /* --- drawPixels: two pixels of 565 red at (2,18) and (3,18) --- */

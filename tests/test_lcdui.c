@@ -2305,6 +2305,15 @@ static void test_widgets(nj_vm *vm)
                 OK(call_int(vm, f2, NJ_C_FORM, "size", "()I", NULL, &ok) == 2 && ok);
             }
         }
+        /* Form(String, null Item[]) is an empty Form per JSR 118. */
+        {
+            nj_ref fn = construct(vm, NJ_C_FORM, "(Ljava/lang/String;[L" NJ_C_ITEM ";)V",
+                                  (nj_value[]){ sref(str(vm, "Empty")), sref(NULL) });
+            OK(fn != NULL);
+            if (fn) {
+                OK(call_int(vm, fn, NJ_C_FORM, "size", "()I", NULL, &ok) == 0 && ok);
+            }
+        }
         OK(si != NULL);
 
         /* Form.append(Item) for each widget, then traverse the form. */

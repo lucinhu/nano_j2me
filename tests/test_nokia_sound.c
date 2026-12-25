@@ -209,6 +209,34 @@ done:
     nj_root_release(vm, mark);
 }
 
+static void test_sound_unparseable_data(nj_vm *vm)
+{
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref sound = nj_root(vm, nj_object_new(vm, SOUND));
+    nj_ref bytes = nj_root(vm, nj_byte_array_new(vm, 16));
+    nj_value a[2];
+    nj_value ret;
+
+    OK(sound && bytes, "create uninitialized Sound and bad payload");
+    if (!sound || !bytes) {
+        nj_root_release(vm, mark);
+        return;
+    }
+    memset(nj_array_data(bytes), 'X', 16);
+    a[0].r = bytes;
+    a[1].i = 1;                         /* FORMAT_TONE */
+    OK(nj_call(vm, sound, SOUND, "<init>", "([BI)V", a, NULL) == NJ_OK,
+       "unparseable tone data does not throw from the constructor");
+    OK(!nj_has_exception(vm), "unparseable data leaves no exception");
+    ret.i = -1;
+    {
+        nj_status st = nj_call(vm, sound, SOUND, "getState", "()I", NULL, &ret);
+        OK(st == NJ_OK && ret.i == 3,
+           "unparseable tone data reports SOUND_UNINITIALIZED");
+    }
+    nj_root_release(vm, mark);
+}
+
 static void test_sound_tone_data(nj_vm *vm, nj_port *port)
 {
     /* Rayman 3's first tone data: command length 2, ringing tone -> sound,
@@ -343,6 +371,7 @@ int main(void)
 
     test_sound_listener(vm);
     test_sound_tone_data(vm, &port);
+    test_sound_unparseable_data(vm);
 
     nj_vm_destroy(vm);
     nj_port_shutdown(&port);

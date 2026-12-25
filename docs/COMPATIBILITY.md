@@ -5068,3 +5068,20 @@ resumed run plays the remaining tail instead of skipping it; the muted window
 is silent in the host capture.  Full ctest 122/122.  Evidence:
 `.local-tools/debug-runs/android-audio-probe-20261028/`; mechanism note:
 `docs/notes/2026-10-28-volume-and-media-time.md`.
+
+## 2026-12-25 Extra2 corpus fixes
+
+- `Form(String, null Item[])` is valid and creates an empty form (JSR 118;
+  J2ME-Loader's `Form.java` documents the same null-array case). The runtime
+  no longer raises `NullPointerException` for Pro Mahjong's call.
+- `DirectGraphics.getNativePixelFormat()` describes the display's native
+  format. It no longer reports the internal ARGB8888 store of a mutable
+  Image, which made Racing Rescue pass 8888 to `short[]` `getPixels` and get
+  `IllegalArgumentException`. On the normal RGB565 builds it returns 565.
+- Invalid Nokia `com.nokia.mid.sound.Sound` tone data does not throw from the
+  constructor: it leaves the Sound in `SOUND_UNINITIALIZED` (state 3), which
+  is what Jungle Commando's resource-text payload expects. Null data and
+  unsupported format types still raise their original exceptions.
+
+The extra2 launch scan and the remaining title-side failures are recorded in
+[the extra2 fixes note](notes/2026-12-25-extra2-scan-and-fixes.md).

@@ -677,6 +677,12 @@ static nj_u4 snd_ott_bits(snd_ott *c, unsigned n)
 
     for (i = 0; i < n; i++) {
         if (c->pos >= c->src_len) {
+            /* A real tone sequence never runs past its byte array.  Before
+             * this flagged EOF, garbage data such as text produced an empty
+             * MIDI stream and reported SOUND_STOPPED instead of uninitialized;
+             * titles such as JungleCommando pass resource text to Sound and
+             * expect the handset's constructor to leave it uninitialized. */
+            c->err = SND_ERR_BAD;
             return 0;
         }
         v = (v << 1) | (nj_u4)((c->src[c->pos] >> (7u - c->bit)) & 1u);
@@ -1376,8 +1382,18 @@ NJFN(nokia_snd_init_data)
         if (nj_has_exception(vm)) {
             return NJ_ERR;
         }
-        NJ_THROW(vm, "java/lang/IllegalArgumentException",
-                        "invalid Sound data");
+        /* A handset's Sound constructor does not throw for an unparseable
+         * payload: it leaves the object uninitialized (the reference and
+         * J2ME-Loader both report SOUND_UNINITIALIZED and continue).  Some
+         * titles construct Sounds from placeholder data before real audio is
+         * loaded, so throwing here breaks their constructor. */
+        snd_close_player(vm, self);
+        fd = snd_data_field(vm);
+        if (fd) {
+            nj_field_write_ref(vm, self, fd, NULL);
+        }
+        snd_set_state(vm, self, 3);
+        return NJ_OK;
     }
     mark = nj_root_mark(vm);
     midi = nj_root(vm, midi);

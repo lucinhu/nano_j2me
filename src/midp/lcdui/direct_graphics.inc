@@ -25,8 +25,12 @@ NJFN(dg_getNativePixelFormat)
     nj_gfx g;
     nj_surface sc;
     if (!gfx_load(vm, NJ_THIS(args), &g, &sc)) return NJ_ERR;
-    ret->i = g.surf->format == NJ_PIXFMT_RGB565 ? 565
-           : g.surf->format == NJ_PIXFMT_RGB888 ? 888 : 8888;
+    /* The method reports the native display format, not the internal
+     * ARGB8888 store of a mutable Image.  Titles pass this value to the
+     * short[] drawPixels/getPixels overloads; reporting the Image's storage
+     * format made Racing Rescue pass 8888 to short[] and throw. */
+    ret->i = vm->screen.format == NJ_PIXFMT_RGB565 ? 565
+           : vm->screen.format == NJ_PIXFMT_RGB888 ? 888 : 8888;
     return NJ_OK;
 }
 

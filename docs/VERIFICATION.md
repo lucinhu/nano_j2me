@@ -55,6 +55,26 @@ repeated unless the code changed the path the verification used.
   (RIM classes and `NJ_MAX_CLASSES=1024`). The detailed write-up is
   [the corpus-gap note](notes/2026-12-25-corpus-gaps-and-vendor-apis.md).
 
+## 2026-12-25 Extra2 batch: Form, DirectGraphics and Nokia Sound
+
+- **VERIFIED** the 717-row extra2 scan recorded 690 `ok`, 13 `failure`, 7
+  `bad-jar`, 3 `title-exception`, 2 `timeout`, 1 `title-exit` and 1 `no-frame`;
+  no runtime API linkage gap was found (the only `NoClassDefFoundError` is
+  `3D Boxing`'s unbundled Vodafone `Vector3D`). The 18 uppercase `.JAR`
+  files left out of the lowercase scan were run directly: 17 exit 0 and
+  `FOWLING.JAR` is not a usable suite, again with no linkage error.
+- **VERIFIED** three fixes against their failing titles:
+  `Form(String, null Item[])` now creates an empty form
+  (`tests/test_lcdui.c`); `DirectGraphics.getNativePixelFormat()` reports the
+  display's native format so `short[]` pixel access works on Racing Rescue
+  (`tests/test_directgraphics.c`, `tools/check_nokiademo.sh`); and invalid OTT
+  tone data leaves a Nokia `Sound` uninitialized instead of throwing
+  (`tests/test_nokia_sound.c`, 66 checks). Jungle Commando, Pro Mahjong and
+  Racing Rescue each ran 120 headless frames at exit 0 with no thrown exception.
+- **VERIFIED** full `ctest --test-dir build --output-on-failure -j4` passes
+  **235/235**. The detailed write-up is
+  [the extra2 fixes note](notes/2026-12-25-extra2-scan-and-fixes.md).
+
 ## 2026-12-23 Synthetic repeats for held keys
 
 - **VERIFIED** the synthetic-repeat policy with `tests/test_text_input.c`
