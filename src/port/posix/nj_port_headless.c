@@ -29,6 +29,7 @@
 #include "nj2me/nj_types.h"
 #include "nj2me/nj_gfx.h"
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_posix_clock.h"
 #include "nj_posix_dir.h"
 #if NJ_HAVE_POSIX_NETWORK

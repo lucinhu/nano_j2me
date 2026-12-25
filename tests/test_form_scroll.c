@@ -1,6 +1,7 @@
 /* Public LCDUI calls: overflow must reveal actual pixels, keep chrome intact,
  * and hit-test the scrolled row. No MIDlet/resources are needed. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include "nj_midp.h"
 #include <stdio.h>

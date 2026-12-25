@@ -19,6 +19,7 @@
  *   static:      a title that draws without input (the 15-puzzle)
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 #include <stdio.h>
 #include <stdlib.h>

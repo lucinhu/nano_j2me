@@ -15,6 +15,7 @@
  * wanted.
  */
 #include "nj2me/nj_client.h"
+#include "nj2me/nj_bindings.h"
 
 #include <stdio.h>
 #include <stdlib.h>

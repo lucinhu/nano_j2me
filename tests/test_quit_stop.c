@@ -39,6 +39,7 @@
  * Usage: test_quit_stop [fixtures-dir]   (default tests/fixtures)
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 #include <stdio.h>
 #include <stdlib.h>

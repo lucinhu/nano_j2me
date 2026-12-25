@@ -23,6 +23,7 @@
  * Usage:  test_game
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"   /* the VM struct: repaint_pending, screen surface   */
 #include "nj_midp.h"       /* the frozen class / field ABI of the MIDP modules */
 

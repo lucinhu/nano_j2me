@@ -26,6 +26,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nj2me/nj.h"          /* nj_port_sdl2 + nj_port_shutdown */
+#include "nj2me/nj_port_sdl2.h"
 
 #include <SDL.h>
 

@@ -23,6 +23,7 @@
  * pick another game" UI possible on a device that never reboots.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 /*
  * How long to wait for a MIDlet to install its Displayable after startApp()

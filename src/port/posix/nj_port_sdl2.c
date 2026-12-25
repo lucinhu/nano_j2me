@@ -31,6 +31,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "nj2me/nj_port.h"
+#include "nj2me/nj_port_sdl2.h"
+#include "nj2me/nj_bindings.h"
 #include "nj2me/nj_gfx.h"
 #if NJ_ENABLE_VULKAN
 #include "nj2me/nj_gfx_vulkan.h"

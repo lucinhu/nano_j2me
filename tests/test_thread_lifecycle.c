@@ -5,6 +5,7 @@
  * Keep these independent of a JDK and the downloaded game corpus at test time.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include <stdio.h>
 #include <string.h>

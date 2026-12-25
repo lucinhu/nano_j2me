@@ -1,6 +1,8 @@
 /* Native IME contract regression: UTF-8 commits, UTF-16 replacement,
  * constraints, expired focus, caret/Unicode and SDL key suppression. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
+#include "nj2me/nj_port_sdl2.h"
 #include "../src/midp/nj_midp.h"
 #include <stdio.h>
 #include <stdlib.h>

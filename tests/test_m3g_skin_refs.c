@@ -5,6 +5,7 @@
  * 64/65/482 are record counts, not distinct bones or a capabilities claim.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "nj2me/nj_vm.h"
 #include "nj_internal.h"  /* C fixture roots only; assertions use public M3G APIs. */

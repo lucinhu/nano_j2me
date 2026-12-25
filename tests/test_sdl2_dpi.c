@@ -7,6 +7,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include <sys/stat.h>
+#include "nj2me/nj_port_sdl2.h"
 #include <unistd.h>
 #include "../src/port/posix/nj_port_sdl2.c"
 #include "../src/port/posix/nj_sdl2_client.c"

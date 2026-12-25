@@ -20,6 +20,7 @@
  *      is runnable; returning immediately trips the FreeRTOS task watchdog.
  */
 #include "nj2me/nj_port.h"
+#include "nj2me/nj_port_esp32.h"
 #include "nj2me/nj_types.h"
 
 #include <string.h>

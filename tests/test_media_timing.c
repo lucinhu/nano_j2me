@@ -3,6 +3,7 @@
 #include "nj2me/nj_config.h"
 #if NJ_ENABLE_MEDIA && NJ_ENABLE_VIDEO && NJ_ENABLE_H263
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_port.h"
 #include "nj_internal.h"
 #include "nj_midp.h"

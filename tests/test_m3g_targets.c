@@ -2,6 +2,7 @@
  * ARGB8888 is the reference for opaque fragments; blended RGB565 fragments
  * use an already quantized destination, then quantize the reference result. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_gfx.h"
 #include "nj_internal.h"
 #include "nj_midp.h"

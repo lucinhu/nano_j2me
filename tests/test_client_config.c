@@ -20,6 +20,7 @@
 #  define _POSIX_C_SOURCE 200809L   /* mkdtemp, setenv, unsetenv under -std=c99 */
 #endif
 #include "nj2me/nj.h"
+#include "nj2me/nj_bindings.h"
 
 #include <stdio.h>
 #include <stdlib.h>

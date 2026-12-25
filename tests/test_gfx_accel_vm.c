@@ -3,6 +3,7 @@
  * Link to nj2me with exactly the same NJ_ENABLE_GFX_ACCEL/config definitions.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include "../src/midp/nj_midp.h"
 #include <stdio.h>

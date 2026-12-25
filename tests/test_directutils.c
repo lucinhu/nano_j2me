@@ -2,6 +2,7 @@
  * and survive collections during pixel-store allocation. SDK format constants
  * must also agree with values compiled into real Nokia MIDlets. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "../src/midp/nj_midp.h"
 
 #include <limits.h>

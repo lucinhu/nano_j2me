@@ -1,5 +1,7 @@
 /* Invoked by check_posix_network.py with ephemeral loopback servers. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
+#include "nj2me/nj_port_sdl2.h"
 #include "../src/core/nj_internal.h"
 #include "../src/port/posix/nj_posix_network.h"
 #include <stdio.h>

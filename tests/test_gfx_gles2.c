@@ -3,6 +3,7 @@
  * renderer identity is logged, and no hardware/performance claim is made.
  * CHECK deliberately stays active in Release/NDEBUG builds. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_gfx_gles2.h"
 #include "nj2me/nj_gl_api.h"
 #include <limits.h>

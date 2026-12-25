@@ -4,6 +4,8 @@
  * GLES preflight alone may skip (77); a port that silently falls back after
  * that preflight is a failure. CHECK remains active in Release builds. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
+#include "nj2me/nj_port_sdl2.h"
 #include "nj2me/nj_gfx_triangles.h"
 #include "nj_internal.h"
 #include "../src/midp/nj_midp.h"

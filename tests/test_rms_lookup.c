@@ -2,6 +2,7 @@
  * IDs. Private-field corruption is restricted to optimization guard negatives;
  * it deliberately preserves the prior virtual Vector/Integer call behavior. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,6 +1,7 @@
 /* A host present may occur between M3G draws on a GameCanvas. Depth belongs
  * to the bind/release interval, not the host's scheduling/present counter. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "nj2me/nj_gfx.h"
 #include "nj2me/nj_vm.h"

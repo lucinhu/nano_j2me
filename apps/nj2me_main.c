@@ -10,6 +10,9 @@
  * around nj_run(); everything here is argument handling and port selection.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
+#include "nj2me/nj_port_sdl2.h"
+#include "nj2me/nj_client_sdl2.h"
 #if NJ_ENABLE_VULKAN
 #include "nj2me/nj_gfx_vulkan.h"
 #endif

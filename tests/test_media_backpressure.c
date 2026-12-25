@@ -1,6 +1,7 @@
 /* Compare complete MIDI output with a port that accepts irregular prefixes,
  * occasionally refuses a write, and advertises more room than it can take. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include "nj_midp.h"
 #include "nj_midi.h"

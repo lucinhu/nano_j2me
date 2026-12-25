@@ -32,6 +32,7 @@
  * the colour itself proves the rendering path.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_esp32.h"
 #include "nj2me/nj_port.h"
 #include "nj2me/nj_app.h"
 

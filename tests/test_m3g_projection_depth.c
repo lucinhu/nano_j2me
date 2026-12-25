@@ -3,6 +3,7 @@
  * screen barycentrics, never the implementation depth buffer or key format.
  * Only screen target backing uses internal state. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "../src/midp/nj_midp.h"
 #include <math.h>

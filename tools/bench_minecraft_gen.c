@@ -29,6 +29,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h" /* temporary GC roots; no sampling or VM layout access */
 #if NJ_ENABLE_JIT
 #include "nj2me/nj_jit.h"

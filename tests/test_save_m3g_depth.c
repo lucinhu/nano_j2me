@@ -1,6 +1,7 @@
 /* Snapshot v3 depth-semantics tag: old ordinary Java states still load,
  * ambiguous legacy Graphics3D states fail before touching the target heap. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include <stdio.h>
 #include <stdlib.h>

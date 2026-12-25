@@ -4,6 +4,7 @@
  * Link --wrap=realloc --wrap=glReadPixels --wrap=glCreateShader for faults.
  * Only EGL context initialization may skip (77). All checks survive NDEBUG. */
 #include "nj2me/nj_gfx_gles2.h"
+#include "nj2me/nj_port_headless.h"
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <stdint.h>

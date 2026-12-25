@@ -6,6 +6,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "nj_internal.h"
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_port.h"
 #include "nj2me/nj_vm.h"
 #include <stdio.h>

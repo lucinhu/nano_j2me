@@ -2,6 +2,7 @@
  * Expected PCM is complete independent FFmpeg output from original tiny tones;
  * no runtime decoder function or copied decoding algorithm is the oracle. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include "nj_midp.h"
 #include "private/wav_stereo_fixture.h"

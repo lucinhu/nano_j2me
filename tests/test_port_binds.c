@@ -32,6 +32,8 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nj2me/nj.h"          /* nj_port_sdl2 + the bind/key_for API */
+#include "nj2me/nj_port_sdl2.h"
+#include "nj2me/nj_bindings.h"
 
 #include <SDL.h>
 

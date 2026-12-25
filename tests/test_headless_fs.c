@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 static int failures = 0;
 static int checks = 0;

@@ -3,6 +3,7 @@
 #include "nj_internal.h"
 #include "nj_jit_internal.h"
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

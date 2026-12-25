@@ -37,6 +37,8 @@
 #include "nj2me/nj_port.h"
 #include "nj2me/nj_types.h"
 #include "nj2me/nj.h"          /* nj_run, nj_port_shutdown */
+#include "nj2me/nj_port_android.h"
+#include "nj2me/nj_detect.h"
 #include "nj2me/nj_codec.h"    /* nj_codec_register, nj_codec_image_new */
 
 #include <string.h>

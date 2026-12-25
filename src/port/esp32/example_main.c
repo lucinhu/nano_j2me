@@ -6,6 +6,7 @@
  * your project's main/ and adjust the pins.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_esp32.h"
 
 #include "esp_log.h"
 #include "nvs_flash.h"

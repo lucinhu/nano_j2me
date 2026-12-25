@@ -15,6 +15,7 @@
  * would pass on a module that returned null everywhere.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "nj2me/nj_vm.h"
 #include "nj_internal.h"   /* nj_field_lookup, to read what the loader wrote */

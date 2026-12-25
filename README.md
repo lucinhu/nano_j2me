@@ -395,7 +395,9 @@ Per-platform results, the test ledger and known limits are in
   `tools/check_no_statics.sh` fails the build if any object file defines a
   writable symbol.
 - **One file to port.** `include/nj2me/nj_port.h` is the entire OS surface; a
-  new platform is a new `nj_port`, nothing else.
+  new platform is a new `nj_port`, nothing else. Platform-specific entry points
+  live in separate headers (`nj_port_headless.h`, `nj_port_sdl2.h`,
+  `nj_port_android.h`, `nj_port_esp32.h`).
 - **Correct first, then small.** The interpreter handles the instructions small
   JVMs skip on purpose — `long`, `double`, `synchronized`, `jsr`/`ret` — because
   old games use them.
@@ -403,7 +405,8 @@ Per-platform results, the test ledger and known limits are in
 ## Repository layout
 
 ```
-include/nj2me/      public headers; nj_port.h is the porting contract
+include/nj2me/      public headers; nj_port.h is the generic porting contract,
+                    platform entry points in separate nj_port_*.h headers
 src/core/           VM: heap, class loader, interpreter, threads, app, save states
 src/midp/           class library: LCDUI, game, RMS, media, M3G, Micro3D, io, util
 src/midp/m3g/      M3G geometry, software rasterization and backend submission
@@ -435,6 +438,7 @@ docs/               architecture, porting, compatibility, performance
 | [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) | per-platform support matrix and known gaps |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | the test ledger: what was run, on which build |
 | [docs/notes/2026-12-25-language-support.md](docs/notes/2026-12-25-language-support.md) | desktop, Android and web English localisation: detection, coverage and tests |
+| [docs/notes/2026-12-25-port-header-layout.md](docs/notes/2026-12-25-port-header-layout.md) | port headers: generic contract and per-backend entry points |
 
 ## Licence
 

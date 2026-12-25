@@ -14,6 +14,7 @@
  *      /tmp/nj-media-san/libnj2me.a -lz -lm -lcurl -o /tmp/media_stress
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_vm.h"
 #include "nj_internal.h"
 #include "nj_midp.h"

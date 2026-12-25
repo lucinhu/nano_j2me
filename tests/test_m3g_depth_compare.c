@@ -3,6 +3,7 @@
  * Independent barycentric RGB/source-over oracle; no depth/raster internals.
  * Screen backing fixtures alone use C surface state for target selection. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "../src/midp/nj_midp.h"
 #include <math.h>

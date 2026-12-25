@@ -9,6 +9,7 @@
  * Fixture callback classes are test-only and do not assume runtime enum fields.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include <stdio.h>
 #include <stdlib.h>

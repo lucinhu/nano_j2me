@@ -16,6 +16,7 @@
  * embedded so the test needs no JDK at run time.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include <stdio.h>
 #include <string.h>

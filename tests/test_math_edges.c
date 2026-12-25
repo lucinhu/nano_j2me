@@ -10,6 +10,7 @@
  * unused slots contain sentinels to expose an accidental slot-1 read.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>

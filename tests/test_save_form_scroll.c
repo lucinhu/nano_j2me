@@ -2,6 +2,7 @@
  * Default: no JAR/filesystem fixture. Optional: --old-2a JAR STATE (read-only
  * compatibility refusal plus fresh MIDlet startup, never a resume claim). */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_app.h"
 #include "nj2me/nj_gfx.h"
 #include "nj_internal.h"

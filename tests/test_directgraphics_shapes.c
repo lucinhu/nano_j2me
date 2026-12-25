@@ -1,6 +1,7 @@
 /* Nokia DirectGraphics shapes: explicit ARGB, preserved Graphics state,
  * even-odd coverage, single source-over at joins, and bounded int geometry. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "../src/midp/nj_midp.h"
 #include <limits.h>
 #include <stdio.h>

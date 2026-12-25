@@ -1,6 +1,7 @@
 /* VM integration: physical offscreen content survives a blit, SSAA resolves
  * all four channels, and a dead Java pixel buffer releases its companion. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_midp.h"
 #include <limits.h>
 #include <stdio.h>

@@ -28,6 +28,7 @@
  */
 
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_port.h"
 #include "nj2me/nj_vm.h"
 #include "nj2me/nj_config.h"

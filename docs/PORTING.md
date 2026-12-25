@@ -6,6 +6,17 @@ Nothing else in `src/` opens a file, allocates from the OS, reads a clock or
 touches a screen. Bringing the emulator up on a new board means writing one C
 file that fills that struct in.
 
+`nj_port.h` holds only the generic contract. Built-in ports have their own
+headers: [`nj_port_headless.h`](../include/nj2me/nj_port_headless.h),
+[`nj_port_sdl2.h`](../include/nj2me/nj_port_sdl2.h),
+[`nj_port_android.h`](../include/nj2me/nj_port_android.h) and
+[`nj_port_esp32.h`](../include/nj2me/nj_port_esp32.h). The SDL2 client loop is
+declared in [`nj_client_sdl2.h`](../include/nj2me/nj_client_sdl2.h), the
+remappable key slots in [`nj_bindings.h`](../include/nj2me/nj_bindings.h), and
+detected-canvas snapping in [`nj_detect.h`](../include/nj2me/nj_detect.h). A
+port includes `nj_port.h` plus the header for its backend; application code
+includes the platform header whose entry points it calls.
+
 ## The contract in full
 
 Five callbacks are mandatory. Everything else is optional and degrades

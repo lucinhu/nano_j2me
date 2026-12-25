@@ -18,6 +18,7 @@
  * reproduced below. No game assets, loader, renderer, or saved data are used.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "nj2me/nj_vm.h"
 #include "nj_internal.h" /* temporary GC roots and guarded-array length */

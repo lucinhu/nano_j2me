@@ -11,6 +11,7 @@
  * fixtures, not objects that a desktop Java program can directly construct.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h" /* GC roots and explicit classless-array fixtures only */
 #include <stdint.h>
 #include <stdio.h>

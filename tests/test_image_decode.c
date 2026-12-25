@@ -1,5 +1,6 @@
 /* MIDP encoded Image overloads have different format-error contracts. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_codec.h"
 #include "../src/midp/nj_midp.h"
 #include <limits.h>

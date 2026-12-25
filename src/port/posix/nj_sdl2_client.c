@@ -19,6 +19,9 @@
  * from a terminal.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_sdl2.h"
+#include "nj2me/nj_bindings.h"
+#include "nj2me/nj_client_sdl2.h"
 
 #include <SDL.h>
 #include "nj_sdl2_dpi.h"

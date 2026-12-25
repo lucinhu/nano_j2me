@@ -2,6 +2,7 @@
  * here is an independent CPU implementation of the packet protocol: these
  * tests do not claim that a GPU was exercised. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_mascot_raster.h"
 #ifndef NJ_MASCOT_ACCEL_STANDALONE
 #include "nj_internal.h"

@@ -36,6 +36,7 @@
  * Exit code 0 on PASS, non-zero otherwise.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 #include "nj_internal.h"
 

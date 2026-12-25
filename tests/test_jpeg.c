@@ -47,6 +47,7 @@
  * Usage: test_jpeg [fixture-dir]      (default tests/fixtures/jpeg)
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 /* The decoder defaults to progressive support on; a build that compiles it out
  * (-DNJ_ENABLE_JPEG_PROGRESSIVE=0) must still pass this file, so the

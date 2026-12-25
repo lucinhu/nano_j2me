@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <stdint.h>

@@ -3,6 +3,7 @@
  * FreeJ2ME-Plus PlatformGraphics.java:1348-1351 (larger means darker).
  * No Java fixtures or device files are needed. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "../src/midp/nj_midp.h"
 #include <limits.h>
 #include <stdio.h>

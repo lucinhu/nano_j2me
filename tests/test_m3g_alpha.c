@@ -4,6 +4,7 @@
  * The oracle uses the source-over equation, not the runtime's raster helpers.
  * Lighting RGB equations, Node.alphaFactor and depth ties are separate. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "../src/midp/nj_midp.h"
 #include <math.h>

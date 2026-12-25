@@ -18,6 +18,7 @@
  * Usage: test_lifecycle
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"   /* nj_thread: whose thread the host is running on */
 
 #include <stdio.h>

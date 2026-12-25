@@ -15,6 +15,7 @@
  * whatever those bytes happen to mean there.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 #include <stdio.h>
 #include <string.h>

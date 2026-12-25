@@ -6,6 +6,8 @@
 #include "../src/midp/nj_midp.h"
 #if NJ_ENABLE_VULKAN
 #include "nj2me/nj_gfx_vulkan.h"
+#include "nj2me/nj_port_headless.h"
+#include "nj2me/nj_port_sdl2.h"
 #endif
 
 #if NJ_ENABLE_M3G

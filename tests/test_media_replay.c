@@ -1,5 +1,6 @@
 /* Reusing a sampled Player must produce the same PCM, including after EOF. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_config.h"
 #include "nj_internal.h"
 #include "nj_midp.h"

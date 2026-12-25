@@ -24,6 +24,7 @@
 #include <string.h>
 #include <zlib.h>
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_vm.h"
 
 

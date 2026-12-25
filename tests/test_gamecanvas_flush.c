@@ -2,6 +2,7 @@
  * A slow producer may take hundreds of VM frames to finish its next image. */
 #define main display_serially_fixture_main
 #include "test_display_serially.c"
+#include "nj2me/nj_port_headless.h"
 #undef main
 #include <limits.h>
 #include <stdlib.h>

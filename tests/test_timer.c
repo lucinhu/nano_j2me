@@ -1,6 +1,7 @@
 /* Timer lifecycle regressions: stale Rally callbacks must stop their own
  * timer without retaining its queue/thread or delaying unrelated timers. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include "nj_midi.h"
 #include <stdio.h>

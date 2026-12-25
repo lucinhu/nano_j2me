@@ -367,14 +367,17 @@ GLES2 二维后端及 M3G/Micro3D fragment 路径（`NJ_BUILD_GLES2_ACCEL=ON`，
 - **无可写全局状态。** 所有状态都归属于相应的 `nj_vm`。只要某个目标文件出现可写
   符号，`tools/check_no_statics.sh` 就会让构建失败。
 - **每个平台只需一个移植文件。** `include/nj2me/nj_port.h` 定义了完整的操作系统
-  接口；支持新平台只需提供一份新的 `nj_port`，无需修改其他代码。
+  接口；支持新平台只需提供一份新的 `nj_port`，无需修改其他代码。平台专用入口
+  分别放在独立头文件中（`nj_port_headless.h`、`nj_port_sdl2.h`、
+  `nj_port_android.h`、`nj_port_esp32.h`）。
 - **先保证正确，再追求小巧。** 解释器会处理小型 JVM 通常刻意略过的指令——
   `long`、`double`、`synchronized`、`jsr`/`ret`——因为老游戏确实会用到它们。
 
 ## 仓库结构
 
 ```
-include/nj2me/      公共头文件；nj_port.h 是移植契约
+include/nj2me/      公共头文件；nj_port.h 是通用移植契约，
+                    平台入口放在各自独立的 nj_port_*.h 中
 src/core/           VM：堆、类加载器、解释器、线程、应用、存档
 src/midp/           类库：LCDUI、game、RMS、媒体、M3G、Micro3D、io、util
 src/midp/m3g/      M3G 内部渲染流程、软件光栅化与硬件提交
@@ -406,6 +409,7 @@ docs/               架构、移植、兼容性、性能文档
 | [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md) | 各平台支持矩阵与已知缺口 |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | 测试清单：在哪些构建上运行过哪些测试 |
 | [docs/notes/2026-12-25-language-support.md](docs/notes/2026-12-25-language-support.md) | 桌面、Android 与网页英文支持：语言检测、覆盖范围与测试 |
+| [docs/notes/2026-12-25-port-header-layout.md](docs/notes/2026-12-25-port-header-layout.md) | 移植头文件：通用契约与各后端入口 |
 
 ## 许可
 

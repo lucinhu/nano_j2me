@@ -1,6 +1,7 @@
 /* A periodic task whose paint takes longer than its period must return to
  * the frame loop. The fake clock makes this independent of machine speed. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include "nj_midp.h"
 #include <stdio.h>

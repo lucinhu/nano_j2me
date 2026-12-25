@@ -19,6 +19,7 @@
  * were skipped in silence and the script reported success.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 
 #include <stdio.h>

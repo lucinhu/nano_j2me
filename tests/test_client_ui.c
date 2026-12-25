@@ -20,6 +20,7 @@
 #endif
 
 #include "nj2me/nj_client.h"
+#include "nj2me/nj_bindings.h"
 
 #include <errno.h>
 #include <stdio.h>

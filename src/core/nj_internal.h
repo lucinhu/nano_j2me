@@ -16,6 +16,7 @@
 #include "nj2me/nj_app.h"
 #include "nj2me/nj_zip.h"
 #include "nj2me/nj_gfx.h"
+#include "nj2me/nj_detect.h"
 #include "nj2me/nj_codec.h"
 #include "nj2me/nj_avcodec.h"
 #include "nj2me/nj_device.h"
@@ -1627,16 +1628,6 @@ void       nj_vm_stop(nj_vm *vm, nj_s4 exit_code);
 /* ------------------------------------------------------------------ */
 /* Detected canvases (nj_detect.c)                                     */
 /* ------------------------------------------------------------------ */
-/*
- * Turn the box a port detected a MIDlet painting into the screen size that box
- * most likely is, or refuse when it is not a screen anybody makes.  See
- * src/core/nj_detect.c for why a port wants this at all: a port that crops to
- * the raw box zooms a game into a strip of itself when the game only ever
- * touched part of its canvas.  Returns 1 and writes the box to use, centred on
- * the detected one, or 0 when the caller should keep watching.
- */
-int        nj_detect_snap(int bx, int by, int bw, int bh, int cw, int ch,
-                          int *ox, int *oy, int *ow, int *oh);
 void       nj_vm_stop_reason(nj_vm *vm, nj_s4 exit_code, const char *why);
 nj_status  nj_vm_monitor_wait(nj_vm *vm, nj_thread *t, nj_ref obj, nj_s8 timeout_ms);
 int        nj_vm_monitor_notify(nj_vm *vm, nj_ref obj, int all);

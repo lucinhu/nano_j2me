@@ -3,6 +3,7 @@
  * Native test subclasses count exact calls, throw, delegate to super and GC.
  * All observations use public calls; no Random field layout is assumed. */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
 #include <math.h>
 #include <stdint.h>

@@ -14,6 +14,7 @@
  * an object root) so that the restored copy can be found again after load.
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 #include "nj2me/nj_app.h"
 #include "nj2me/nj_vm.h"
 #include "nj_internal.h"

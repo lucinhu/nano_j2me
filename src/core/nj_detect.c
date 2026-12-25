@@ -32,6 +32,7 @@
  */
 
 #include "nj_internal.h"
+#include "nj2me/nj_detect.h"
 
 typedef struct {
     nj_u2 w;

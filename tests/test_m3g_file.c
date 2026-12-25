@@ -27,6 +27,7 @@
 #include <zlib.h>
 #include "nj_internal.h"
 #include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
 
 nj_status nj_m3g_late_init(nj_vm *vm);
 

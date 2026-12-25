@@ -14,6 +14,7 @@
  * Usage: test_detect
  */
 #include "nj2me/nj.h"
+#include "nj2me/nj_detect.h"
 
 #include <stdio.h>
 
