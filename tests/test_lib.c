@@ -830,6 +830,7 @@ static void test_write_chars(nj_vm *vm)
 #define MEDIA_MGR "javax/microedition/media/Manager"
 #define PLAYER    "javax/microedition/media/Player"
 #define VOLUME    "javax/microedition/media/control/VolumeControl"
+#define STOPTIME  "javax/microedition/media/control/StopTimeControl"
 
 /*
  * Both of these were advertised with the wrong shape: setLevel was declared
@@ -842,7 +843,7 @@ static void test_media(nj_vm *vm)
 {
     nj_value a[2];
     nj_value ret;
-    nj_ref player, ctl, ctl2, uri;
+    nj_ref player, ctl, ctl2, uri, stopt, controls;
 
     uri = nj_string_new(vm, "tone://");
     OK_MSG(uri != NULL, "a tone locator can be built");
@@ -951,6 +952,81 @@ static void test_media(nj_vm *vm)
                    "(Ljava/lang/String;)Ljavax/microedition/media/Control;",
                    a, &ret) == NJ_OK && ret.r != NULL,
            "and so does the fully qualified tone control name");
+
+    /*
+     * StopTimeControl is part of every Player, with Long.MAX_VALUE meaning
+     * "no stop time".  A stop time scheduled at or before the playback
+     * position stops the Player from the next state update.
+     */
+    a[0] = vref(nj_string_new(vm, "StopTimeControl"));
+    ret.bits = 0u;
+    stopt = NULL;
+    OK_MSG(nj_call(vm, player, PLAYER, "getControl",
+                   "(Ljava/lang/String;)Ljavax/microedition/media/Control;",
+                   a, &ret) == NJ_OK && ret.r != NULL,
+           "every Player offers a StopTimeControl");
+    if (ret.r != NULL) {
+        stopt = ret.r;
+        ret.j = 0;
+        OK(nj_call(vm, stopt, STOPTIME, "getStopTime", "()J", NULL, &ret)
+           == NJ_OK);
+        OK_MSG(ret.j == (nj_s8)0x7fffffffffffffffLL,
+               "StopTimeControl starts at RESET, got %lld", (long long)ret.j);
+
+        a[0] = vlong(5000);
+        OK(nj_call(vm, stopt, STOPTIME, "setStopTime", "(J)V", a, NULL)
+           == NJ_OK);
+        ret.j = 0;
+        OK(nj_call(vm, stopt, STOPTIME, "getStopTime", "()J", NULL, &ret)
+           == NJ_OK);
+        OK_MSG(ret.j == 5000, "setStopTime sticks, got %lld", (long long)ret.j);
+
+        a[0] = vlong(-1);
+        if (nj_call(vm, stopt, STOPTIME, "setStopTime", "(J)V", a, NULL)
+            == NJ_OK) {
+            g_fail++;
+            fprintf(stderr, "FAIL setStopTime(-1) was accepted\n");
+        } else {
+            g_pass++;
+            nj_clear_exception(vm);
+        }
+    }
+
+    ret.bits = 0u;
+    controls = NULL;
+    OK(nj_call(vm, player, PLAYER, "getControls",
+               "()[Ljavax/microedition/media/Control;", NULL, &ret) == NJ_OK);
+    controls = ret.r;
+    OK_MSG(controls != NULL && nj_array_length(controls) == 3u,
+           "a tone Player lists Tone, Volume, and StopTime controls");
+    if (controls != NULL) {
+        nj_u4 i, have_stop = 0u;
+        for (i = 0u; i < nj_array_length(controls); i++) {
+            nj_ref c = nj_array_get_ref(controls, i);
+            const char *cn = c ? nj_ref_class_name(c) : NULL;
+            if (cn && strstr(cn, "StopTimeControl")) {
+                have_stop++;
+            }
+        }
+        OK_MSG(have_stop == 1u, "and the StopTimeControl is in getControls()");
+    }
+
+    /* Reaching the stop time has to stop a playing Player. */
+    (void)nj_call(vm, player, PLAYER, "realize", "()V", NULL, NULL);
+    (void)nj_call(vm, player, PLAYER, "prefetch", "()V", NULL, NULL);
+    if (stopt != NULL &&
+        nj_call(vm, player, PLAYER, "start", "()V", NULL, NULL) == NJ_OK) {
+        a[0] = vlong(0);
+        OK(nj_call(vm, stopt, STOPTIME, "setStopTime", "(J)V", a, NULL)
+           == NJ_OK);
+        a[0] = vlong(1000);
+        ret.bits = 0u;
+        (void)nj_call(vm, player, PLAYER, "setMediaTime", "(J)J", a, &ret);
+        OK_MSG(nj_call_int(vm, player, PLAYER, "getState", "()I", NULL) == 300,
+               "setStopTime stops the Player once media time passes it");
+    } else {
+        nj_clear_exception(vm);
+    }
     clean(vm, "Controllable");
     clean(vm, "media controls");
 }
@@ -3612,22 +3688,24 @@ static void test_video_control_mp4v(nj_vm *vm)
         OK_MSG(nonzero != 0u, "the snapshot is not a black frame");
     }
 
-    /* getControls() lists VolumeControl and VideoControl for a movie. */
+    /* getControls() lists VolumeControl, VideoControl and StopTimeControl. */
     ret.bits = 0u;
     st = nj_call(vm, player, PLAYER, "getControls",
                  "()[Ljavax/microedition/media/Control;", NULL, &ret);
-    OK_MSG(st == NJ_OK && ret.r != 0 && nj_array_length(ret.r) == 2u,
-           "a video Player reports two controls");
+    OK_MSG(st == NJ_OK && ret.r != 0 && nj_array_length(ret.r) == 3u,
+           "a video Player reports three controls");
     if (st == NJ_OK && ret.r != 0) {
-        nj_u4 i, have_video = 0u;
+        nj_u4 i, have_video = 0u, have_stop = 0u;
 
         for (i = 0u; i < nj_array_length(ret.r); i++) {
             nj_ref c = nj_array_get_ref(ret.r, i);
             const char *cn = c ? nj_ref_class_name(c) : NULL;
 
             if (cn && strstr(cn, "VideoControl")) { have_video++; }
+            if (cn && strstr(cn, "StopTimeControl")) { have_stop++; }
         }
         OK_MSG(have_video == 1u, "one of them is the VideoControl");
+        OK_MSG(have_stop == 1u, "and one is the StopTimeControl");
     }
 
     /* A stopped Player must not keep consuming samples. */

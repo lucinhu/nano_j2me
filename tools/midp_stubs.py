@@ -877,6 +877,12 @@ CLASSES = {
         "methods": ["int setLevel(int)", "int getLevel()",
                     "void setMute(boolean)", "boolean isMuted()"],
     },
+    "javax/microedition/media/control/StopTimeControl": {
+        "interface": True,
+        "extends": "javax.microedition.media.Control",
+        "constants": {"RESET": "long:0x7fffffffffffffffL"},
+        "methods": ["long getStopTime()", "void setStopTime(long)"],
+    },
     # VideoControl: the runtime renders into the MIDlet's own Canvas
     # (USE_DIRECT_VIDEO); USE_GUI_PRIMITIVE is refused because there is no
     # host GUI toolkit to hand back a component.  The stub carries the
@@ -2025,6 +2031,7 @@ CLASSES = {
             "public static com.vodafone.v10.sound.SoundPlayer getPlayer()",
             "public com.vodafone.v10.sound.SoundTrack getTrack()",
             "public com.vodafone.v10.sound.SoundTrack getTrack(int)",
+            "public void disposeTrack(com.vodafone.v10.sound.SoundTrack)",
         ],
     },
     "com/vodafone/v10/sound/SoundTrack": {
@@ -2079,7 +2086,8 @@ CLASSES = {
         "methods": ["void ring()", "void hungup()"],
     },
     "com/mot/iden/multimedia/Vibrator": {
-        "methods": ["public static void vibrateFor(int)"],
+        "methods": ["public static void vibrateFor(int)",
+                    "public static void vibratorOff()"],
     },
     "com/samsung/util/AudioClip": {
         "constants": {"TYPE_MMF": "1", "TYPE_MP3": "2", "TYPE_MIDI": "3"},
@@ -2497,6 +2505,11 @@ def emit(path, name, spec, out_root):
             # and does not compile - while the same code against the real API
             # compiles.  The stub has to hold the same type the spec does.
             lines.append("    public static final byte %s = %s;\n"
+                         % (cname, cval[5:]))
+        elif cval.startswith("long:"):
+            # Long constants (StopTimeControl.RESET) must carry the same type
+            # as the real API, because javac folds them into the caller.
+            lines.append("    public static final long %s = %s;\n"
                          % (cname, cval[5:]))
         else:
             lines.append("    public static final int %s = %s;\n" % (cname, cval))

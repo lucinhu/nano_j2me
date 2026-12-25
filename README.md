@@ -371,7 +371,7 @@ that way:
 | CLDC 1.1 VM: class-file parser/linker, interpreter, arena heap + mark & sweep GC, green threads and monitors, exceptions | complete |
 | `java.lang`, `java.util`, `java.io`, RMS, JSR 75 `FileConnection` | complete |
 | MIDP 2.0 LCDUI and `lcdui.game` (Canvas, GameCanvas, TextBox, forms, lists, alerts, sprites, tiled layers) | complete |
-| JSR 135 media: tones, MIDI, WAV, AMR-NB, MP3, H.263 and MPEG-4 Part 2 video players | complete |
+| JSR 135 media: tones, MIDI, WAV, AMR-NB, MP3, H.263 and MPEG-4 Part 2 video players | complete; every Player also answers `StopTimeControl` (`setStopTime`, `RESET`) |
 | JSR 184 M3G: scene graph, `.m3g` parser, animation, skinned meshes, camera/light/fog, software rasterizer | complete |
 | Mascot Capsule Micro3D v3: figures, command lists, affine/parallel/perspective projections | complete |
 | Networking: `http(s)://` and `socket://` via portable port hooks; Bluetooth discovery and JSR 256 sensors | complete where a port supplies the radio |

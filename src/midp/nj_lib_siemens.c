@@ -3751,6 +3751,15 @@ NJFN(siemens_vod_player_get_track)
     ret->r = o;
     return NJ_OK;
 }
+NJFN(siemens_vod_player_dispose_track)
+{
+    /* Our SoundTrack is a plain value holder, so there is no native media
+     * handle to release.  Accepting the call keeps games that explicitly
+     * dispose their tracks running. */
+    (void)args;
+    (void)ret;
+    return NJ_OK;
+}
 NJFN(siemens_vod_track_init) { (void)args; return NJ_OK; }
 NJFN(siemens_vod_track_play_default)
 {
@@ -3856,6 +3865,12 @@ NJFN(siemens_vod_dc_set_active)
     }
 }
 NJFN(siemens_mot_vibrate)
+{
+    (void)args;
+    (void)ret;
+    return NJ_OK;
+}
+NJFN(siemens_mot_vibrator_off)
 {
     (void)args;
     (void)ret;
@@ -4412,7 +4427,9 @@ static const nj_builtin_method svodspl_methods[] = {
       NJ_ACC_PUBLIC | NJ_ACC_STATIC),
     M("getTrack", "()Lcom/vodafone/v10/sound/SoundTrack;", NJ_ACC_PUBLIC),
     M("getTrack",
-      "(I)Lcom/vodafone/v10/sound/SoundTrack;", NJ_ACC_PUBLIC)
+      "(I)Lcom/vodafone/v10/sound/SoundTrack;", NJ_ACC_PUBLIC),
+    M("disposeTrack",
+      "(Lcom/vodafone/v10/sound/SoundTrack;)V", NJ_ACC_PUBLIC)
 };
 
 static const nj_builtin_field svodtrk_fields[] = {
@@ -4488,7 +4505,8 @@ static const nj_builtin_method svodtl_methods[] = {
 };
 
 static const nj_builtin_method smotvib_methods[] = {
-    M("vibrateFor", "(I)V", NJ_ACC_PUBLIC | NJ_ACC_STATIC)
+    M("vibrateFor", "(I)V", NJ_ACC_PUBLIC | NJ_ACC_STATIC),
+    M("vibratorOff", "()V", NJ_ACC_PUBLIC | NJ_ACC_STATIC)
 };
 
 static const nj_builtin_method ssamaud_methods[] = {
@@ -4918,6 +4936,8 @@ const nj_native_entry nj_lib_siemens_table[] = {
       "()Lcom/vodafone/v10/sound/SoundTrack;", siemens_vod_player_get_track },
     { NJ_C_SIVODSPL, "getTrack",
       "(I)Lcom/vodafone/v10/sound/SoundTrack;", siemens_vod_player_get_track },
+    { NJ_C_SIVODSPL, "disposeTrack",
+      "(Lcom/vodafone/v10/sound/SoundTrack;)V", siemens_vod_player_dispose_track },
     { NJ_C_SIVODTRK, "<init>", "()V", siemens_vod_track_init },
     { NJ_C_SIVODTRK, "<init>", "(I)V", siemens_vod_track_init },
     { NJ_C_SIVODTRK, "getSound", "()Lcom/vodafone/v10/sound/Sound;",
@@ -4949,6 +4969,7 @@ const nj_native_entry nj_lib_siemens_table[] = {
     { NJ_C_SIVODDC, "setDeviceActive", "(IZ)Z", siemens_vod_dc_set_active },
     { NJ_C_SIVODDC, "setKeyRepeatState", "(IZ)Z", siemens_vod_dc_false },
     { NJ_C_SIMOTVIB, "vibrateFor", "(I)V", siemens_mot_vibrate },
+    { NJ_C_SIMOTVIB, "vibratorOff", "()V", siemens_mot_vibrator_off },
     { NJ_C_SISAMAUD, "<init>", "(ILjava/lang/String;)V",
       siemens_samsung_aud_init },
     { NJ_C_SISAMAUD, "<init>", "(I[BII)V", siemens_samsung_aud_init },

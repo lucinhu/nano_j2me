@@ -186,6 +186,7 @@ public class SiemensDemo extends Canvas implements Runnable {
         new Sound();
         Sound.playTone(440, 5);
         com.mot.iden.multimedia.Vibrator.vibrateFor(5);
+        com.mot.iden.multimedia.Vibrator.vibratorOff();
 
         // Melody and MelodyComposer.
         MelodyComposer mc = new MelodyComposer();
@@ -367,6 +368,7 @@ public class SiemensDemo extends Canvas implements Runnable {
         expect(st.getState() == 0, "SoundTrack stop state");
         st.removeSound();
         expect(st.getSound() == null, "SoundTrack.removeSound");
+        sp.disposeTrack(st);
 
         // Samsung AudioClip helpers.
         AudioClip clip = new AudioClip(AudioClip.TYPE_MIDI,
@@ -406,6 +408,17 @@ public class SiemensDemo extends Canvas implements Runnable {
                 "Control is VolumeControl");
         expect(((com.siemens.mp.media.control.VolumeControl) mctl) == mctl,
                 "Control is Siemens VolumeControl");
+        javax.microedition.media.control.StopTimeControl stc =
+                (javax.microedition.media.control.StopTimeControl)
+                        mp.getControl("StopTimeControl");
+        expect(stc != null, "StopTimeControl getControl");
+        expect(stc.getStopTime() ==
+                javax.microedition.media.control.StopTimeControl.RESET,
+                "StopTimeControl.RESET default");
+        stc.setStopTime(12345L);
+        expect(stc.getStopTime() == 12345L, "StopTimeControl setStopTime");
+        stc.setStopTime(
+                javax.microedition.media.control.StopTimeControl.RESET);
         mp.close();
 
         // Vodafone device control and listener interfaces.

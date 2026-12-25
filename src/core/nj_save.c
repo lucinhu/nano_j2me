@@ -421,6 +421,10 @@ static int legacy_method_prefix(const nj_class *c, nj_u2 saved)
         return strcmp(c->name, "javax/microedition/io/file/FileConnection") == 0;
     if (saved == 15 && c->method_count == 16)
         return strcmp(c->name, "javax/microedition/lcdui/Image") == 0;
+    if (saved == 3 && c->method_count == 4)
+        return strcmp(c->name, "com/vodafone/v10/sound/SoundPlayer") == 0;
+    if (saved == 1 && c->method_count == 2)
+        return strcmp(c->name, "com/mot/iden/multimedia/Vibrator") == 0;
     return saved == 5 && c->method_count == 8 &&
            strcmp(c->name, "javax/microedition/sensor/MeasurementRange") == 0;
 }

@@ -29,6 +29,28 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-25 StopTimeControl and vendor tail
+
+- **VERIFIED** `StopTimeControl` on every Player: `test_lib` (1865 passed,
+  0 failed) covers default `RESET`, set/reset, negative rejection, membership
+  in `getControls()`, and the stop transition when media time passes the stop
+  time; `test_video_control_mp4v` now expects Volume, Video and StopTime.
+  `test_save` reports 2669 checks with 0 failures. The Player field
+  `pStopTime` is appended after the existing fields; old snapshots that store
+  a live Player are refused (no field-prefix migration exists).
+- **VERIFIED** `SoundPlayer.disposeTrack` and
+  `com.mot.iden.multimedia.Vibrator.vibratorOff` through the regenerated
+  Siemens fixture (`tools/check_siemens.sh` PASS); old method-prefix
+  snapshots are accepted through `legacy_method_prefix()` in
+  `src/core/nj_save.c`.
+- **VERIFIED** `tools/api_audit.py` resolves all 982 reference members;
+  full `ctest --test-dir build --output-on-failure -j4` passes **235/235**.
+  The post-fix coverage pass over the 1432 extra2 JARs leaves only the nine
+  Vodafone J3D classes used by `3DBoxing.jar`; the known corpus leaves the
+  three M2G SVG classes in 119.jar. `JWhizTrial.jar` is a Swing/Java SE
+  program and its Java SE member references were excluded as false positives.
+  Details: [the stop-time note](notes/2026-12-25-stop-time-and-vendor-tail.md).
+
 ## 2026-12-25 Vendor APIs, engine gaps and the 808-title audit
 
 - **VERIFIED** full `ctest --test-dir build --output-on-failure -j4` passes

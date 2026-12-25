@@ -346,7 +346,7 @@ GLES2 二维后端及 M3G/Micro3D fragment 路径（`NJ_BUILD_GLES2_ACCEL=ON`，
 | CLDC 1.1 VM：类文件解析与链接、解释器、arena 堆 + 标记清除 GC、绿色线程与监视器、异常 | 完成 |
 | `java.lang`、`java.util`、`java.io`、RMS、JSR 75 `FileConnection` | 完成 |
 | MIDP 2.0 LCDUI 与 `lcdui.game`（Canvas、GameCanvas、TextBox、表单、列表、Alert、精灵与瓦片层） | 完成 |
-| JSR 135 媒体：音调、MIDI、WAV、AMR-NB、MP3、H.263 和 MPEG-4 Part 2 视频播放器 | 完成 |
+| JSR 135 媒体：音调、MIDI、WAV、AMR-NB、MP3、H.263 和 MPEG-4 Part 2 视频播放器 | 完成；每个 Player 也支持 `StopTimeControl`（`setStopTime`、`RESET`） |
 | JSR 184 M3G：场景图、`.m3g` 解析、动画、蒙皮网格、相机、光照与雾、软件光栅器 | 完成 |
 | Mascot Capsule Micro3D v3：figures、命令列表、仿射/平行/透视投影 | 完成 |
 | 网络：通过移植层钩子提供 `http(s)://` 与 `socket://`；蓝牙发现和 JSR 256 传感器 | 移植层提供无线能力时可用 |
