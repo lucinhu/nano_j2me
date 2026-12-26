@@ -1,4 +1,4 @@
-nano_j2me 0.6.3 - Linux x86_64
+nano_j2me 0.6.4 - Linux x86_64
 
 Run ./nj2me to open the game library, or:
   ./nj2me --port sdl2 samples/keysdemo.jar
@@ -16,7 +16,7 @@ provided by the operating system. The glibc symbol baseline was checked
 statically (the highest required GLIBC symbol version is 2.17); the executable
 was not tested on every older distribution.
 
-The libretro core is shipped separately in nj2me-0.6.3-libretro-cores.zip.
+The libretro core is shipped separately in nj2me-0.6.4-libretro-cores.zip.
 Arch Linux users can install the packaged build from the AUR as nano-j2me.
 
 The five sample MIDlets (samples/*.jar) are project-authored demos. Commercial
@@ -28,5 +28,5 @@ the game and load its own save. Game JARs, world files and RMS are preserved.
 Native network handles are not restored by snapshots.
 
 Release details and source:
-https://github.com/lucinhu/nano_j2me/releases/tag/v0.6.3
+https://github.com/lucinhu/nano_j2me/releases/tag/v0.6.4
 https://github.com/lucinhu/nano_j2me
