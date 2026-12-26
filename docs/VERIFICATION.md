@@ -29,6 +29,22 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-26 M3G RGB565 flat repeat-texture spans
+
+- **VERIFIED** a new RGB565 flat-texture repeat span loop preserves output
+  and lowers Doom3 user CPU: five alternating 3000-frame runs measured a
+  median of 3.334 s to 3.172 s (-4.9 %) and a minimum of 3.328 s to 3.153 s
+  (-5.3 %).  Deterministic 30-frame PPM dumps (frames 5, 10, 15, 20, 25, 30)
+  are SHA-256 identical before and after.
+- **VERIFIED** `tests/test_m3g_targets.c` now covers repeat wrapping on both
+  axes, MODULATE blending, alpha writes, depth test/write and depth rejection
+  against the ARGB reference, reporting **2,458,626** checks.
+- **VERIFIED** `ctest --test-dir build -j 4`: **237/237 passed**.  A separate
+  Release build with `-DNJ_M3G_FAST_PATHS=0` passes `test_m3g`,
+  `test_m3g_targets`, `test_m3g_triangles` and `test_save` (4/4).  Evidence:
+  `.local-tools/debug-runs/m3g-flat565-20261226/`.  Details:
+  [the flat RGB565 note](notes/2026-12-26-m3g-flat565-repeat.md).
+
 ## 2026-12-26 M3G RGB565 Gouraud spans and background images
 
 - **VERIFIED** a new RGB565 Gouraud nearest-RGBA MODULATE span loop and a

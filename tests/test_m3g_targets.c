@@ -682,6 +682,67 @@ static void cases(int format)
         compare(&t, &r);
         CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
     }
+    /* Flat RGB565 MODULATE with both axes repeating and depth test/write
+     * enabled has its own fast loop. One texture column is opaque and the
+     * other translucent so the branch also covers alpha blending. */
+    if (format == NJ_PIXFMT_RGB565) {
+        target *both[2] = {&t, &r};
+        int i;
+        for (i = 0; i < 2; i++) {
+            target *c = both[i];
+            nj_value a[2];
+            fill(c, background);
+            geometry(c, -4, 3);
+            texture(c, 0xffc15329u, 0x75c15329u);
+            integer(c, c->vb, C("VertexBuffer"), "setDefaultColor", "(I)V", 0xff7f9bcd);
+            integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", 227);
+            integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", 64);
+            integer(c, c->cm, C("CompositingMode"), "setAlphaWriteEnable", "(Z)V", 1);
+            integer(c, c->cm, C("CompositingMode"), "setDepthTestEnable", "(Z)V", 1);
+            integer(c, c->cm, C("CompositingMode"), "setDepthWriteEnable", "(Z)V", 1);
+            a[0].i = 241;
+            a[1].i = 241;
+            call(c, c->tex, C("Texture2D"), "setWrapping", "(II)V", a);
+            a[0].f = 0.f;
+            call(c, c->cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", a);
+            clear(c);
+            render(c);
+        }
+        compare(&t, &r);
+        CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
+        /* A farther opaque quad must be depth-rejected wherever the front
+         * triangle wrote depth, without changing its colour or depth. */
+        {
+            nj_u1 *colour = malloc((size_t)t.surface.stride * H);
+            nj_s4 *zdepth = malloc((size_t)W * H * sizeof(*zdepth));
+            int y, x, kept = 0;
+            CHECK(colour && zdepth);
+            memcpy(colour, t.surface.pixels, (size_t)t.surface.stride * H);
+            memcpy(zdepth, depth(&t), (size_t)W * H * sizeof(*zdepth));
+            for (i = 0; i < 2; i++) {
+                target *c = both[i];
+                texture(c, 0xff00ff00u, 0xffff0000u);
+                geometry(c, -6, 4);
+                render(c);
+            }
+            for (y = 0; y < H; y++)
+                for (x = 0; x < W; x++) {
+                    const nj_s4 *z = depth(&t);
+                    if (zdepth[y * W + x] == 0) continue;
+                    CHECK(z[y * W + x] == zdepth[y * W + x]);
+                    CHECK(memcmp((nj_u1 *)t.surface.pixels + y * t.surface.stride +
+                                     x * t.surface.bpp,
+                                 colour + y * t.surface.stride + x * t.surface.bpp,
+                                 (size_t)t.surface.bpp) == 0);
+                    ++kept;
+                }
+            CHECK(kept > 0);
+            free(colour);
+            free(zdepth);
+        }
+        compare(&t, &r);
+        CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
+    }
     {
         target *both[2] = {&t, &r};
         int i;

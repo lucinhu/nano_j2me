@@ -4598,3 +4598,37 @@ Evidence is in `.local-tools/debug-runs/m3g-rgb565-20261226/`
 (`bench-ab.txt`, `frame-sha256.txt`, `ctest.log`, `ctest-nofast.log`,
 `gprof-before.txt`, `gprof-after.txt`).  Details:
 [the RGB565 Gouraud note](notes/2026-12-26-m3g-rgb565-gouraud.md).
+
+## M3G RGB565 flat repeat-texture spans (2026-12-26)
+
+The previous RGB565 pass left `sw_span_flat_tex565` at 3.17 s / 25.92 % of
+the 12000-frame Doom3 profile.  Its dedicated loop only covered clamped
+texture coordinates.  A temporary 1000-frame counter recorded 4,595,798 flat
+RGB565 spans with repeating coordinates on both axes, MODULATE (`texfunc`
+227), alpha blending, depth test/write and a flat alpha of 255 falling
+through to the generic inner loop (mask `0x7f59`).  The new
+`sw_span_flat_tex565_repeat` loop specializes exactly that state.
+
+Five alternating 3000-frame runs on CPU 5, measuring user CPU with the shell
+`time` builtin:
+
+| run | before | after |
+| --- | ---: | ---: |
+| 1 | 3.328 s | 3.193 s |
+| 2 | 3.334 s | 3.196 s |
+| 3 | 3.344 s | 3.172 s |
+| 4 | 3.351 s | 3.153 s |
+| 5 | 3.334 s | 3.162 s |
+| median | 3.334 s | 3.172 s |
+| minimum | 3.328 s | 3.153 s |
+
+The median improves 4.9 % and the minimum 5.3 %.  Deterministic 30-frame
+dumps (`--deterministic --dump-frames`, every 5 frames) from before and after
+the change are SHA-256 identical for all six PPMs.
+`ctest --test-dir build -j 4` passes **237/237**;
+`tests/test_m3g_targets` reports 2,458,626 checks.  A separate Release build
+with `-DNJ_M3G_FAST_PATHS=0` passes `test_m3g`, `test_m3g_targets`,
+`test_m3g_triangles` and `test_save` (4/4).
+
+Evidence is in `.local-tools/debug-runs/m3g-flat565-20261226/`.  Details:
+[the flat RGB565 note](notes/2026-12-26-m3g-flat565-repeat.md).

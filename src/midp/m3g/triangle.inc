@@ -416,6 +416,12 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         if ((sw->tex_w & (sw->tex_w - 1)) == 0 &&
             (sw->tex_h & (sw->tex_h - 1)) == 0)
             shade = sw_span_repeat565_pow2;
+    } else if (flat_tex565 && dtest && dwrite && sw->awrite &&
+             sw->wrap_s != 240 && sw->wrap_t != 240 &&
+             sw->texfunc == 227 && sw->tex_bpp == 4 && !sw->fog &&
+             sw->blend == 64 && sw->athresh == 0 &&
+             (flat >> 24) == 255u) {
+        shade = sw_span_flat_tex565_repeat;
     } else if (flat_tex565) shade = sw_span_flat_tex565;
     else if (flat_texargb) shade = sw_span_flat_texargb;
     else if (gouraud_texargb) shade = sw_span_gouraud_texargb;

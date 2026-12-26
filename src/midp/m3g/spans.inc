@@ -432,6 +432,74 @@ static nj_u4 sw_span_flat_tex565(const m3g_span *p)
 
     return drawn;
 }
+
+/* Flat-colour RGB565 MODULATE with repeating textures, depth test and
+ * depth write.  The repeating coordinates keep the two divisions the
+ * general flat loop uses for exact tile edges; removing the per-pixel
+ * format, blend and wrap dispatch is what this loop buys. */
+static nj_u4 sw_span_flat_tex565_repeat(const m3g_span *p)
+{
+    int px;
+    nj_u4 drawn = 0u;
+    const m3g_sw *sw = p->sw;
+    int depth_constant = p->depth_constant;
+    int st_outer = p->st_outer;
+    int xl = p->xl, xr = p->xr;
+    nj_u4 flat = p->flat;
+    nj_s4 constant_key = p->constant_key;
+    nj_s4 *z = p->z;
+    nj_size o = p->o;
+    nj_u1 *drow = p->drow;
+    float pg = p->pg, ph = p->ph, pk = p->pk;
+    float dxg = p->dxg, dxh = p->dxh, dxk = p->dxk;
+    m3g_z zi = p->zi;
+    const nj_u1 *tex = sw->tex;
+    const int texw = sw->tex_w, texh = sw->tex_h;
+    const nj_u4 fr = (flat >> 16) & 0xFFu;
+    const nj_u4 fg = (flat >> 8) & 0xFFu;
+    const nj_u4 fb = flat & 0xFFu;
+
+    for (px = xl; px <= xr;
+         px++, o++, drow += 2, pg += dxg, ph += dxh, pk += dxk) {
+        nj_s4 key = depth_constant ? constant_key : m3g_z_next(&zi, px - xl);
+        const nj_u1 *tp;
+        nj_u4 tr, tg, tb, ta;
+        int u, v;
+
+        if (key <= 0) {
+            continue;
+        }
+        if (key < z[o]) {
+            continue;
+        }
+        if (st_outer) {
+            u = sw_repeat_coord(ph / pg, texw);
+            v = sw_repeat_coord(pk / pg, texh);
+        } else {
+            float cp = 1.0f / pg;
+            u = sw_repeat_coord(ph * cp, texw);
+            v = sw_repeat_coord(pk * cp, texh);
+        }
+        tp = tex + ((nj_size)v * (nj_size)texw + (nj_size)u) * 4u;
+        ta = (nj_u4)tp[3];
+        tr = sw_div255((nj_u4)tp[0] * fr);
+        tg = sw_div255((nj_u4)tp[1] * fg);
+        tb = sw_div255((nj_u4)tp[2] * fb);
+        z[o] = key;
+        if (ta < 255u) {
+            nj_u4 c = (ta << 24) | (tr << 16) | (tg << 8) | tb;
+            c = sw_blend_alpha_argb(
+                c, m3g_pixel_read(drow, NJ_PIXFMT_RGB565));
+            m3g_pixel_write(drow, NJ_PIXFMT_RGB565, c);
+        } else {
+            nj_u2 v2 =
+                (nj_u2)(((tr >> 3) << 11) | ((tg >> 2) << 5) | (tb >> 3));
+            memcpy(drow, &v2, sizeof(v2));
+        }
+        drawn = 1u;
+    }
+    return drawn;
+}
 #endif
 
 #if NJ_M3G_FAST_PATHS
