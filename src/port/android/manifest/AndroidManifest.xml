@@ -16,14 +16,15 @@
 
          The Bluetooth pair below is for javax.bluetooth (JSR 82).  Android 12
          split the old pair into three runtime permissions, so a device running
-         12 or newer needs BLUETOOTH_SCAN and BLUETOOTH_CONNECT granted at run
-         time (BLUETOOTH_ADVERTISE only for setDiscoverable's dialog).  Nothing
-         here is requested by the app: a MIDlet that never asks for a device
-         never triggers a prompt, and one that does gets the same
-         BluetoothStateException a radio-less handset gives.  For a device with
-         a radio, grant them once with
+         12 or newer needs BLUETOOTH_SCAN, BLUETOOTH_CONNECT and
+         BLUETOOTH_ADVERTISE granted at run time.  The app asks for the Nearby
+         devices group the first time a MIDlet actually uses JSR 82; a MIDlet
+         that never asks for a device never triggers a prompt.  A refusal
+         leaves JSR 82 reporting no usable radio (BluetoothStateException), the
+         same answer a radio-less handset gets.  The permissions can also be
+         pre-granted for automation with
          `adb shell pm grant com.lucinhu.nj2me android.permission.BLUETOOTH_CONNECT`
-         (same for BLUETOOTH_SCAN). -->
+         (same for BLUETOOTH_SCAN and BLUETOOTH_ADVERTISE). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
 

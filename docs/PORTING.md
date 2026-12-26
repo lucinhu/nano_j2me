@@ -1135,13 +1135,22 @@ worker thread with a join timeout, because the platform's own connect has none.
 call ends up in `waitSocketSignal`), and one thread per server is cheaper than
 one per poll. The manifest declares `BLUETOOTH`/`BLUETOOTH_ADMIN` (up to API 30)
 plus `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT`/`BLUETOOTH_ADVERTISE`. The three
-modern ones are runtime permissions: this app never raises the prompt itself, so
-on a device running Android 12 or newer grant them once with
+modern ones are runtime permissions. On Android 12 or newer the app asks for
+all three (they share the system's Nearby devices permission group) the first
+time a MIDlet actually uses JSR 82: the request is made on the game's Activity,
+the VM thread waits up to a minute for the answer, and permission state is
+re-read with `checkSelfPermission()` rather than taken from the callback.
+Granting runs the earlier Bluetooth setup and continues the MIDlet call;
+refusing, cancelling, destroying the Activity or the timeout leaves
+`LocalDevice.getLocalDevice()` raising `BluetoothStateException`, the same
+answer a radio-less handset gives, and the game keeps playing. A MIDlet that
+never touches `javax.bluetooth` never sees a prompt, and an app that already
+holds the grants is never asked again. For automation the permissions can
+still be pre-granted with
 `adb shell pm grant com.lucinhu.nj2me android.permission.BLUETOOTH_CONNECT`
-(and `...BLUETOOTH_SCAN`, and `...BLUETOOTH_ADVERTISE` if the MIDlet calls
-`setDiscoverable()`). Until then `LocalDevice.getLocalDevice()` raises
-`BluetoothStateException`, which is the correct answer from a program's point of
-view: no radio is available, keep playing.
+(same for `BLUETOOTH_SCAN` and `BLUETOOTH_ADVERTISE`). The design and the
+emulator walk are recorded in
+[the Bluetooth runtime-permission note](notes/2026-12-27-android-bluetooth-runtime-permission.md).
 
 An Android emulator HAS a virtual adapter, so there the walk goes further: the
 address and name come back, `setDiscoverable()` works once `BLUETOOTH_ADVERTISE`

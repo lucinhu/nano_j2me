@@ -472,7 +472,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
         /* Bluetooth discovery, for javax.bluetooth.  The emulator has no
          * adapter, so this one mostly answers "no radio" - which is exactly
          * the answer the runtime turns into BluetoothStateException. */
-        PlatformBluetooth.init(getApplicationContext());
+        PlatformBluetooth.init(getApplicationContext(), this);
         /* The Material 3 palette, before the first view is built: the dialogs
          * this screen opens are the framework's, and they have to agree with
          * the colours the library used. */
@@ -806,6 +806,12 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
     protected void onDestroy() {
         finishing = true;
         hideIme();
+        /*
+         * If the VM is waiting for the Nearby devices permission prompt, no
+         * callback can arrive for an Activity that is going away; detaching
+         * wakes that wait so teardown can finish.
+         */
+        PlatformBluetooth.detach(this);
         if (textActivity.get() == this) { textActivity = new WeakReference<>(null); }
         /* The VM is gone by now, but a Player it left started is not: the shell
          * closes every MediaPlayer it opened, or the music outlives the game. */
@@ -820,6 +826,15 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Pa
             }
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+                                           String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        PlatformBluetooth.onRequestPermissionsResult(
+                this, requestCode, permissions, grantResults);
     }
 
     @Override

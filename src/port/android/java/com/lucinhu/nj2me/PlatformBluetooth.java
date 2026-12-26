@@ -27,10 +27,12 @@
  * hooks, and a bridge that cannot keep a peer on the other end of a JNI
  * handle has no business handing one over.  The urls services() produces are
  * complete and valid, but this class never dials them.  Nor does it wait for
- * anything: setDiscoverable() reports the mode it asked for, not the mode the
- * device ended up in - on Android that answer needs the user to accept a
- * system dialog, and JSR 82's setDiscoverable() has no completion event to
- * hang that on.
+ * anything the radio later reports: setDiscoverable() reports the mode it
+ * asked for, not the mode the device ended up in - on Android that answer
+ * needs the user to accept a system dialog, and JSR 82's setDiscoverable()
+ * has no completion event to hang that on.  The one wait here is the Android
+ * 12 runtime-permission prompt, because a MIDlet cannot do anything with the
+ * radio until the user has answered it.
  *
  * WHY IT NEVER THROWS
  * -------------------
@@ -41,9 +43,10 @@
  * which the runtime reads as "no such device" - exactly what a phone that
  * cannot use its radio should say.
  *
- * The application context is kept, never the Activity: this class holds it in
- * a static field, and a static field holding an Activity pins that Activity,
- * and its whole view tree, for the life of the process.
+ * The application context is kept strongly, the Activity only weakly.  A
+ * static field holding an Activity would pin it (and its whole view tree) for
+ * the life of the process; the weak reference is used only to put the
+ * runtime-permission prompt on the screen of the game that is running now.
  *
  * Threading: the receiver runs on the main thread while a MIDlet reads from
  * the VM thread, so the maps are guarded by one lock.  No Bluetooth call is
@@ -53,6 +56,7 @@
  */
 package com.lucinhu.nj2me;
 
+import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
@@ -65,12 +69,15 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelUuid;
 import android.util.Log;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -175,6 +182,35 @@ final class PlatformBluetooth {
      * which would double every discovered device in the log and in DEVICES. */
     private static boolean receiverRegistered;
 
+    /*
+     * Android 12 and later put Bluetooth behind runtime permissions.  The VM
+     * runs on a worker thread with no window of its own, so the only place
+     * the system prompt can appear is the Activity that started it.  Keep
+     * that reference weak (see the class comment) and remember the prompt
+     * state separately from LOCK: a thread waiting for the user's answer must
+     * not block the broadcast receiver that keeps DEVICES live.
+     */
+    private static final Object PERMISSION_LOCK = new Object();
+    private static final int PERMISSION_REQUEST = 0x4E42;
+    private static final long PERMISSION_TIMEOUT_MS = 60000L;
+    private static final String[] NEARBY_PERMISSIONS = {
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_ADVERTISE"
+    };
+    private static final Set<String> PERMISSIONS_ASKED = new HashSet<String>();
+    private static WeakReference<Activity> activityRef =
+            new WeakReference<Activity>(null);
+    private static boolean permissionPending;
+    private static String[] permissionInFlight;
+
+    /*
+     * getBondedDevices() raises SecurityException until BLUETOOTH_CONNECT is
+     * granted on Android 12+.  init() therefore seeds nothing on such a phone;
+     * the first permission grant retries it from available().
+     */
+    private static volatile boolean bondedSeeded;
+
     private PlatformBluetooth() {
     }
 
@@ -185,8 +221,15 @@ final class PlatformBluetooth {
      * the process.
      */
     static void init(Context ctx) {
+        init(ctx, null);
+    }
+
+    static void init(Context ctx, Activity activity) {
         if (ctx == null) {
             return;
+        }
+        if (activity != null) {
+            attach(activity);
         }
         try {
             Context app = ctx.getApplicationContext();
@@ -205,11 +248,68 @@ final class PlatformBluetooth {
              * spending twelve seconds of inquiry first, and they still take
              * part in the one-entry-per-address rule.
              */
-            seedBonded();
+            bondedSeeded = false;
+            /*
+             * Android 12 and later refuse getBondedDevices() until the
+             * Nearby devices permission is granted.  Do not attempt it here,
+             * before any MIDlet has asked for Bluetooth: the reminder is
+             * useful, and available() will seed the list once the permission
+             * granted through the runtime request has landed.
+             */
+            if (Build.VERSION.SDK_INT < 31
+                    || granted("android.permission.BLUETOOTH_CONNECT")) {
+                seedBonded();
+            }
         } catch (Throwable t) {
             adapter = null;
             logOnce("init:" + t.getClass().getName(),
                     "the platform has no Bluetooth adapter (" + t + ")");
+        }
+    }
+
+    /*
+     * Remember the Activity that can show the system prompt.  A new game is a
+     * new Activity, so permissions the previous game declined may be asked
+     * again for the new one; the OS still remembers a permanent denial and
+     * answers the request immediately.
+     */
+    static void attach(Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        synchronized (PERMISSION_LOCK) {
+            Activity old = activityRef.get();
+            if (old != activity) {
+                PERMISSIONS_ASKED.clear();
+                if (permissionPending) {
+                    permissionPending = false;
+                    permissionInFlight = null;
+                    PERMISSION_LOCK.notifyAll();
+                }
+            }
+            activityRef = new WeakReference<Activity>(activity);
+        }
+    }
+
+    /*
+     * Called from GameActivity.onDestroy().  No callback will arrive for an
+     * Activity that is gone, so release anyone waiting on the prompt as well
+     * as the weak reference itself.
+     */
+    static void detach(Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        synchronized (PERMISSION_LOCK) {
+            if (activityRef.get() != activity) {
+                return;
+            }
+            activityRef = new WeakReference<Activity>(null);
+            if (permissionPending) {
+                permissionPending = false;
+                permissionInFlight = null;
+                PERMISSION_LOCK.notifyAll();
+            }
         }
     }
 
@@ -218,9 +318,11 @@ final class PlatformBluetooth {
      *
      * <p>On API 31+ the radio is behind runtime permissions: without
      * BLUETOOTH_CONNECT nearly every call below throws SecurityException, and
-     * without BLUETOOTH_SCAN an inquiry finds nothing.  A SecurityException
-     * crossing JNI is a crash, so this is where the runtime is told to leave
-     * the whole package alone instead.
+     * without BLUETOOTH_SCAN an inquiry finds nothing.  The first call raises
+     * the system prompt on the UI thread and waits for its answer (the VM
+     * thread is the only caller, and the game has no other useful work while
+     * it waits).  A refusal leaves this answering 0, which is what the
+     * runtime already treats as a radio-less handset.
      */
     static int available() {
         try {
@@ -228,7 +330,7 @@ final class PlatformBluetooth {
                 return 0;
             }
             if (Build.VERSION.SDK_INT >= 31
-                    && !granted("android.permission.BLUETOOTH_CONNECT")) {
+                    && !ensurePermission("android.permission.BLUETOOTH_CONNECT")) {
                 logOnce("perm-connect", "BLUETOOTH_CONNECT is not granted, so"
                         + " this app may not use the Bluetooth adapter");
                 return 0;
@@ -236,6 +338,9 @@ final class PlatformBluetooth {
             if (!adapter.isEnabled()) {
                 logOnce("disabled", "the Bluetooth adapter is switched off");
                 return 0;
+            }
+            if (!bondedSeeded) {
+                seedBonded();
             }
             return 1;
         } catch (Throwable t) {
@@ -380,7 +485,9 @@ final class PlatformBluetooth {
                  * caught - a refused request that reported success would be
                  * worse than a plain -1.
                  */
-                if (appContext == null || !granted("android.permission.BLUETOOTH_ADVERTISE")) {
+                if (appContext == null
+                        || !ensurePermission(
+                                "android.permission.BLUETOOTH_ADVERTISE")) {
                     logOnce("discoverable:" + reflection.getClass().getName(),
                             "this platform will not change the scan mode ("
                             + reflection + ")");
@@ -813,6 +920,7 @@ final class PlatformBluetooth {
                     }
                 }
             }
+            bondedSeeded = true;
         } catch (Throwable t) {
             logOnce("bonded:" + t.getClass().getName(),
                     "the paired devices could not be listed (" + t + ")");
@@ -1042,9 +1150,8 @@ final class PlatformBluetooth {
 
     /*
      * Whether a permission is granted.  checkSelfPermission() is API 23, and
-     * the Bluetooth runtime permissions only exist from API 31, so this is
-     * only ever asked on a release that has the method - the one call site
-     * checks the version first.
+     * the Bluetooth runtime permissions only exist from API 31, so every call
+     * is behind a version check and no old release executes this.
      */
     private static boolean granted(String permission) {
         try {
@@ -1065,18 +1172,196 @@ final class PlatformBluetooth {
     /*
      * Whether discovery may run.  BLUETOOTH_SCAN is API 31 and later only;
      * before that the install-time BLUETOOTH permission covers it, so the
-     * answer is yes on those releases.
+     * answer is yes on those releases.  On 31+ an unasked permission is
+     * requested here if available() has not already brought up the prompt.
      */
     private static boolean grantedScan() {
         if (Build.VERSION.SDK_INT < 31) {
             return true;
         }
-        if (granted("android.permission.BLUETOOTH_SCAN")) {
+        if (granted("android.permission.BLUETOOTH_SCAN")
+                || ensurePermission("android.permission.BLUETOOTH_SCAN")) {
             return true;
         }
         logOnce("perm-scan", "BLUETOOTH_SCAN is not granted, so an inquiry"
                 + " would find nothing");
         return false;
+    }
+
+    /*
+     * Ask for the Android 12+ Nearby devices permissions the first time a
+     * MIDlet actually touches the radio, and return whether {@code needed}
+     * ended up granted.
+     *
+     * CONNECT, SCAN and ADVERTISE all live in the one RuntimePermission group
+     * Android calls "Nearby devices", so one prompt can ask for every one of
+     * them that is still outstanding.  A MIDlet that never touches JSR 82
+     * never triggers this.  Asking for all three in one place also means a
+     * refusal does not produce a second dialog on the next call.
+     *
+     * The VM runs on a worker thread and cannot draw a dialog, so the request
+     * goes through a Handler on the main looper and the worker waits for
+     * GameActivity to forward onRequestPermissionsResult().  The wait has a
+     * deadline because no callback is promised if the Activity is torn down;
+     * detach() and timeout both wake it and leave the runtime treating the
+     * radio as unavailable.  The operation itself is deliberately not
+     * cancelled: the MIDlet thread simply resumes once the user answers.
+     */
+    private static boolean ensurePermission(final String needed) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return true;
+        }
+        if (granted(needed)) {
+            return true;
+        }
+        final boolean onMain = Looper.myLooper() == Looper.getMainLooper();
+        Activity activity = null;
+        String[] ask = null;
+        boolean owner = false;
+        synchronized (PERMISSION_LOCK) {
+            if (granted(needed)) {
+                return true;
+            }
+            if (!permissionPending) {
+                ask = missingPermissionsLocked();
+                if (ask.length == 0) {
+                    return false;
+                }
+                activity = activityRef.get();
+                if (activity == null || activity.isFinishing()
+                        || activity.isDestroyed()) {
+                    return false;
+                }
+                permissionPending = true;
+                permissionInFlight = ask;
+                owner = true;
+            }
+        }
+        if (owner) {
+            postPermissionRequest(activity, ask);
+        }
+        if (onMain) {
+            return false;
+        }
+        return waitForPermission(needed);
+    }
+
+    /* Caller holds PERMISSION_LOCK. */
+    private static String[] missingPermissionsLocked() {
+        List<String> missing =
+                new ArrayList<String>(NEARBY_PERMISSIONS.length);
+        for (int i = 0; i < NEARBY_PERMISSIONS.length; ++i) {
+            String permission = NEARBY_PERMISSIONS[i];
+            if (!granted(permission)
+                    && !PERMISSIONS_ASKED.contains(permission)) {
+                missing.add(permission);
+            }
+        }
+        return missing.toArray(new String[missing.size()]);
+    }
+
+    private static void postPermissionRequest(final Activity activity,
+                                              final String[] ask) {
+        final Runnable show = new Runnable() {
+            @Override
+            public void run() {
+                synchronized (PERMISSION_LOCK) {
+                    if (!permissionPending || permissionInFlight != ask) {
+                        return;
+                    }
+                    for (int i = 0; i < ask.length; ++i) {
+                        PERMISSIONS_ASKED.add(ask[i]);
+                    }
+                }
+                try {
+                    activity.requestPermissions(ask, PERMISSION_REQUEST);
+                } catch (Throwable t) {
+                    logOnce("perm-request:" + t.getClass().getName(),
+                            "the Nearby devices permission prompt could not be"
+                                    + " shown (" + t + ")");
+                    finishPermissionWait();
+                }
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            show.run();
+            return;
+        }
+        try {
+            if (!new Handler(Looper.getMainLooper()).post(show)) {
+                finishPermissionWait();
+            }
+        } catch (Throwable t) {
+            logOnce("perm-request:" + t.getClass().getName(),
+                    "the Nearby devices permission prompt could not be shown ("
+                            + t + ")");
+            finishPermissionWait();
+        }
+    }
+
+    private static boolean waitForPermission(String needed) {
+        final long deadline =
+                System.nanoTime() + PERMISSION_TIMEOUT_MS * 1000000L;
+        boolean timedOut = false;
+        synchronized (PERMISSION_LOCK) {
+            while (permissionPending) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    finishPermissionWaitLocked();
+                    timedOut = true;
+                    break;
+                }
+                try {
+                    PERMISSION_LOCK.wait(remaining / 1000000L,
+                            (int) (remaining % 1000000L));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    finishPermissionWaitLocked();
+                    break;
+                }
+            }
+        }
+        if (timedOut) {
+            logOnce("perm-timeout",
+                    "timed out waiting for the Nearby devices permission"
+                            + " prompt");
+        }
+        return granted(needed);
+    }
+
+    /* Caller holds PERMISSION_LOCK. */
+    private static void finishPermissionWaitLocked() {
+        permissionPending = false;
+        permissionInFlight = null;
+        PERMISSION_LOCK.notifyAll();
+    }
+
+    private static void finishPermissionWait() {
+        synchronized (PERMISSION_LOCK) {
+            if (permissionPending) {
+                finishPermissionWaitLocked();
+            }
+        }
+    }
+
+    /*
+     * GameActivity forwards the system callback here.  The grant result is
+     * not trusted from this path: ensurePermission() re-reads the actual
+     * permission state with checkSelfPermission(), which also covers a user
+     * toggling a grant in Settings while no dialog is open.
+     */
+    static void onRequestPermissionsResult(Activity activity, int requestCode,
+                                           String[] permissions,
+                                           int[] grantResults) {
+        if (requestCode != PERMISSION_REQUEST) {
+            return;
+        }
+        synchronized (PERMISSION_LOCK) {
+            if (activity != null && activityRef.get() == activity
+                    && permissionPending) {
+                finishPermissionWaitLocked();
+            }
+        }
     }
 
     /*
