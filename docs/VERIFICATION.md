@@ -29,6 +29,39 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-27 Vulkan present font sharpness
+
+- **VERIFIED** enabling the Android 「Vulkan 3D 面片渲染」 switch no longer
+  coarsens 2D fonts.  The Vulkan presenter's half-size upload is now opt-in
+  (`debug.nj2me.vk_present_soft=1` / `NJ_VK_PRESENT_SOFT=1`), CPU frames upload
+  at the display size by default, and both the half-size path and sharpen post
+  pass require a genuinely supersampled frame (`frame > display`).  Frames
+  smaller than the display use the nearest-neighbour blit like the GLES2
+  presenter.  See
+  [the Vulkan font present note](notes/2026-12-27-vulkan-font-present.md).
+- **VERIFIED** on AVD `OpenHV_API36_googleapis` (x86_64, SwiftShader,
+  `debug.nj2me.vk_allow_cpu=1`, `hd_vulkan=1`, 320x640 after
+  `wm size/density reset`), TextDemo ran with
+  `vulkan: CPU frames are uploaded at the displayed size`,
+  `vulkan: present post pass ready sharp=0.35` and repeated `present ok`.
+  Glyph strokes are complete and match the GLES2 reference, while the old
+  default screenshot loses strokes/blocks.  Evidence:
+  `.local-tools/debug-runs/vulkan-font-fix-20261227/` (`old_bug_vulkan.png`,
+  `default_vk_fix4.png`, `reference_gl.png`, `compare_gl_fix4_default.png`,
+  `default_vk_fix4.log`).
+- **VERIFIED** at 1080x1920 with display rectangles 720x960 (zoom 0.75) and
+  1080x1440 (`--ef zoom 1.0`), the 2x HD frame is non-supersampled and was
+  presented through the nearest-neighbour path with clean text
+  (`view1080_zoom1.png` in the same evidence directory).  Explicitly setting
+  `debug.nj2me.vk_present_soft=1` restored `half the displayed size` and
+  `sharp=0.45` logs, confirming the opt-in path still works; it was reset to 0
+  afterwards.
+- **VERIFIED** M3G regression: `tests/fixtures/m3gdemo.jar` on the same AVD
+  logged `vulkan: renderer ready on SwiftShader Device (Subzero)`,
+  `vulkan: resident HD mirror enabled` and `3D triangles: Vulkan ready`, then
+  completed `M3G checks=148 failures=0 first=-`.  The change is compiled only
+  under `__ANDROID__`; desktop present paths are unchanged.
+
 ## 2026-12-27 Android Bluetooth runtime permissions
 
 - **VERIFIED** `PlatformBluetooth` now raises the Android 12+ Nearby devices

@@ -71,6 +71,8 @@ GLES2 默认允许每批面片的绘制矩形最多覆盖 1,048,576 个像素。
 
 Android 的常规包提供软件和 GLES2。arm64 增强包在画面面板增加「Vulkan 3D 面片渲染」，下次启动游戏时尝试启用；初始化失败时游戏沿用已选的绘制方式，并在 logcat 说明原因。API 36 模拟器（gfxstream Vulkan、直通宿主机 NVIDIA GPU）上已完成 Vulkan 面片提交与 FSR2 时域放大的实际验证，见 [Android Vulkan 与 FSR2 路径验证](notes/2026-11-27-android-vulkan-fsr2.md)。Vulkan 面片提交此前已在桌面 NVIDIA 和 Intel 设备上验证。
 
+Android 的 Vulkan 直呈默认按显示矩形上传 2D CPU 帧，并把锐化后处理留给真正超采样（源帧大于显示矩形）的情况；非超采样帧走最近邻放大，与 GLES2 presenter 一致，避免 2× 高清文字被半尺寸采样破坏。`debug.nj2me.vk_present_soft=1`（`NJ_VK_PRESENT_SOFT=1`）可显式恢复半显示尺寸上传和更高的默认锐化，用文字细节换带宽；详见 [Vulkan 字体呈现修复](notes/2026-12-27-vulkan-font-present.md)。
+
 ## 1. libretro / RetroArch：用前端 shader（现在就能用，无需改内核）
 
 内核输出 240×320 的 RGB565 画面，RetroArch 的 slang shader 负责放大：

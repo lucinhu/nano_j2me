@@ -1011,6 +1011,19 @@ static void destroy_owned_renderer(void *ud) { nj_vk_renderer_destroy(ud); }
 #endif
 
 #if defined(__ANDROID__)
+/* The half-size upload trades text sharpness for present bandwidth.  It is
+ * opt-in: at 2x/3x HD it samples below the display grid and turns glyph
+ * edges into a stair step; debug.nj2me.vk_present_soft=1 or
+ * NJ_VK_PRESENT_SOFT=1 enables it. */
+static int present_soft_requested(void) {
+    const char *env = getenv("NJ_VK_PRESENT_SOFT");
+    char prop[PROP_VALUE_MAX];
+    if (env && env[0]) return env[0] == '1';
+    if (__system_property_get("debug.nj2me.vk_present_soft", prop) > 0 && prop[0])
+        return prop[0] == '1';
+    return 0;
+}
+
 /* Sharpen the presented image: the mirror is either a supersampled 8x render
  * or a 2x/1x upload, and bilinear downsampling alone softens edges. The pass
  * samples the mirror and applies a small RCAS-style contrast around a 4-tap
@@ -1090,15 +1103,8 @@ static int present_post_build(nj_vk_renderer *r) {
     char prop[PROP_VALUE_MAX];
     {
         /* The half-size upload loses a little detail, so it is sharpened a
-         * touch more. Both defaults follow the same opt-out property. */
-        const char *softenv = getenv("NJ_VK_PRESENT_SOFT");
-        char softprop[PROP_VALUE_MAX];
-        int soft_on = 1;
-        if (softenv && softenv[0] == '0') soft_on = 0;
-        if (__system_property_get("debug.nj2me.vk_present_soft", softprop) > 0 &&
-            softprop[0] == '0')
-            soft_on = 0;
-        r->present_sharp = soft_on ? 0.45f : 0.35f;
+         * touch more. */
+        r->present_sharp = present_soft_requested() ? 0.45f : 0.35f;
     }
     if (env && env[0]) {
         float v = (float)atof(env);
@@ -1543,17 +1549,11 @@ int nj_vk_renderer_present_attach(void *renderer, void *native_window, int width
         r->present_small_enabled = small;
         if (small) VK_LOG("vulkan: CPU frames are uploaded at the displayed size");
         {
-            /* The half-size upload is the default because the sharpening post
-             * pass restores the crispness: 2D frames gain 15-22% frame rate at
-             * a barely visible softness on the emulator. debug.nj2me.vk_present_soft=0
-             * (or NJ_VK_PRESENT_SOFT=0) uploads the full display size. */
-            const char *softenv = getenv("NJ_VK_PRESENT_SOFT");
-            char softprop[PROP_VALUE_MAX];
-            int soft = 1;
-            if (softenv && softenv[0] == '0') soft = 0;
-            if (__system_property_get("debug.nj2me.vk_present_soft", softprop) > 0 &&
-                softprop[0] == '0')
-                soft = 0;
+            /* Half the displayed size is an opt-in bandwidth tradeoff.  The
+             * default uploads at the display size so 2x/3x HD text keeps the
+             * display grid; debug.nj2me.vk_present_soft=1 or
+             * NJ_VK_PRESENT_SOFT=1 requests the half-size version. */
+            int soft = present_soft_requested();
             r->present_soft = soft;
             if (soft) VK_LOG("vulkan: CPU frames are uploaded at half the displayed size");
         }
@@ -1746,6 +1746,7 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
     nj_vk_mirror *blit_mirror = NULL;
     int used_small = 0;
     int foreign = 0;
+    int supersampled = 0;
     /* The display rectangle first: CPU frames can be uploaded straight at it. */
     aspect = (double)frame->width / (double)frame->height;
     target = (double)r->present_extent.width / (double)r->present_extent.height;
@@ -1788,13 +1789,17 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
         }
         r->present_view_valid = 0;
     }
+    /* Only a supersampled frame benefits from the shrink-to-display upload;
+     * a frame no larger than the display rectangle is upscaled by the
+     * nearest-neighbour path below, like the GLES2 presenter. */
+    supersampled = frame->width > w || frame->height > h;
     /* A full-screen Canvas may be presented from its own companion: the VM
      * keeps the second expansion off the screen mirror and hands us a surface
      * the resident does not own.  It is a plain CPU frame to upload, and the
      * resident mirror keeps whatever the GPU drew, so treat it like one. */
     foreign = r->resident != NULL && r->resident->mirror != NULL &&
               r->resident->surface != frame;
-    if (r->present_small_enabled &&
+    if (r->present_small_enabled && supersampled &&
         (r->resident == NULL || r->resident_cpu_touched || foreign)) {
         int sw = r->present_soft ? (w + 1) / 2 : w;
         int sh = r->present_soft ? (h + 1) / 2 : h;
@@ -1852,12 +1857,16 @@ int nj_vk_renderer_present_frame(void *renderer, const nj_surface *frame) {
         return 0;
     }
     if (r->present_stats) { t_acquire = vk_prof_now() - now; now = vk_prof_now(); }
-    /* The mirror is 8x the logical frame, so presenting it needs a proper
-     * downsample: a nearest tap of the supersampled image shimmers. The
-     * sharpening post pass averages and re-sharpens in one draw; the blit
-     * stays as the fallback when the pass could not be built. */
+    /* The sharpening post pass averages and re-sharpens in one draw.  A
+     * supersampled mirror needs it to downsample cleanly.  A frame that is
+     * no larger than the display rectangle is upscaled, not reduced: keep
+     * the nearest-neighbour blit there, matching the GLES2 presenter, so
+     * glyph edges stay crisp instead of being blurred by the post pass.  The
+     * blit stays as the fallback when the pass could not be built. */
     {
-        int drew = r->present_post ? present_post_draw(r, blit_mirror, index, x, y, w, h) : 0;
+        int drew = (r->present_post && supersampled)
+                       ? present_post_draw(r, blit_mirror, index, x, y, w, h)
+                       : 0;
         if (drew < 0) {
             if (r->present_attempts <= 8)
                 VK_LOG("vulkan: present post pass failed");
