@@ -1376,6 +1376,48 @@ int nj_class_is_assignable(nj_class *from, nj_class *to)
     return nj_class_is_subclass_of(from, to);
 }
 
+/*
+ * Built-in classes cannot carry a class-file interface list.  Their primary
+ * interface relationship is expressed by naming the interface as superclass
+ * (see implements_interface()), which only covers one chain.  A few JSR-226
+ * DOM classes need a second interface (SVGElement is also EventTarget, and
+ * the node wrapper also implements SVGAnimationElement), so late init can
+ * attach those here after both classes have been created.  Only classes
+ * without a constant-pool interface list may be extended this way.
+ */
+int nj_class_add_interface(nj_vm *vm, nj_class *c, nj_class *iface)
+{
+    nj_class **list;
+    nj_u2 i, n;
+
+    if (!vm || !c || !iface || c == iface) {
+        return 0;
+    }
+    if (c->iface_cp != NULL) {
+        return 0;
+    }
+    n = c->ninterfaces;
+    for (i = 0u; i < n; i++) {
+        if (c->interfaces[i] == iface ||
+            (c->interfaces[i] &&
+             nj_class_is_assignable(c->interfaces[i], iface))) {
+            return 1;
+        }
+    }
+    list = (nj_class **)nj_host_alloc(
+        vm, (nj_size)(n + 1u) * sizeof(nj_class *));
+    if (!list) {
+        return 0;
+    }
+    for (i = 0u; i < n; i++) {
+        list[i] = c->interfaces[i];
+    }
+    list[n] = iface;
+    c->interfaces = list;
+    c->ninterfaces = (nj_u2)(n + 1u);
+    return 1;
+}
+
 /* ------------------------------------------------------------------ */
 /* Member lookup                                                       */
 /* ------------------------------------------------------------------ */

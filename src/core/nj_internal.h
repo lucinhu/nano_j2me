@@ -1569,6 +1569,8 @@ nj_ref      nj_array_new_of(nj_vm *vm, const char *array_desc, nj_u4 len);
 nj_field   *nj_field_lookup_in(nj_class *c, const char *name, const char *desc, int is_static);
 int         nj_class_is_subclass_of(nj_class *c, nj_class *maybe_super);
 int         nj_class_is_assignable(nj_class *from, nj_class *to);
+/* Attach an extra superinterface to an already-declared built-in class. */
+int         nj_class_add_interface(nj_vm *vm, nj_class *c, nj_class *iface);
 const char *nj_intern_cstr(nj_vm *vm, const char *s);
 /* Parse a field descriptor: returns the nj_ptype and writes the slot width. */
 nj_u1       nj_desc_ptype(const char *desc, nj_u1 *width);

@@ -1167,6 +1167,11 @@ nj_status nj_vm_throw_ref(nj_vm *vm, nj_ref exc)
     return NJ_ERR;
 }
 
+nj_status nj_throw_ref(nj_vm *vm, nj_ref throwable)
+{
+    return nj_vm_throw_ref(vm, throwable);
+}
+
 nj_status nj_vm_throw_new(nj_vm *vm, const char *class_name)
 {
     return nj_throw(vm, class_name, NULL);

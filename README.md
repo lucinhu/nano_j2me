@@ -45,7 +45,8 @@ browser — the same runtime everywhere, with one small `nj_port` per platform.
 - **The whole phone, not a subset.** CLDC 1.1 bytecodes including `long`,
   `double`, exceptions, `synchronized` and `jsr`/`ret`; MIDP 2.0 LCDUI and game
   APIs; RMS, JSR 75 files, JSR 135 media, JSR 184 M3G, Mascot Capsule Micro3D,
-  Vodafone V10 J3D, JSR 82 Bluetooth discovery and JSR 256 sensors.
+  Vodafone V10 J3D, JSR 226 M2G (SVG images, DOM/SVG, animator), JSR 82
+  Bluetooth discovery and JSR 256 sensors.
 - **No dependencies.** `cc` and CMake are enough. No C++, no JVM, no libc
   requirement for freestanding builds, no zlib/libpng/libjpeg — DEFLATE, PNG,
   JPEG, GIF, WAV, AMR-NB, MP3, MIDI, H.263 and MPEG-4 Part 2 are in-tree.
@@ -376,6 +377,7 @@ that way:
 | JSR 184 M3G: scene graph, `.m3g` parser, animation, skinned meshes, camera/light/fog, software rasterizer | complete |
 | Mascot Capsule Micro3D v3: figures, command lists, affine/parallel/perspective projections | complete |
 | Vodafone V10 J3D (`com.vodafone.v10.graphics.j3d`): figures, transforms, lights, toon/semi-transparent effects, textures | complete; class layer over Micro3D |
+| JSR 226 M2G (`javax.microedition.m2g`): `SVGImage`/`SVGAnimator`/`SVGEventListener`, DOM/SVG interfaces and traits, SVG Tiny XML parser, static 2D renderer | implemented for 119.jar linkage and static SVG; SMIL animation timeline and `<image>` bitmap drawing are not implemented |
 | Networking: `http(s)://` and `socket://` via portable port hooks; Bluetooth discovery and JSR 256 sensors | complete where a port supplies the radio |
 | Software rasterizer, bitmap fonts, image decoders, DEFLATE/ZIP | complete |
 | Vendor APIs: Nokia UI, Siemens, Vodafone, RIM/BlackBerry, Samsung, Motorola, Sprint PCS, Immersion | present for shipped games; hardware-less calls are documented no-ops |

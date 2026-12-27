@@ -29,6 +29,36 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-27 JSR-226 M2G and SVG support
+
+- **VERIFIED** `test_m2g` runs **210 checks, 0 failed** and covers the 23
+  official M2G/DOM/event/SVG types, interface assignability, constants,
+  `createImage` from stream/URL (including `IOException` on bad XML),
+  `ExternalResourceHandler` deduplication and `requestCompleted`, trait
+  validation/defaults, DOM insertion/removal/duplicate-ID rules, SVG path
+  segments, geometry/viewport/CTM, mouse/focus/activation events and the
+  `ScalableGraphics`/`SVGAnimator` state checks.  The test is registered in
+  `cmake/tests/Formats.cmake` and also passes in the `build-asan` tree
+  (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 210/0, no sanitizer
+  reports).
+- **VERIFIED** `cmake --build build -j 8` completes all 135 targets; full
+  `ctest --test-dir build -j 8` passes every test except the three local
+  `check_reference_frame*` checks, which need the unprovisioned FreeJ2ME
+  reference harness (the three fail with `reference run exited 1` before any
+  M2G code runs).  The headless run
+  `./build/nj2me --port headless --size 240x320 --run-frames 5 119.jar`
+  reaches Doom.Doom, exits 0 and releases 1153 host blocks, confirming that
+  the previously missing `SVGImage`/`SVGAnimator`/`SVGEventListener` symbols
+  are resolved.
+- **Scope** — `src/midp/nj_m2g.h`, `nj_m2g_svg.c`, `nj_m2g_render.c`,
+  `nj_lib_m2g.c` and the `.inc` class/native/API tables implement the parser,
+  DOM/SVG traits, static renderer, external-resource callback path and
+  animator state surface.  The **not-yet-implemented** pieces are SVG SMIL
+  animation playback/redraw scheduling (the animator stores time/state but
+  does not advance it) and raster `<image>` drawing (the DOM and handler path
+  are implemented); `invokeLater` executes synchronously.  Details:
+  [the M2G note](notes/2026-12-27-m2g-jsr226.md).
+
 ## 2026-12-27 Vulkan present font sharpness
 
 - **VERIFIED** enabling the Android 「Vulkan 3D 面片渲染」 switch no longer
@@ -195,7 +225,8 @@ repeated unless the code changed the path the verification used.
   recompiled after the J3D change and
   `node tools/web_test/web_smoke_test.mjs` passed **7/7 checks**.
 - This closes the J3D part of the Extra2 gap recorded below; the three
-  `javax.microedition.m2g.SVG*` classes remain open. Details:
+  `javax.microedition.m2g.SVG*` classes were still open then (now implemented;
+  see the 2026-12-27 JSR-226 M2G entry above). Details:
   [the Vodafone J3D note](notes/2026-12-25-vodafone-j3d.md).
 
 ## 2026-12-25 StopTimeControl and vendor tail
@@ -220,7 +251,8 @@ repeated unless the code changed the path the verification used.
   program and its Java SE member references were excluded as false positives.
   Details: [the stop-time note](notes/2026-12-25-stop-time-and-vendor-tail.md).
   The nine J3D classes are now implemented and `3DBoxing` passes (see the
-  2026-12-25 Vodafone J3D row above); the three SVG classes remain open.
+  2026-12-25 Vodafone J3D row above); the three SVG classes were still open
+  then and are implemented by the 2026-12-27 JSR-226 M2G entry above.
 
 ## 2026-12-25 Vendor APIs, engine gaps and the 808-title audit
 

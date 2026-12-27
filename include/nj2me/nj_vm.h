@@ -947,6 +947,12 @@ extern const int nj_lib_pki_class_count;
 extern const nj_native_entry nj_lib_pki_table[];
 extern const int nj_lib_pki_count;
 
+/* Built by nj_lib_m2g.c: JSR-226 Mobile SVG and the DOM/SVG interfaces. */
+extern const nj_builtin_class nj_lib_m2g_classes[];
+extern const int nj_lib_m2g_class_count;
+extern const nj_native_entry nj_lib_m2g_table[];
+extern const int nj_lib_m2g_count;
+
 /* Built by nj_lib_pim.c (JSR 75's javax.microedition.pim).  The runtime has no
  * contact store: openPIMList(CONTACT_LIST, ...) returns an empty list, a list
  * type it does not have raises PIMException, and every field is unsupported. */
@@ -1064,6 +1070,7 @@ nj_status nj_sprint_late_init(nj_vm *vm);
 nj_status nj_io_late_init(nj_vm *vm);
 nj_status nj_rim_late_init(nj_vm *vm);
 nj_status nj_mascot_late_init(nj_vm *vm);
+nj_status nj_m2g_late_init(nj_vm *vm);
 
 #ifdef __cplusplus
 }

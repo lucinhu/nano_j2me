@@ -43,7 +43,7 @@
 - **完整运行时，而非子集。** 支持 CLDC 1.1 字节码与语言特性（包括 `long`、`double`、
   异常、`synchronized` 和 `jsr`/`ret`）、MIDP 2.0 的 LCDUI 与游戏 API，以及 RMS、JSR 75
   文件、JSR 135 媒体、JSR 184 M3G、Mascot Capsule Micro3D、Vodafone V10 J3D、
-  JSR 82 蓝牙发现和 JSR 256 传感器。
+  JSR 226 M2G（SVG 图像、DOM/SVG、动画器）、JSR 82 蓝牙发现和 JSR 256 传感器。
 - **零依赖。** 只需要 `cc` 和 CMake，不需要 C++、JVM，裸机环境也不需要 libc；同样不
   依赖 zlib、libpng、libjpeg——DEFLATE、PNG、JPEG、GIF、WAV、AMR-NB、MP3、MIDI、
   H.263 和 MPEG-4 Part 2 全部内置实现。
@@ -350,6 +350,7 @@ GLES2 二维后端及 M3G/Micro3D fragment 路径（`NJ_BUILD_GLES2_ACCEL=ON`，
 | JSR 184 M3G：场景图、`.m3g` 解析、动画、蒙皮网格、相机、光照与雾、软件光栅器 | 完成 |
 | Mascot Capsule Micro3D v3：figures、命令列表、仿射/平行/透视投影 | 完成 |
 | Vodafone V10 J3D（`com.vodafone.v10.graphics.j3d`）：Figure、变换、光照、卡通/半透明效果与纹理 | 完成；基于 Micro3D 的兼容类层 |
+| JSR 226 M2G（`javax.microedition.m2g`）：`SVGImage`/`SVGAnimator`/`SVGEventListener`、DOM/SVG 接口与 trait、SVG Tiny XML 解析器、静态 2D 渲染 | 已覆盖 119.jar 链接和静态 SVG；尚未实现 SMIL 动画时间线与 `<image>` 位图绘制 |
 | 网络：通过移植层钩子提供 `http(s)://` 与 `socket://`；蓝牙发现和 JSR 256 传感器 | 移植层提供无线能力时可用 |
 | 软件光栅器、点阵字体、图像解码器、DEFLATE/ZIP | 完成 |
 | 厂商 API：Nokia UI、Siemens、Vodafone、RIM/BlackBerry、Samsung、Motorola、Sprint PCS、Immersion | 已为现有游戏补齐；无硬件调用按文档作为空操作 |

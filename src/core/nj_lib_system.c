@@ -575,6 +575,7 @@ nj_status nj_bt_late_init(nj_vm *vm);
 nj_status nj_socket_late_init(nj_vm *vm);
 nj_status nj_pim_late_init(nj_vm *vm);
 nj_status nj_location_late_init(nj_vm *vm);
+nj_status nj_m2g_late_init(nj_vm *vm);
 
 nj_status nj_lib_late_init(nj_vm *vm)
 {
@@ -642,6 +643,9 @@ nj_status nj_lib_late_init(nj_vm *vm)
         return NJ_ERR;
     }
     if (nj_m3g_late_init(vm) != NJ_OK) {
+        return NJ_ERR;
+    }
+    if (nj_m2g_late_init(vm) != NJ_OK) {
         return NJ_ERR;
     }
     if (nj_rms_late_init(vm) != NJ_OK) {

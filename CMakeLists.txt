@@ -294,6 +294,9 @@ set(NJ_SOURCES
   src/midp/nj_lib_sprint.c
   src/midp/nj_lib_immersion.c
   src/midp/nj_lib_pki.c
+  src/midp/nj_lib_m2g.c
+  src/midp/nj_m2g_svg.c
+  src/midp/nj_m2g_render.c
   src/midp/nj_lib_socket.c
   src/midp/nj_lib_datagram.c
   src/midp/nj_lib_sensor.c

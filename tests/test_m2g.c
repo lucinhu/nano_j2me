@@ -1,0 +1,1547 @@
+/*
+ * javax.microedition.m2g (JSR-226): API/DOM/SVG smoke test.
+ *
+ * Pins the public class surface the corpus links against, the class
+ * hierarchy that lets SVGImage stand in for ScalableImage, SVG traits,
+ * SVGImage parsing, the animator/Canvas bridge and ScalableGraphics drawing
+ * through a real LCDUI Image/Graphics pair.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "nj2me/nj.h"
+#include "nj2me/nj_port_headless.h"
+
+#include "nj_internal.h"
+
+static int g_pass;
+static int g_fail;
+static int g_resource_calls;
+static char g_resource_uri[512];
+static int g_event_calls;
+
+static nj_ref make_elem(nj_vm *vm, nj_ref doc, const char *qname);
+static nj_status set_trait_str(nj_vm *vm, nj_ref el, const char *name,
+                               const char *value);
+static nj_ref new_svg_image(nj_vm *vm, const char *xml);
+static nj_ref new_svg_image_handler(nj_vm *vm, const char *xml,
+                                    nj_ref handler);
+
+static nj_status test_handler_request(nj_vm *vm, nj_thread *th,
+                                      nj_value *args, nj_value *ret)
+{
+    (void)vm; (void)th; (void)ret;
+    g_resource_calls++;
+    if (args[1].r)
+        nj_string_to_utf8(args[1].r, g_resource_uri,
+                          (int)sizeof(g_resource_uri));
+    else
+        g_resource_uri[0] = 0;
+    return NJ_OK;
+}
+
+static nj_status test_handler_completed(nj_vm *vm, nj_thread *th,
+                                        nj_value *args, nj_value *ret)
+{
+    (void)vm; (void)th; (void)args; (void)ret;
+    return NJ_OK;
+}
+
+static nj_status test_handler_event(nj_vm *vm, nj_thread *th,
+                                    nj_value *args, nj_value *ret)
+{
+    (void)vm; (void)th; (void)args; (void)ret;
+    g_event_calls++;
+    return NJ_OK;
+}
+
+#define OK(cond, msg)                                                          \
+    do {                                                                       \
+        if (cond) {                                                            \
+            g_pass++;                                                          \
+        } else {                                                               \
+            g_fail++;                                                          \
+            printf("FAIL %d: %s\n", __LINE__, (msg));                          \
+        }                                                                      \
+    } while (0)
+
+#define D_SVGIMAGE "Ljavax/microedition/m2g/SVGImage;"
+#define D_SIMAGE   "Ljavax/microedition/m2g/ScalableImage;"
+#define D_SGRAPH   "Ljavax/microedition/m2g/ScalableGraphics;"
+#define D_SVGANIM  "Ljavax/microedition/m2g/SVGAnimator;"
+#define D_DOCUMENT "Lorg/w3c/dom/Document;"
+#define D_ELEMENT  "Lorg/w3c/dom/Element;"
+#define D_NODE     "Lorg/w3c/dom/Node;"
+#define D_SVGELEM  "Lorg/w3c/dom/svg/SVGElement;"
+#define D_SVGSVG   "Lorg/w3c/dom/svg/SVGSVGElement;"
+#define D_SVGLOC   "Lorg/w3c/dom/svg/SVGLocatableElement;"
+#define D_GRFX     "Ljavax/microedition/lcdui/Graphics;"
+#define D_SVGPATH  "Lorg/w3c/dom/svg/SVGPath;"
+#define D_SVGRAM  "Lorg/w3c/dom/svg/SVGRect;"
+#define D_SVGMAT   "Lorg/w3c/dom/svg/SVGMatrix;"
+#define D_SVGPOINT "Lorg/w3c/dom/svg/SVGPoint;"
+#define D_SVGRGB   "Lorg/w3c/dom/svg/SVGRGBColor;"
+
+static int has_exc(nj_vm *vm, const char *cls)
+{
+    int ok = vm->exception && vm->exception->cls &&
+             strcmp(vm->exception->cls->name, cls) == 0;
+    if (vm->exception) {
+        printf("  exception: %s\n",
+               vm->exception->cls ? vm->exception->cls->name : "?");
+    }
+    return ok;
+}
+
+static int is_exc_code(nj_vm *vm, const char *cls, int code)
+{
+    nj_field *f;
+    if (!vm->exception || !vm->exception->cls ||
+        strcmp(vm->exception->cls->name, cls) != 0)
+        return 0;
+    if (code < 0) return 1;
+    f = nj_field_lookup(vm, cls, "code", "S", 0);
+    return f && nj_field_read_int(vm, vm->exception, f) == code;
+}
+
+static void clear_exc(nj_vm *vm)
+{
+    if (vm->exception) nj_clear_exception(vm);
+}
+
+static nj_status call_ref(nj_vm *vm, nj_ref obj, const char *cls,
+                          const char *name, const char *desc,
+                          nj_value *args, nj_ref *out)
+{
+    nj_value r;
+    nj_status st;
+    r.r = NULL;
+    st = nj_call(vm, obj, cls, name, desc, args, &r);
+    if (out) {
+        *out = r.r;
+        if (st == NJ_OK && r.r) nj_root(vm, r.r);
+    }
+    return st;
+}
+
+static nj_status call_val(nj_vm *vm, nj_ref obj, const char *cls,
+                         const char *name, const char *desc,
+                         nj_value *args, nj_value *out)
+{
+    return nj_call(vm, obj, cls, name, desc, args, out);
+}
+
+static nj_status call_static_ref(nj_vm *vm, const char *cls, const char *name,
+                                 const char *desc, nj_value *args,
+                                 nj_ref *out)
+{
+    nj_value r;
+    nj_status st;
+    r.r = NULL;
+    st = nj_call_static(vm, cls, name, desc, args, &r);
+    if (out) {
+        *out = r.r;
+        if (st == NJ_OK && r.r) nj_root(vm, r.r);
+    }
+    return st;
+}
+
+static int str_is(nj_ref js, const char *s)
+{
+    return js && nj_string_equals_utf8(js, s);
+}
+
+static nj_ref get_doc(nj_vm *vm, nj_ref img)
+{
+    nj_ref doc = NULL;
+    nj_status st = call_ref(vm, img, "javax/microedition/m2g/SVGImage",
+                            "getDocument", "()Lorg/w3c/dom/Document;",
+                            NULL, &doc);
+    return st == NJ_OK && doc ? nj_root(vm, doc) : NULL;
+}
+
+static nj_ref get_root(nj_vm *vm, nj_ref doc)
+{
+    nj_ref root = NULL;
+    nj_status st = call_ref(vm, doc, "org/w3c/dom/Document",
+                            "getDocumentElement", "()Lorg/w3c/dom/Element;",
+                            NULL, &root);
+    return st == NJ_OK && root ? nj_root(vm, root) : NULL;
+}
+
+static nj_ref doc_by_id(nj_vm *vm, nj_ref doc, const char *id)
+{
+    nj_value a[1], r;
+    nj_status st;
+    a[0].r = nj_string_new(vm, id);
+    r.r = NULL;
+    st = nj_call(vm, doc, "org/w3c/dom/Document", "getElementById",
+                 "(Ljava/lang/String;)Lorg/w3c/dom/Element;", a, &r);
+    return st == NJ_OK && r.r ? nj_root(vm, r.r) : NULL;
+}
+
+static void test_m2g_dom(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"32\" "
+        "viewBox=\"0 0 24 32\">"
+        "<g id=\"g1\"><rect id=\"r1\" x=\"1\" y=\"2\" width=\"10\" height=\"12\"/>"
+        "<path id=\"p1\" d=\"M1 2 L5 6 L3 10\"/></g></svg>";
+    nj_ref img = new_svg_image(vm, xml);
+    nj_ref doc, root, r1, r1b, g1, p1, el, el2, tmp, other;
+    nj_ref img2, doc2;
+    nj_value a[6], ret;
+    nj_status st;
+    union { nj_u4 u; float f; } nanv;
+
+    OK(img != NULL, "extended SVG parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    OK(doc != NULL, "getDocument returns a Document");
+    root = get_root(vm, doc);
+    OK(root != NULL, "getDocumentElement returns the svg root");
+    if (!doc || !root) return;
+
+    ret.r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "getLocalName",
+                  "()Ljava/lang/String;", NULL, &ret.r);
+    OK(st == NJ_OK && str_is(ret.r, "svg"), "root localName is svg");
+    ret.r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "getNamespaceURI",
+                  "()Ljava/lang/String;", NULL, &ret.r);
+    OK(st == NJ_OK && str_is(ret.r, "http://www.w3.org/2000/svg"),
+       "root namespace is SVG");
+    ret.r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "getParentNode",
+                  "()Lorg/w3c/dom/Node;", NULL, &ret.r);
+    OK(st == NJ_OK && ret.r == doc, "root parent is the Document wrapper");
+
+    r1 = doc_by_id(vm, doc, "r1");
+    r1b = doc_by_id(vm, doc, "r1");
+    OK(r1 != NULL && r1 == r1b, "getElementById caches and finds r1");
+    g1 = doc_by_id(vm, doc, "g1");
+    p1 = doc_by_id(vm, doc, "p1");
+    OK(g1 != NULL && p1 != NULL, "getElementById finds g1/p1");
+    if (!r1 || !g1 || !p1) return;
+
+    ret.r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGElement",
+                  "getFirstElementChild", "()Lorg/w3c/dom/Element;",
+                  NULL, &ret.r);
+    OK(st == NJ_OK && ret.r == g1, "svg firstElementChild is g1");
+    ret.r = NULL;
+    st = call_ref(vm, g1, "org/w3c/dom/svg/SVGElement",
+                  "getFirstElementChild", "()Lorg/w3c/dom/Element;",
+                  NULL, &ret.r);
+    OK(st == NJ_OK && ret.r == r1, "g1 firstElementChild is r1");
+    ret.r = NULL;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement",
+                  "getNextElementSibling", "()Lorg/w3c/dom/Element;",
+                  NULL, &ret.r);
+    OK(st == NJ_OK && ret.r == p1, "r1 nextElementSibling is p1");
+    ret.r = NULL;
+    st = call_ref(vm, p1, "org/w3c/dom/svg/SVGElement",
+                  "getNextElementSibling", "()Lorg/w3c/dom/Element;",
+                  NULL, &ret.r);
+    OK(st == NJ_OK && ret.r == NULL, "p1 has no next sibling");
+
+    /* Bounding boxes: geometry and path, plus screen-space identity map. */
+    ret.r = NULL;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGLocatableElement", "getBBox",
+                  "()" D_SVGRAM, NULL, &ret.r);
+    el = ret.r;
+    OK(st == NJ_OK && el != NULL, "rect.getBBox returns SVGRect");
+    if (el) {
+        ret.f = 0.0f;
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getX", "()F", NULL, &ret);
+        OK(ret.f == 1.0f, "rect bbox x=1");
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getY", "()F", NULL, &ret);
+        OK(ret.f == 2.0f, "rect bbox y=2");
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getWidth", "()F", NULL, &ret);
+        OK(ret.f == 10.0f, "rect bbox width=10");
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getHeight", "()F", NULL, &ret);
+        OK(ret.f == 12.0f, "rect bbox height=12");
+    }
+    ret.r = NULL;
+    st = call_ref(vm, p1, "org/w3c/dom/svg/SVGLocatableElement", "getBBox",
+                  "()" D_SVGRAM, NULL, &ret.r);
+    el = ret.r;
+    OK(st == NJ_OK && el != NULL, "path.getBBox returns SVGRect");
+    if (el) {
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getX", "()F", NULL, &ret);
+        OK(ret.f == 1.0f, "path bbox x=1");
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getY", "()F", NULL, &ret);
+        OK(ret.f == 2.0f, "path bbox y=2");
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getWidth", "()F", NULL, &ret);
+        OK(ret.f == 4.0f, "path bbox width=4");
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getHeight", "()F", NULL, &ret);
+        OK(ret.f == 8.0f, "path bbox height=8");
+    }
+    ret.r = NULL;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGLocatableElement", "getScreenBBox",
+                  "()" D_SVGRAM, NULL, &ret.r);
+    el = ret.r;
+    OK(st == NJ_OK && el != NULL, "rect.getScreenBBox works");
+    if (el) {
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getX", "()F", NULL, &ret);
+        OK(ret.f == 1.0f, "screen bbox x=1");
+        call_val(vm, el, "org/w3c/dom/svg/SVGRect", "getWidth", "()F", NULL, &ret);
+        OK(ret.f == 10.0f, "screen bbox width=10");
+    }
+    ret.r = NULL;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGLocatableElement", "getScreenCTM",
+                  "()" D_SVGMAT, NULL, &ret.r);
+    tmp = ret.r;
+    OK(st == NJ_OK && tmp != NULL, "getScreenCTM returns matrix");
+    if (tmp) {
+        a[0].i = 0;
+        call_val(vm, tmp, "org/w3c/dom/svg/SVGMatrix", "getComponent", "(I)F",
+                 a, &ret);
+        OK(ret.f == 1.0f, "screen CTM a=1");
+        a[0].i = 4;
+        call_val(vm, tmp, "org/w3c/dom/svg/SVGMatrix", "getComponent", "(I)F",
+                 a, &ret);
+        OK(ret.f == 0.0f, "screen CTM e=0");
+    }
+
+    /* Trait type detection, validation and value round trips. */
+    ret.r = NULL;
+    a[0].r = nj_string_new(vm, "stroke");
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "getRGBColorTrait",
+                  "(Ljava/lang/String;)Lorg/w3c/dom/svg/SVGRGBColor;",
+                  a, &ret.r);
+    OK(st == NJ_OK && ret.r == NULL, "unset stroke color trait returns null");
+    ret.r = NULL;
+    a[0].r = nj_string_new(vm, "fill-rule");
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "getTrait",
+                  "(Ljava/lang/String;)Ljava/lang/String;", a, &ret.r);
+    OK(st == NJ_OK && str_is(ret.r, "nonzero"),
+       "default fill-rule trait is nonzero");
+    st = set_trait_str(vm, r1, "fill-rule", NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException",
+                                 15), "setTrait rejects null value");
+    clear_exc(vm);
+    clear_exc(vm);
+    st = set_trait_str(vm, r1, NULL, "1");
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "setTrait rejects null name");
+    clear_exc(vm);
+    a[0].r = NULL;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "getTrait",
+                  "(Ljava/lang/String;)Ljava/lang/String;", a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "getTrait rejects null name");
+    clear_exc(vm);
+    a[0].r = nj_string_new(vm, "urn:test");
+    a[1].r = nj_string_new(vm, "x");
+    a[2].r = nj_string_new(vm, "5");
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "setTraitNS",
+                  "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                  a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "setTraitNS rejects non-empty namespace");
+    clear_exc(vm);
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "getTraitNS",
+                  "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                  a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "getTraitNS rejects non-empty namespace");
+    clear_exc(vm);
+
+    a[0].r = nj_string_new(vm, "x");
+    a[1].f = 12.5f;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "setFloatTrait",
+                  "(Ljava/lang/String;F)V", a, NULL);
+    OK(st == NJ_OK, "setFloatTrait works");
+    ret.f = 0.0f;
+    st = call_val(vm, r1, "org/w3c/dom/svg/SVGElement", "getFloatTrait",
+                  "(Ljava/lang/String;)F", a, &ret);
+    OK(st == NJ_OK && ret.f == 12.5f, "getFloatTrait returns 12.5");
+    nanv.u = 0x7fc00000u;
+    a[1].f = nanv.f;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "setFloatTrait",
+                  "(Ljava/lang/String;F)V", a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+       "setFloatTrait rejects NaN");
+    clear_exc(vm);
+
+    a[0].r = nj_string_new(vm, "transform");
+    a[1].r = NULL;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "setMatrixTrait",
+                  "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGMatrix;)V", a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+       "setMatrixTrait rejects null matrix");
+    clear_exc(vm);
+    a[0].r = nj_string_new(vm, "d");
+    a[1].r = NULL;
+    st = call_ref(vm, p1, "org/w3c/dom/svg/SVGElement", "setPathTrait",
+                  "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGPath;)V", a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+       "setPathTrait rejects null path");
+    clear_exc(vm);
+    a[0].r = nj_string_new(vm, "fill");
+    a[1].r = NULL;
+    st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "setRGBColorTrait",
+                  "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGRGBColor;)V",
+                  a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+       "setRGBColorTrait rejects null color");
+    clear_exc(vm);
+
+    /* IMG/SVG SVG DOM factories and geometry objects. */
+    ret.r = NULL;
+    a[0].f = 1.0f; a[1].f = 0.0f; a[2].f = 0.0f;
+    a[3].f = 1.0f; a[4].f = 2.0f; a[5].f = 3.0f;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "createSVGMatrixComponents", "(FFFFFF)" D_SVGMAT, a, &ret.r);
+    el = ret.r;
+    OK(st == NJ_OK && el != NULL, "createSVGMatrixComponents works");
+    if (el) {
+        a[0].i = 4;
+        ret.f = 0.0f;
+        call_val(vm, el, "org/w3c/dom/svg/SVGMatrix", "getComponent", "(I)F",
+                 a, &ret);
+        OK(ret.f == 2.0f, "matrix component 4 is 2");
+        ret.r = NULL;
+        call_ref(vm, el, "org/w3c/dom/svg/SVGMatrix", "inverse",
+                 "()Lorg/w3c/dom/svg/SVGMatrix;", NULL, &ret.r);
+        OK(ret.r != NULL, "matrix.inverse returns a matrix");
+        if (ret.r) {
+            a[0].i = 4;
+            call_val(vm, ret.r, "org/w3c/dom/svg/SVGMatrix", "getComponent",
+                     "(I)F", a, &ret);
+            OK(ret.f == -2.0f, "inverse translation is -2");
+        }
+    }
+    ret.r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "createSVGRect", "()" D_SVGRAM, NULL, &ret.r);
+    tmp = ret.r;
+    OK(st == NJ_OK && tmp != NULL, "createSVGRect works");
+    if (tmp) {
+        a[0].f = 20.0f;
+        call_ref(vm, tmp, "org/w3c/dom/svg/SVGRect", "setWidth", "(F)V", a, NULL);
+        call_ref(vm, tmp, "org/w3c/dom/svg/SVGRect", "setHeight", "(F)V", a, NULL);
+        a[0].r = nj_string_new(vm, "viewBox");
+        a[1].r = tmp;
+        st = call_ref(vm, root, "org/w3c/dom/svg/SVGElement", "setRectTrait",
+                      "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGRect;)V",
+                      a, NULL);
+        OK(st == NJ_OK, "setRectTrait accepts valid rect");
+        a[0].f = -1.0f;
+        call_ref(vm, tmp, "org/w3c/dom/svg/SVGRect", "setWidth", "(F)V",
+                 a, NULL);
+        a[0].r = nj_string_new(vm, "viewBox");
+        a[1].r = tmp;
+        st = call_ref(vm, root, "org/w3c/dom/svg/SVGElement", "setRectTrait",
+                      "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGRect;)V",
+                      a, NULL);
+        OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+           "setRectTrait rejects negative width");
+        clear_exc(vm);
+    }
+
+    ret.r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "createSVGPath", "()" D_SVGPATH, NULL, &ret.r);
+    tmp = ret.r;
+    OK(st == NJ_OK && tmp != NULL, "createSVGPath works");
+    if (tmp) {
+        a[0].f = 1.0f;
+        a[1].f = 2.0f;
+        st = call_ref(vm, tmp, "org/w3c/dom/svg/SVGPath", "lineTo",
+                      "(FF)V", a, NULL);
+        OK(st == NJ_OK, "path.lineTo executes");
+        a[0].r = nj_string_new(vm, "d");
+        a[1].r = tmp;
+        st = call_ref(vm, p1, "org/w3c/dom/svg/SVGElement", "setPathTrait",
+                      "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGPath;)V",
+                      a, NULL);
+        OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+           "setPathTrait rejects path not beginning with MOVE_TO");
+        clear_exc(vm);
+        ret.r = NULL;
+        call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                 "createSVGPath", "()" D_SVGPATH, NULL, &ret.r);
+        tmp = ret.r;
+        if (tmp) {
+            a[0].f = 1.0f; a[1].f = 2.0f;
+            call_ref(vm, tmp, "org/w3c/dom/svg/SVGPath", "moveTo",
+                     "(FF)V", a, NULL);
+            a[0].f = 5.0f; a[1].f = 6.0f;
+            call_ref(vm, tmp, "org/w3c/dom/svg/SVGPath", "lineTo",
+                     "(FF)V", a, NULL);
+            a[0].f = 7.0f; a[1].f = 8.0f; a[2].f = 9.0f; a[3].f = 10.0f;
+            call_ref(vm, tmp, "org/w3c/dom/svg/SVGPath", "quadTo",
+                     "(FFFF)V", a, NULL);
+            call_ref(vm, tmp, "org/w3c/dom/svg/SVGPath", "close",
+                     "()V", NULL, NULL);
+            ret.i = -1;
+            call_val(vm, tmp, "org/w3c/dom/svg/SVGPath",
+                     "getNumberOfSegments", "()I", NULL, &ret);
+            OK(ret.i == 4, "path has 4 segments");
+            a[0].i = 0;
+            ret.i = -1;
+            call_val(vm, tmp, "org/w3c/dom/svg/SVGPath", "getSegment",
+                     "(I)S", a, &ret);
+            OK(ret.i == 77, "first path segment is MOVE_TO");
+            a[0].i = 3;
+            ret.i = -1;
+            call_val(vm, tmp, "org/w3c/dom/svg/SVGPath", "getSegment",
+                     "(I)S", a, &ret);
+            OK(ret.i == 90, "last path segment is CLOSE");
+            a[0].i = 2; a[1].i = 3;
+            ret.f = 0.0f;
+            call_val(vm, tmp, "org/w3c/dom/svg/SVGPath", "getSegmentParam",
+                     "(II)F", a, &ret);
+            OK(ret.f == 10.0f, "quadTo final y=10");
+            a[0].i = 0; a[1].i = 2;
+            st = call_val(vm, tmp, "org/w3c/dom/svg/SVGPath", "getSegmentParam",
+                          "(II)F", a, &ret);
+            OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 1),
+               "getSegmentParam rejects out-of-range param");
+            clear_exc(vm);
+            a[0].r = nj_string_new(vm, "d");
+            a[1].r = tmp;
+            st = call_ref(vm, p1, "org/w3c/dom/svg/SVGElement", "setPathTrait",
+                          "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGPath;)V",
+                          a, NULL);
+            OK(st == NJ_OK, "setPathTrait accepts valid path");
+            ret.r = NULL;
+            a[0].r = nj_string_new(vm, "d");
+            st = call_ref(vm, p1, "org/w3c/dom/svg/SVGElement", "getPathTrait",
+                          "(Ljava/lang/String;)" D_SVGPATH, a, &ret.r);
+            OK(st == NJ_OK && ret.r != NULL, "getPathTrait round-trips");
+            if (ret.r) {
+                nj_ref path_rt = ret.r;
+                st = call_val(vm, path_rt, "org/w3c/dom/svg/SVGPath",
+                         "getNumberOfSegments", "()I", NULL, &ret);
+                OK(ret.i == 4, "round-tripped path has 4 segments");
+            }
+        }
+    }
+
+    ret.r = NULL;
+    a[0].i = 10; a[1].i = 20; a[2].i = 30; a[3].r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "createSVGRGBColor", "(III)" D_SVGRGB, a, &ret.r);
+    tmp = ret.r;
+    OK(st == NJ_OK && tmp != NULL, "createSVGRGBColor works");
+    if (tmp) {
+        ret.i = -1;
+        call_val(vm, tmp, "org/w3c/dom/svg/SVGRGBColor", "getGreen", "()I",
+                 NULL, &ret);
+        OK(ret.i == 20, "RGB green is 20");
+        a[0].r = nj_string_new(vm, "fill");
+        a[1].r = tmp;
+        st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement", "setRGBColorTrait",
+                      "(Ljava/lang/String;Lorg/w3c/dom/svg/SVGRGBColor;)V",
+                      a, NULL);
+        OK(st == NJ_OK, "setRGBColorTrait accepts color");
+        ret.r = NULL;
+        a[0].r = nj_string_new(vm, "fill");
+        st = call_ref(vm, r1, "org/w3c/dom/svg/SVGElement",
+                      "getRGBColorTrait", "(Ljava/lang/String;)" D_SVGRGB,
+                      a, &ret.r);
+        OK(st == NJ_OK && ret.r != NULL, "getRGBColorTrait returns color");
+        if (ret.r) {
+            nj_ref col_rt = ret.r;
+            st = call_val(vm, col_rt, "org/w3c/dom/svg/SVGRGBColor", "getBlue", "()I",
+                     NULL, &ret);
+            OK(st == NJ_OK && ret.i == 30, "color trait blue is 30");
+        }
+    }
+    a[0].i = 256; a[1].i = 0; a[2].i = 0;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "createSVGRGBColor", "(III)" D_SVGRGB, a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/svg/SVGException", 1),
+       "createSVGRGBColor rejects 256");
+    clear_exc(vm);
+
+    /* SVGSVGElement scale/translate live state. */
+    ret.f = 0.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "getCurrentScale",
+             "()F", NULL, &ret);
+    OK(ret.f == 1.0f, "default currentScale is 1");
+    a[0].f = 0.0f;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "setCurrentScale", "(F)V", a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+       "setCurrentScale(0) raises INVALID_ACCESS_ERR");
+    clear_exc(vm);
+    a[0].f = 2.0f;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "setCurrentScale", "(F)V", a, NULL);
+    OK(st == NJ_OK, "setCurrentScale(2) works");
+    ret.r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                  "getCurrentTranslate", "()" D_SVGPOINT, NULL, &ret.r);
+    OK(st == NJ_OK && ret.r != NULL, "getCurrentTranslate returns point");
+    el = ret.r;
+    if (el) {
+        a[0].f = 5.0f;
+        call_ref(vm, el, "org/w3c/dom/svg/SVGPoint", "setX", "(F)V", a, NULL);
+        ret.f = 0.0f;
+        call_val(vm, el, "org/w3c/dom/svg/SVGPoint", "getX", "()F", NULL, &ret);
+        OK(ret.f == 5.0f, "currentTranslate x=5");
+        ret.r = NULL;
+        call_ref(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                 "getCurrentTranslate", "()" D_SVGPOINT, NULL, &ret.r);
+        OK(ret.r != NULL, "second getCurrentTranslate works");
+        if (ret.r) {
+            call_val(vm, ret.r, "org/w3c/dom/svg/SVGPoint", "getX", "()F",
+                     NULL, &ret);
+            OK(ret.f == 5.0f, "live translate reflects setX");
+        }
+    }
+
+    /* Node tree mutation rules and DOMException codes. */
+    a[0].r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "java/lang/NullPointerException", -1),
+       "appendChild(null) raises NullPointerException");
+    clear_exc(vm);
+    a[0].r = NULL; a[1].r = NULL;
+    st = call_ref(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                  "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                  a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "java/lang/NullPointerException", -1),
+       "createElementNS(null, null) raises NPE");
+    clear_exc(vm);
+    a[0].r = nj_string_new(vm, "http://www.w3.org/2000/svg");
+    st = call_ref(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                  "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                  a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "java/lang/NullPointerException", -1),
+       "createElementNS(valid, null) raises NPE");
+    clear_exc(vm);
+    a[0].r = nj_string_new(vm, "urn:not-svg");
+    a[1].r = nj_string_new(vm, "rect");
+    st = call_ref(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                  "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                  a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "createElementNS rejects foreign namespace");
+    clear_exc(vm);
+    a[0].r = nj_string_new(vm, "http://www.w3.org/2000/svg");
+    a[1].r = nj_string_new(vm, "script");
+    st = call_ref(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                  "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                  a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "createElementNS rejects unsupported tag");
+    clear_exc(vm);
+    {
+        static const char *const tags[] = {
+            "rect", "circle", "ellipse", "line", "path", "use", "image",
+            "text", "a", "g"
+        };
+        unsigned i;
+        for (i = 0; i < sizeof(tags) / sizeof(tags[0]); i++) {
+            el = make_elem(vm, doc, tags[i]);
+            OK(el != NULL, "createElementNS supports required tag");
+        }
+    }
+    a[0].r = nj_string_new(vm, "g1");
+    st = call_ref(vm, doc, "org/w3c/dom/Document", "getElementById",
+                  "(Ljava/lang/String;)Lorg/w3c/dom/Element;", a, &ret.r);
+    OK(st == NJ_OK && ret.r == g1, "getElementById finds g1 wrapper");
+    a[0].r = NULL;
+    st = call_ref(vm, doc, "org/w3c/dom/Document", "getElementById",
+                  "(Ljava/lang/String;)Lorg/w3c/dom/Element;", a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "java/lang/NullPointerException", -1),
+       "getElementById(null) raises NPE");
+    clear_exc(vm);
+
+    el = make_elem(vm, doc, "g");
+    OK(el != NULL, "created g element");
+    if (el) {
+        a[0].r = nj_string_new(vm, "g2");
+        call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "setId",
+                 "(Ljava/lang/String;)V", a, NULL);
+        a[0].r = el;
+        st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                      "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+        OK(st == NJ_OK && ret.r == el, "appendChild(g2) works");
+        tmp = doc_by_id(vm, doc, "g2");
+        OK(tmp == el, "getElementById finds appended g2");
+        el2 = make_elem(vm, doc, "g");
+        a[0].r = nj_string_new(vm, "g2");
+        st = call_ref(vm, el2, "org/w3c/dom/svg/SVGElement", "setId",
+                 "(Ljava/lang/String;)V", a, NULL);
+        OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+           "setId rejects duplicate element id");
+        clear_exc(vm);
+        a[0].r = el;
+        st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                      "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+        OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+           "appendChild rejects moving an element with an id");
+        clear_exc(vm);
+        a[0].r = el;
+        st = call_ref(vm, root, "org/w3c/dom/Node", "removeChild",
+                      "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+        OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+           "removeChild rejects element with id");
+        clear_exc(vm);
+        a[0].r = el;
+        st = call_ref(vm, el, "org/w3c/dom/Node", "appendChild",
+                      "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+        OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 3),
+           "appendChild(self) raises HIERARCHY_REQUEST_ERR");
+        clear_exc(vm);
+    }
+    {
+        nj_ref g1a = doc_by_id(vm, doc, "g1");
+        a[0].r = g1a;
+        st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                      "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+        OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 15),
+           "appendChild rejects moving g1 with id");
+        clear_exc(vm);
+    }
+    el = make_elem(vm, doc, "path");
+    a[0].r = el;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(st == NJ_OK, "appendChild(no-id path) works");
+    a[0].r = el;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "removeChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(st == NJ_OK, "removeChild(no-id path) works");
+    st = call_ref(vm, root, "org/w3c/dom/Node", "removeChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 8),
+       "removeChild twice raises NOT_FOUND_ERR");
+    clear_exc(vm);
+    el = make_elem(vm, doc, "path");
+    a[0].r = el; a[1].r = NULL;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "insertBefore",
+                  "(Lorg/w3c/dom/Node;Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;",
+                  a, &ret.r);
+    OK(st == NJ_OK && ret.r == el, "insertBefore(child, null) appends");
+    a[0].r = make_elem(vm, doc, "circle");
+    a[1].r = r1; /* not a direct child of root */
+    st = call_ref(vm, root, "org/w3c/dom/Node", "insertBefore",
+                  "(Lorg/w3c/dom/Node;Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;",
+                  a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 8),
+       "insertBefore rejects non-child reference");
+    clear_exc(vm);
+    a[0].r = el;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "removeChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(st == NJ_OK, "cleanup inserted path");
+    a[0].r = root;
+    st = call_ref(vm, doc, "org/w3c/dom/Node", "removeChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "Document.removeChild root raises NOT_SUPPORTED_ERR");
+    clear_exc(vm);
+
+    img2 = new_svg_image(vm, xml);
+    doc2 = img2 ? get_doc(vm, img2) : NULL;
+    other = doc2 ? make_elem(vm, doc2, "rect") : NULL;
+    a[0].r = other;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(other && st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 4),
+       "appendChild rejects element from another document");
+    clear_exc(vm);
+    el = make_elem(vm, doc, "path");
+    a[0].r = el;
+    st = call_ref(vm, doc, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, &ret.r);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 3),
+       "Document rejects a second document element");
+    clear_exc(vm);
+}
+
+static nj_ref make_elem(nj_vm *vm, nj_ref doc, const char *qname)
+{
+    nj_value a[2], r;
+    nj_status st;
+    a[0].r = nj_string_new(vm, "http://www.w3.org/2000/svg");
+    a[1].r = nj_string_new(vm, qname);
+    r.r = NULL;
+    st = nj_call(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                 "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                 a, &r);
+    return st == NJ_OK && r.r ? nj_root(vm, r.r) : NULL;
+}
+
+static nj_status set_trait_str(nj_vm *vm, nj_ref el, const char *name,
+                               const char *value)
+{
+    nj_value a[2];
+    a[0].r = name ? nj_string_new(vm, name) : NULL;
+    a[1].r = value ? nj_string_new(vm, value) : NULL;
+    return nj_call(vm, el, "org/w3c/dom/svg/SVGElement", "setTrait",
+                   "(Ljava/lang/String;Ljava/lang/String;)V", a, NULL);
+}
+
+static nj_ref new_svg_image_handler(nj_vm *vm, const char *xml,
+                                    nj_ref handler)
+{
+    nj_ref bais, bytes, img = NULL;
+    nj_class *bc;
+    nj_u4 mark;
+    nj_value args[2];
+    nj_status st;
+
+    bc = nj_class_lookup(vm, "java/io/ByteArrayInputStream");
+    if (!bc) return NULL;
+    bytes = nj_byte_array_new(vm, (nj_u4)strlen(xml));
+    if (!bytes) return NULL;
+    memcpy(nj_array_data(bytes), xml, strlen(xml));
+    bais = nj_object_new(vm, "java/io/ByteArrayInputStream");
+    if (!bais) return NULL;
+    mark = nj_root_mark(vm);
+    bais = nj_root(vm, bais);
+    args[0].r = bytes;
+    st = nj_call_special(vm, bais, "java/io/ByteArrayInputStream", "<init>",
+                         "([B)V", args, NULL);
+    if (st != NJ_OK) { nj_root_release(vm, mark); return NULL; }
+    args[0].r = bais;
+    args[1].r = NULL;
+    args[1].r = handler;
+    {
+        nj_value ret;
+        ret.r = NULL;
+        st = nj_call_static(vm, "javax/microedition/m2g/SVGImage", "createImage",
+                            "(Ljava/io/InputStream;Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/ScalableImage;",
+                            args, &ret);
+        img = ret.r;
+    }
+    nj_root_release(vm, mark);
+    if (st == NJ_OK && img) nj_root(vm, img);
+    return st == NJ_OK ? img : NULL;
+}
+
+static nj_ref new_svg_image(nj_vm *vm, const char *xml)
+{
+    return new_svg_image_handler(vm, xml, NULL);
+}
+
+
+static float geom_f(nj_vm *vm, nj_ref o, const char *cls, const char *name)
+{
+    nj_value r;
+    r.f = -99999.0f;
+    if (call_val(vm, o, cls, name, "()F", NULL, &r) != NJ_OK ||
+        nj_has_exception(vm))
+        return -99999.0f;
+    return r.f;
+}
+
+static nj_ref geom_rect(nj_vm *vm, nj_ref o, const char *cls,
+                        const char *name)
+{
+    nj_value args[0];
+    nj_ref r = NULL;
+    if (call_ref(vm, o, cls, name, "()Lorg/w3c/dom/svg/SVGRect;",
+                 args, &r) != NJ_OK || nj_has_exception(vm) || !r)
+        return NULL;
+    return r;
+}
+
+static nj_ref geom_ctm(nj_vm *vm, nj_ref o)
+{
+    nj_ref r = NULL;
+    if (call_ref(vm, o, "org/w3c/dom/svg/SVGLocatableElement",
+                 "getScreenCTM", "()Lorg/w3c/dom/svg/SVGMatrix;",
+                 NULL, &r) != NJ_OK || nj_has_exception(vm))
+        return NULL;
+    return r;
+}
+
+static void rect_is(nj_vm *vm, nj_ref r, float x, float y, float w, float h,
+                    const char *msg)
+{
+    int ok = r != NULL;
+    if (ok) {
+        float gx, gy, gw, gh;
+        gx = geom_f(vm, r, "org/w3c/dom/svg/SVGRect", "getX");
+        gy = geom_f(vm, r, "org/w3c/dom/svg/SVGRect", "getY");
+        gw = geom_f(vm, r, "org/w3c/dom/svg/SVGRect", "getWidth");
+        gh = geom_f(vm, r, "org/w3c/dom/svg/SVGRect", "getHeight");
+        ok = gx > x - 0.01f && gx < x + 0.01f &&
+             gy > y - 0.01f && gy < y + 0.01f &&
+             gw > w - 0.01f && gw < w + 0.01f &&
+             gh > h - 0.01f && gh < h + 0.01f;
+        if (!ok) printf("  rect(%s) = %.3f,%.3f %.3fx%.3f\n", msg,
+                        gx, gy, gw, gh);
+    }
+    OK(ok, msg);
+}
+
+static void mat_is(nj_vm *vm, nj_ref m, float a, float b, float c, float d,
+                   float e, float f, const char *msg)
+{
+    int ok = m != NULL;
+    if (ok) {
+        float v[6];
+        int i;
+        for (i = 0; i < 6; i++) {
+            nj_value arg, ret;
+            arg.i = i;
+            ret.f = -99999.0f;
+            if (call_val(vm, m, "org/w3c/dom/svg/SVGMatrix",
+                         "getComponent", "(I)F", &arg, &ret) != NJ_OK ||
+                nj_has_exception(vm)) {
+                ok = 0;
+                break;
+            }
+            v[i] = ret.f;
+        }
+        if (ok) {
+            const float want[6] = {a, b, c, d, e, f};
+            for (i = 0; i < 6; i++)
+                if (v[i] < want[i] - 0.01f || v[i] > want[i] + 0.01f) ok = 0;
+            if (!ok) printf("  mat(%s) = %.3f %.3f %.3f %.3f %.3f %.3f\n",
+                            msg, v[0], v[1], v[2], v[3], v[4], v[5]);
+        }
+    }
+    OK(ok, msg);
+}
+
+static void test_m2g_geometry(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" "
+        "viewBox=\"0 0 50 50\">"
+        "<g id=\"g\" transform=\"translate(10,20) scale(2)\">"
+        "<rect id=\"r\" x=\"1\" y=\"2\" width=\"3\" height=\"4\" "
+        "transform=\"translate(5,0)\"/>"
+        "<rect id=\"hidden\" x=\"0\" y=\"0\" width=\"90\" height=\"90\" "
+        "style=\"display: none\"/>"
+        "</g></svg>";
+    const char *nested =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" "
+        "viewBox=\"0 0 100 100\">"
+        "<svg id=\"s\" x=\"10\" y=\"20\" width=\"50\" height=\"50\" "
+        "viewBox=\"0 0 25 25\">"
+        "<rect id=\"r2\" x=\"1\" y=\"2\" width=\"4\" height=\"6\"/>"
+        "</svg></svg>";
+    const char *par =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" "
+        "viewBox=\"0 0 50 50\" preserveAspectRatio=\"xMaxYMax meet\">"
+        "<rect id=\"q\" x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>"
+        "</svg>";
+    nj_ref img, doc, root, r, g, hr;
+
+    img = new_svg_image(vm, xml);
+    OK(img != NULL, "geometry fixture parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    root = get_root(vm, doc);
+    g = doc_by_id(vm, doc, "g");
+    r = doc_by_id(vm, doc, "r");
+    hr = doc_by_id(vm, doc, "hidden");
+    OK(root && g && r && hr, "geometry elements found");
+
+    rect_is(vm, geom_rect(vm, r, "org/w3c/dom/svg/SVGLocatableElement",
+                          "getBBox"), 1, 2, 3, 4,
+            "rect getBBox is local without own transform");
+    rect_is(vm, geom_rect(vm, g, "org/w3c/dom/svg/SVGLocatableElement",
+                          "getBBox"), 6, 2, 3, 4,
+            "group getBBox applies child transform");
+    rect_is(vm, geom_rect(vm, root, "org/w3c/dom/svg/SVGLocatableElement",
+                          "getBBox"), 22, 24, 6, 8,
+            "root getBBox applies nested transforms");
+    rect_is(vm, geom_rect(vm, hr, "org/w3c/dom/svg/SVGLocatableElement",
+                          "getBBox"), 0, 0, 0, 0,
+            "display:none element has empty getBBox");
+
+    mat_is(vm, geom_ctm(vm, r), 4, 0, 0, 4, 40, 40,
+           "rect screen CTM includes transforms and viewBox");
+    mat_is(vm, geom_ctm(vm, g), 4, 0, 0, 4, 20, 40,
+           "group screen CTM includes own transform");
+    mat_is(vm, geom_ctm(vm, root), 2, 0, 0, 2, 0, 0,
+           "root screen CTM maps viewBox to viewport");
+
+    rect_is(vm, geom_rect(vm, r, "org/w3c/dom/svg/SVGLocatableElement",
+                          "getScreenBBox"), 44, 48, 12, 16,
+            "rect getScreenBBox uses full CTM");
+    {
+        nj_value args[2];
+        nj_ref det = NULL, sm = NULL, sb = NULL;
+        args[0].r = nj_string_new(vm, "http://www.w3.org/2000/svg");
+        args[1].r = nj_string_new(vm, "rect");
+        OK(call_ref(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                    "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                    args, &det) == NJ_OK && det != NULL,
+           "detached rect created");
+        if (det) {
+            sm = geom_ctm(vm, det);
+            OK(sm == NULL, "detached element getScreenCTM returns null");
+            if (sm) nj_root_release(vm, nj_root_mark(vm));
+            if (call_ref(vm, det, "org/w3c/dom/svg/SVGLocatableElement",
+                         "getScreenBBox",
+                         "()Lorg/w3c/dom/svg/SVGRect;", NULL, &sb) != NJ_OK ||
+                sb != NULL)
+                OK(0, "detached element getScreenBBox returns null");
+            else
+                OK(1, "detached element getScreenBBox returns null");
+        }
+    }
+
+    img = new_svg_image(vm, nested);
+    OK(img != NULL, "nested svg fixture parses");
+    if (img) {
+        doc = get_doc(vm, img);
+        r = doc_by_id(vm, doc, "r2");
+        g = doc_by_id(vm, doc, "s");
+        OK(r && g, "nested elements found");
+        mat_is(vm, geom_ctm(vm, g), 2, 0, 0, 2, 10, 20,
+               "nested svg CTM includes x/y and viewBox");
+        mat_is(vm, geom_ctm(vm, r), 2, 0, 0, 2, 10, 20,
+               "rect inside nested svg inherits CTM");
+        rect_is(vm, geom_rect(vm, r, "org/w3c/dom/svg/SVGLocatableElement",
+                              "getScreenBBox"), 12, 24, 8, 12,
+                "screen bbox inside nested svg");
+        rect_is(vm, geom_rect(vm, g, "org/w3c/dom/svg/SVGLocatableElement",
+                              "getBBox"), 1, 2, 4, 6,
+                "nested svg getBBox is in its user space");
+    }
+
+    img = new_svg_image(vm, par);
+    OK(img != NULL, "preserveAspectRatio fixture parses");
+    if (img) {
+        doc = get_doc(vm, img);
+        r = doc_by_id(vm, doc, "q");
+        OK(r != NULL, "par rect found");
+        mat_is(vm, geom_ctm(vm, r), 2, 0, 0, 2, 100, 0,
+               "xMaxYMax meet aligns viewBox to right");
+        rect_is(vm, geom_rect(vm, r, "org/w3c/dom/svg/SVGLocatableElement",
+                              "getScreenBBox"), 100, 0, 20, 20,
+                "aligned screen bbox");
+    }
+
+    /* Viewport changes update the screen mapping. */
+    img = new_svg_image(vm, xml);
+    if (img) {
+        nj_value a[1];
+        a[0].i = 200;
+        OK(call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                    "setViewportWidth", "(I)V", a, NULL) == NJ_OK,
+           "setViewportWidth succeeds");
+        a[0].i = 100;
+        OK(call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                    "setViewportHeight", "(I)V", a, NULL) == NJ_OK,
+           "setViewportHeight succeeds");
+        doc = get_doc(vm, img);
+        r = doc_by_id(vm, doc, "r");
+        mat_is(vm, geom_ctm(vm, r), 4, 0, 0, 4, 90, 40,
+               "CTM tracks updated viewport dimensions");
+    }
+}
+
+static void test_m2g_resources_events(nj_vm *vm)
+{
+    static const nj_builtin_method hm[] = {
+        {"requestResource",
+         "(Ljavax/microedition/m2g/ScalableImage;Ljava/lang/String;)V",
+         NJ_ACC_PUBLIC},
+        {"requestCompleted",
+         "(Ljava/lang/String;Ljava/io/InputStream;)V", NJ_ACC_PUBLIC},
+        {"handleEvent", "(Lorg/w3c/dom/events/Event;)V", NJ_ACC_PUBLIC}
+    };
+    static const nj_builtin_class hclass = {
+        "test/M2GHandler", "java/lang/Object", NJ_ACC_PUBLIC, NULL, 0,
+        hm, 3
+    };
+    static const char *resxml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">"
+        "<image xlink:href=\"res/a.png\" x=\"1\" y=\"1\" width=\"4\" height=\"4\"/>"
+        "<image xlink:href=\"res/a.png\" x=\"1\" y=\"1\" width=\"4\" height=\"4\"/>"
+        "<image xlink:href=\"data:image/png;base64,AAAA\" x=\"1\" y=\"1\" "
+        "width=\"4\" height=\"4\"/>"
+        "</svg>";
+    static const char *hitxml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"30\">"
+        "<rect id=\"hit\" x=\"1\" y=\"2\" width=\"10\" height=\"12\" fill=\"red\"/>"
+        "</svg>";
+    nj_u4 mark = nj_root_mark(vm);
+    nj_class *hc;
+    nj_ref handler, img, doc, rect, listener;
+    nj_value a[4], rv;
+    nj_status st;
+
+    hc = nj_class_create_builtin(vm, &hclass);
+    OK(hc != NULL, "test ExternalResourceHandler class created");
+    if (!hc) return;
+    hc->methods[0].native = test_handler_request;
+    hc->methods[1].native = test_handler_completed;
+    hc->methods[2].native = test_handler_event;
+    handler = nj_root(vm, nj_object_new(vm, hclass.name));
+    OK(handler != NULL, "test handler instance created");
+    if (!handler) return;
+
+    g_resource_calls = 0;
+    g_resource_uri[0] = 0;
+    img = new_svg_image_handler(vm, resxml, handler);
+    OK(img != NULL, "SVG with external images parses");
+    if (!img) {
+        if (vm->exception) nj_clear_exception(vm);
+    } else {
+        OK(g_resource_calls == 1,
+           "ExternalResourceHandler called once per unique non-data URI");
+        OK(strcmp(g_resource_uri, "res/a.png") == 0,
+           "external resource URI passed to requestResource");
+        a[0].r = nj_string_new(vm, "res/a.png");
+        a[1].r = NULL;
+        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                      "requestCompleted",
+                      "(Ljava/lang/String;Ljava/io/InputStream;)V", a, NULL);
+        OK(st == NJ_OK, "requestCompleted(null) marks resource unavailable");
+        a[0].r = nj_string_new(vm, "res/unknown.png");
+        a[1].r = NULL;
+        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                      "requestCompleted",
+                      "(Ljava/lang/String;Ljava/io/InputStream;)V", a, NULL);
+        OK(st == NJ_OK, "requestCompleted for unknown URI is ignored");
+    }
+
+    img = new_svg_image(vm, hitxml);
+    OK(img != NULL, "hit-test fixture parses");
+    if (img) {
+        doc = get_doc(vm, img);
+        rect = doc_by_id(vm, doc, "hit");
+        OK(rect != NULL, "hit-test rect found");
+        if (rect) {
+            nj_class *svg = nj_class_lookup(vm, "org/w3c/dom/svg/SVGElement");
+            nj_class *loc = nj_class_lookup(vm, "org/w3c/dom/svg/SVGLocatableElement");
+            nj_class *animc = nj_class_lookup(vm, "org/w3c/dom/svg/SVGAnimationElement");
+            nj_class *svgroot = nj_class_lookup(vm, "org/w3c/dom/svg/SVGSVGElement");
+            OK(svg && nj_class_is_assignable(rect->cls, svg),
+               "rect wrapper is an SVGElement");
+            OK(loc && nj_class_is_assignable(rect->cls, loc),
+               "rect wrapper is an SVGLocatableElement");
+            OK(animc && !nj_class_is_assignable(rect->cls, animc),
+               "rect wrapper is not an SVGAnimationElement");
+            OK(svgroot && !nj_class_is_assignable(rect->cls, svgroot),
+               "rect wrapper is not an SVGSVGElement");
+
+            a[0].r = nj_string_new(vm, "click");
+            a[1].r = handler;
+            a[2].i = 0;
+            st = call_val(vm, rect,
+                          "org/w3c/dom/events/EventTarget",
+                          "addEventListener",
+                          "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                          a, NULL);
+            OK(st == NJ_OK, "addEventListener(click, false) works");
+            g_event_calls = 0;
+            a[0].r = nj_string_new(vm, "click");
+            a[1].i = 5;
+            a[2].i = 6;
+            st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                          "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                          a, NULL);
+            OK(st == NJ_OK && g_event_calls == 1,
+               "dispatchMouseEvent hits the rect under the pointer");
+            a[1].i = 15;
+            a[2].i = 6;
+            st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                          "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                          a, NULL);
+            OK(st == NJ_OK && g_event_calls == 1,
+               "dispatchMouseEvent outside any shape dispatches nothing");
+
+            a[1].r = handler;
+            a[2].i = 1;
+            st = call_val(vm, rect,
+                          "org/w3c/dom/events/EventTarget",
+                          "addEventListener",
+                          "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                          a, NULL);
+            OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+               "capture listener raises NOT_SUPPORTED_ERR");
+            nj_clear_exception(vm);
+
+            a[1].r = handler;
+            a[2].i = 0;
+            st = call_val(vm, rect,
+                          "org/w3c/dom/events/EventTarget",
+                          "removeEventListener",
+                          "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                          a, NULL);
+            OK(st == NJ_OK, "removeEventListener works");
+            a[0].r = nj_string_new(vm, "click");
+            a[1].i = 5;
+            a[2].i = 6;
+            st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                          "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                          a, NULL);
+            OK(st == NJ_OK && g_event_calls == 1,
+               "removed listener no longer runs");
+
+            /* Focus events and error codes. */
+            {
+                static const char *focus_events[] = {
+                    "DOMFocusIn", "DOMFocusOut", "DOMActivate"
+                };
+                int fi;
+                for (fi = 0; fi < 3; fi++) {
+                    a[0].r = nj_string_new(vm, focus_events[fi]);
+                    a[1].r = handler;
+                    a[2].i = 0;
+                    st = call_val(vm, rect,
+                                  "org/w3c/dom/events/EventTarget",
+                                  "addEventListener",
+                                  "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                  a, NULL);
+                    OK(st == NJ_OK, "focus/activation listener added");
+                }
+                g_event_calls = 0;
+                a[0].r = rect;
+                st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                              "focusOn", "(Lorg/w3c/dom/svg/SVGElement;)V",
+                              a, NULL);
+                OK(st == NJ_OK && g_event_calls == 1,
+                   "focusOn focused element dispatches DOMFocusIn");
+                st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                              "focusOn", "(Lorg/w3c/dom/svg/SVGElement;)V",
+                              a, NULL);
+                OK(st == NJ_OK && g_event_calls == 1,
+                   "focusOn same element dispatches nothing");
+                st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                              "activate", "()V", NULL, NULL);
+                OK(st == NJ_OK && g_event_calls == 2,
+                   "activate dispatches DOMActivate to focused element");
+
+                {
+                    nj_ref img2 = new_svg_image(vm, hitxml);
+                    nj_ref doc2 = img2 ? get_doc(vm, img2) : NULL;
+                    nj_ref rect2 = doc2 ? doc_by_id(vm, doc2, "hit") : NULL;
+                    OK(rect2 != NULL, "second document rect exists");
+                    if (rect2) {
+                        a[0].r = rect2;
+                        st = call_val(vm, img,
+                                      "javax/microedition/m2g/SVGImage",
+                                      "focusOn",
+                                      "(Lorg/w3c/dom/svg/SVGElement;)V",
+                                      a, NULL);
+                        OK(st != NJ_OK &&
+                           is_exc_code(vm, "org/w3c/dom/DOMException", 4),
+                           "focusOn foreign document raises WRONG_DOCUMENT_ERR");
+                        clear_exc(vm);
+                        OK(g_event_calls == 2,
+                           "rejected focus change dispatches no focus events");
+                    }
+                }
+                a[0].r = NULL;
+                st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                              "focusOn", "(Lorg/w3c/dom/svg/SVGElement;)V",
+                              a, NULL);
+                OK(st == NJ_OK && g_event_calls == 3,
+                   "focusOn(null) dispatches DOMFocusOut");
+                st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                              "activate", "()V", NULL, NULL);
+                OK(st == NJ_OK && g_event_calls == 3,
+                   "activate without focus dispatches nothing");
+
+                /* Pointer release on an animator canvas must hit-test
+                 * instead of unconditionally activating the root. */
+                {
+                    nj_ref anim, canvas;
+                    nj_value r2;
+                    a[0].r = img;
+                    a[1].r = NULL;
+                    r2.r = NULL;
+                    st = nj_call_static(vm, "javax/microedition/m2g/SVGAnimator",
+                                        "createAnimator",
+                                        "(Ljavax/microedition/m2g/SVGImage;)Ljavax/microedition/m2g/SVGAnimator;",
+                                        a, &r2);
+                    anim = r2.r;
+                    if (st == NJ_OK && anim) nj_root(vm, anim);
+                    canvas = NULL;
+                    if (anim) {
+                        st = call_ref(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                                      "getTargetComponent",
+                                      "()Ljava/lang/Object;", NULL, &canvas);
+                    }
+                    OK(canvas != NULL, "animator canvas exists for pointer test");
+                    if (canvas) {
+                        g_event_calls = 0;
+                        a[0].i = 5; a[1].i = 6;
+                        st = call_val(vm, canvas, "javax/microedition/lcdui/Canvas",
+                                      "pointerReleased", "(II)V", a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 1,
+                           "canvas pointerReleased hits rect (DOMActivate)");
+                        a[0].i = 15; a[1].i = 6;
+                        st = call_val(vm, canvas, "javax/microedition/lcdui/Canvas",
+                                      "pointerReleased", "(II)V", a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 1,
+                           "canvas pointerReleased outside rect dispatches nothing");
+                    }
+                }
+            }
+        }
+    }
+    nj_root_release(vm, mark);
+    (void)listener;
+    (void)rv;
+}
+
+int main(void)
+{
+    nj_port port;
+    nj_vm *vm;
+    nj_class *c;
+    nj_ref img, doc, root, node, g, anim, sg, canvas, lcimg, gfx;
+    nj_value args[8], ret;
+    nj_status st;
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"30\" "
+        "viewBox=\"0 0 20 30\"><rect id=\"r1\" x=\"1\" y=\"2\" width=\"10\" "
+        "height=\"12\" fill=\"#ff0000\"/></svg>";
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    printf("== nano_j2me javax.microedition.m2g test ==\n");
+    memset(&port, 0, sizeof(port));
+    if (nj_port_headless(&port) != NJ_OK) return 2;
+    vm = nj_vm_create(&port, 8u * 1024u * 1024u);
+    if (!vm) return 2;
+
+    /* Public classes and the single-super interface chains. */
+    c = nj_class_lookup(vm, "javax/microedition/m2g/SVGImage");
+    OK(c != NULL, "SVGImage exists");
+    OK(c && strcmp(c->super_name, "javax/microedition/m2g/ScalableImage") == 0,
+       "SVGImage extends ScalableImage");
+    OK(nj_class_lookup(vm, "javax/microedition/m2g/SVGAnimator") != NULL,
+       "SVGAnimator exists");
+    OK(nj_class_lookup(vm, "javax/microedition/m2g/ScalableGraphics") != NULL,
+       "ScalableGraphics exists");
+    OK(nj_class_lookup(vm, "javax/microedition/m2g/ExternalResourceHandler") != NULL,
+       "ExternalResourceHandler exists");
+    OK(nj_class_lookup(vm, "javax/microedition/m2g/SVGEventListener") != NULL,
+       "SVGEventListener exists");
+    c = nj_class_lookup(vm, "org/w3c/dom/svg/SVGElement");
+    OK(c != NULL, "SVGElement exists");
+    OK(nj_class_lookup(vm, "org/w3c/dom/Document") != NULL, "Document exists");
+    OK(nj_class_lookup(vm, "org/w3c/dom/events/EventTarget") != NULL,
+       "EventTarget exists");
+    {
+        nj_class *et = nj_class_lookup(vm, "org/w3c/dom/events/EventTarget");
+        nj_class *svg = nj_class_lookup(vm, "org/w3c/dom/svg/SVGSVGElement");
+        nj_class *loc = nj_class_lookup(vm, "org/w3c/dom/svg/SVGLocatableElement");
+        OK(et && c && nj_class_is_assignable(c, et),
+           "SVGElement implements EventTarget");
+        OK(svg && loc && nj_class_is_assignable(svg, loc),
+           "SVGSVGElement extends SVGLocatableElement");
+    }
+
+    /* Public constants are installed after class linking. */
+    {
+        nj_field *f = nj_field_lookup(vm, "org/w3c/dom/svg/SVGPath", "MOVE_TO",
+                                      "S", 1);
+        nj_field *g = nj_field_lookup(vm, "javax/microedition/m2g/ScalableGraphics",
+                                      "RENDERING_QUALITY_HIGH", "I", 1);
+        OK(f && nj_field_read_int(vm, NULL, f) == 77, "SVGPath.MOVE_TO == 77");
+        OK(g && nj_field_read_int(vm, NULL, g) == 2,
+           "ScalableGraphics.RENDERING_QUALITY_HIGH == 2");
+        f = nj_field_lookup(vm, "org/w3c/dom/DOMException", "INDEX_SIZE_ERR",
+                            "S", 1);
+        OK(f && nj_field_read_int(vm, NULL, f) == 1,
+           "DOMException.INDEX_SIZE_ERR == 1");
+    }
+
+    /* Empty SVG image: default 100x100 document with an SVG root. */
+    args[0].r = NULL;
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGImage", "createEmptyImage",
+                        "(Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/SVGImage;",
+                        args, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "SVGImage.createEmptyImage succeeds");
+    img = ret.r;
+    if (img) {
+        ret.i = 0;
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "getViewportWidth", "()I", NULL, &ret);
+        OK(st == NJ_OK && ret.i == 100, "empty image default viewport width 100");
+        ret.i = 0;
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "getViewportHeight", "()I", NULL, &ret);
+        OK(st == NJ_OK && ret.i == 100, "empty image default viewport height 100");
+        ret.r = NULL;
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "getDocument", "()" D_DOCUMENT, NULL, &ret);
+        OK(st == NJ_OK && ret.r != NULL, "getDocument returns a Document");
+        doc = ret.r;
+        if (doc) {
+            args[0].r = nj_string_new(vm, "http://www.w3.org/2000/svg");
+            args[1].r = nj_string_new(vm, "rect");
+            ret.r = NULL;
+            st = nj_call(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                         "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                         args, &ret);
+            OK(st == NJ_OK && ret.r != NULL, "Document.createElementNS(rect) works");
+            node = ret.r;
+            if (node) {
+                args[0].r = nj_string_new(vm, "fill-rule");
+                args[1].r = nj_string_new(vm, "evenodd");
+                st = nj_call(vm, node, "org/w3c/dom/svg/SVGElement", "setTrait",
+                             "(Ljava/lang/String;Ljava/lang/String;)V", args, NULL);
+                OK(st == NJ_OK, "setTrait(fill-rule) works");
+                ret.r = NULL;
+                st = nj_call(vm, node, "org/w3c/dom/svg/SVGElement", "getTrait",
+                             "(Ljava/lang/String;)Ljava/lang/String;", args, &ret);
+                OK(st == NJ_OK && ret.r &&
+                   nj_string_equals_utf8(ret.r, "evenodd"),
+                   "getTrait(fill-rule) returns the stored value");
+            }
+        }
+    }
+
+    /* Parse an SVG document through ScalableImage.createImage(InputStream). */
+    img = new_svg_image(vm, xml);
+    OK(img != NULL, "SVGImage.createImage parses a simple SVG");
+    if (img) {
+        ret.i = 0;
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "getViewportWidth", "()I", NULL, &ret);
+        OK(st == NJ_OK && ret.i == 20, "parsed SVG viewport width 20");
+        ret.i = 0;
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "getViewportHeight", "()I", NULL, &ret);
+        OK(st == NJ_OK && ret.i == 30, "parsed SVG viewport height 30");
+    }
+
+    /* Bad XML must surface as IOException. */
+    img = new_svg_image(vm, "<svg><broken");
+    OK(img == NULL && has_exc(vm, "java/io/IOException"),
+       "malformed SVG raises IOException");
+    nj_clear_exception(vm);
+
+    /* Animator and its Canvas component. */
+    args[0].r = img /* NULL: previous parse failed */;
+    {
+        nj_ref empty = NULL;
+        nj_value a[1];
+        nj_value r2;
+        a[0].r = NULL;
+        st = nj_call_static(vm, "javax/microedition/m2g/SVGImage",
+                            "createEmptyImage",
+                            "(Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/SVGImage;",
+                            a, &r2);
+        if (st == NJ_OK) empty = r2.r;
+        args[0].r = empty;
+        args[1].r = NULL;
+        ret.r = NULL;
+        st = nj_call_static(vm, "javax/microedition/m2g/SVGAnimator",
+                            "createAnimator",
+                            "(Ljavax/microedition/m2g/SVGImage;)Ljavax/microedition/m2g/SVGAnimator;",
+                            args, &ret);
+        OK(st == NJ_OK && ret.r != NULL, "SVGAnimator.createAnimator works");
+        anim = ret.r;
+        if (anim) {
+            ret.r = NULL;
+            st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                         "getTargetComponent", "()Ljava/lang/Object;", NULL, &ret);
+            OK(st == NJ_OK && ret.r != NULL, "animator target component exists");
+            canvas = ret.r;
+            OK(canvas && nj_class_is_assignable(canvas->cls,
+                                                nj_class_lookup(vm, "javax/microedition/lcdui/Canvas")),
+               "target component is a Canvas");
+            ret.f = 0.0f;
+            st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                         "getTimeIncrement", "()F", NULL, &ret);
+            OK(st == NJ_OK && ret.f > 0.09f && ret.f < 0.11f,
+               "default time increment is 0.1");
+            st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                         "play", "()V", NULL, NULL);
+            OK(st == NJ_OK, "play from stopped succeeds");
+            st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                         "play", "()V", NULL, NULL);
+            OK(st != NJ_OK && has_exc(vm, "java/lang/IllegalStateException"),
+               "play while playing raises IllegalStateException");
+            nj_clear_exception(vm);
+            st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                         "pause", "()V", NULL, NULL);
+            OK(st == NJ_OK, "pause from playing succeeds");
+            st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                         "stop", "()V", NULL, NULL);
+            OK(st == NJ_OK, "stop from paused succeeds");
+        }
+    }
+
+    /* ScalableGraphics validation and drawing through real Graphics. */
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/ScalableGraphics",
+                        "createInstance", "()" D_SGRAPH, NULL, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "ScalableGraphics.createInstance works");
+    sg = ret.r;
+    if (sg) {
+        args[0].i = 3;
+        st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                     "setRenderingQuality", "(I)V", args, NULL);
+        OK(st != NJ_OK && has_exc(vm, "java/lang/IllegalArgumentException"),
+           "invalid rendering quality raises IAE");
+        nj_clear_exception(vm);
+        args[0].i = 1;
+        st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                     "setRenderingQuality", "(I)V", args, NULL);
+        OK(st == NJ_OK, "RENDERING_QUALITY_LOW accepted");
+        args[0].f = 1.5f;
+        st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                     "setTransparency", "(F)V", args, NULL);
+        OK(st != NJ_OK && has_exc(vm, "java/lang/IllegalArgumentException"),
+           "transparency > 1 raises IAE");
+        nj_clear_exception(vm);
+        args[0].f = 0.5f;
+        st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                     "setTransparency", "(F)V", args, NULL);
+        OK(st == NJ_OK, "transparency 0.5 accepted");
+
+        args[0].i = 32;
+        args[1].i = 32;
+        ret.r = NULL;
+        st = nj_call_static(vm, "javax/microedition/lcdui/Image", "createImage",
+                            "(II)Ljavax/microedition/lcdui/Image;", args, &ret);
+        OK(st == NJ_OK && ret.r != NULL, "LCDUI Image.createImage works");
+        lcimg = ret.r;
+        ret.r = NULL;
+        st = nj_call(vm, lcimg, "javax/microedition/lcdui/Image", "getGraphics",
+                     "()" D_GRFX, NULL, &ret);
+        OK(st == NJ_OK && ret.r != NULL, "Image.getGraphics works");
+        gfx = ret.r;
+        args[0].r = gfx;
+        st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                     "bindTarget", "(Ljava/lang/Object;)V", args, NULL);
+        OK(st == NJ_OK, "bindTarget(Graphics) succeeds");
+
+        /* Render the parsed SVG into the real image's Graphics. */
+        img = new_svg_image(vm, xml);
+        OK(img != NULL, "valid SVG image parses for rendering");
+        if (img) {
+            args[0].i = 0;
+            args[1].i = 0;
+            args[2].r = img;
+            st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                         "render", "(IILjavax/microedition/m2g/ScalableImage;)V",
+                         args, NULL);
+            OK(st == NJ_OK, "ScalableGraphics.render completes without error");
+            args[0].r = NULL;
+            st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                         "releaseTarget", "()V", NULL, NULL);
+            OK(st == NJ_OK, "releaseTarget after render succeeds");
+            st = nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                         "releaseTarget", "()V", NULL, NULL);
+            OK(st != NJ_OK && has_exc(vm, "java/lang/IllegalStateException"),
+               "double releaseTarget raises IllegalStateException");
+            nj_clear_exception(vm);
+        }
+    }
+
+    test_m2g_dom(vm);
+    test_m2g_geometry(vm);
+    test_m2g_resources_events(vm);
+    nj_vm_destroy(vm);
+    printf("%d passed, %d failed\n", g_pass, g_fail);
+    nj_port_shutdown(&port);
+    return g_fail ? 1 : 0;
+}
