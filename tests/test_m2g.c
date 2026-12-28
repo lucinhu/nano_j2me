@@ -1184,6 +1184,14 @@ static void test_m2g_resources_events(nj_vm *vm)
         "text-anchor=\"end\">ABCDEFGHIJ</text>"
         "<text id=\"unfilled\" x=\"180\" y=\"28\" font-size=\"4\" "
         "fill=\"none\" text-anchor=\"end\">ABCDEFGHIJ</text>"
+        "<rect id=\"pepaint\" x=\"150\" y=\"2\" width=\"10\" height=\"10\" "
+        "fill=\"none\" pointer-events=\"painted\"/>"
+        "<g visibility=\"hidden\">"
+        "<rect id=\"pevis\" x=\"170\" y=\"2\" width=\"10\" height=\"10\" "
+        "fill=\"red\" pointer-events=\"visible\"/>"
+        "<rect id=\"peall\" x=\"190\" y=\"2\" width=\"10\" height=\"10\" "
+        "fill=\"red\" pointer-events=\"all\"/>"
+        "</g>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
     nj_class *hc;
@@ -1577,6 +1585,49 @@ static void test_m2g_resources_events(nj_vm *vm)
                                       a, NULL);
                         OK(st == NJ_OK && g_event_calls == 0,
                            "fill=none text is not hit");
+                    }
+                }
+                {
+                    nj_ref painted = doc_by_id(vm, doc, "pepaint");
+                    nj_ref visible = doc_by_id(vm, doc, "pevis");
+                    nj_ref allpe = doc_by_id(vm, doc, "peall");
+                    OK(painted && visible && allpe, "pointer-events elements found");
+                    if (painted && visible && allpe) {
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        call_val(vm, painted,
+                                 "org/w3c/dom/events/EventTarget",
+                                 "addEventListener",
+                                 "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                 a, NULL);
+                        call_val(vm, visible,
+                                 "org/w3c/dom/events/EventTarget",
+                                 "addEventListener",
+                                 "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                 a, NULL);
+                        call_val(vm, allpe,
+                                 "org/w3c/dom/events/EventTarget",
+                                 "addEventListener",
+                                 "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                 a, NULL);
+                        g_event_calls = 0;
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].i = 155; a[2].i = 6;
+                        call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                 "dispatchMouseEvent", "(Ljava/lang/String;II)V", a, NULL);
+                        OK(g_event_calls == 0,
+                           "painted pointer-events ignores unfilled shape");
+                        a[1].i = 175;
+                        call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                 "dispatchMouseEvent", "(Ljava/lang/String;II)V", a, NULL);
+                        OK(g_event_calls == 0,
+                           "visible pointer-events respects visibility hidden");
+                        a[1].i = 195;
+                        call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                 "dispatchMouseEvent", "(Ljava/lang/String;II)V", a, NULL);
+                        OK(g_event_calls == 1,
+                           "all pointer-events hits hidden painted shape");
                     }
                 }
             }

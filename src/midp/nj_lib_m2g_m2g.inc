@@ -1114,21 +1114,36 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y,
                             float vw, float vh)
 {
     const char *name = n->name ? n->name : "";
-    int fill = 1, stroke = 0, pe_any = 0;
+    int fill = 1, stroke = 0;
+    int pe_vis = 1, pe_fill = -1, pe_stroke = -1;
     char pe[64];
     float sw, f;
     if (m2g_hget(n, "pointer-events", pe, (int)sizeof(pe))) {
         if (m2g_ceq(pe, "none")) return 0;
-        if (m2g_ceq(pe, "all") || m2g_ceq(pe, "visible") ||
-            m2g_ceq(pe, "painted")) pe_any = 1;
+        else if (m2g_ceq(pe, "all")) {
+            pe_vis = 0; pe_fill = 1; pe_stroke = 1;
+        } else if (m2g_ceq(pe, "visible")) {
+            pe_fill = 1; pe_stroke = 1;
+        } else if (m2g_ceq(pe, "painted")) {
+            pe_vis = 0;
+        } else if (m2g_ceq(pe, "visibleFill")) {
+            pe_fill = 1; pe_stroke = 0;
+        } else if (m2g_ceq(pe, "visibleStroke")) {
+            pe_fill = 0; pe_stroke = 1;
+        } else if (m2g_ceq(pe, "fill")) {
+            pe_vis = 0; pe_fill = 1; pe_stroke = 0;
+        } else if (m2g_ceq(pe, "stroke")) {
+            pe_vis = 0; pe_fill = 0; pe_stroke = 1;
+        }
     }
-    if (!pe_any) {
+    if (pe_vis) {
         if (m2g_hget(n, "visibility", pe, (int)sizeof(pe)) &&
             (m2g_ceq(pe, "hidden") || m2g_ceq(pe, "collapse")))
             return 0;
     }
     m2g_hpaint(n, &fill, &stroke);
-    if (pe_any) { fill = 1; stroke = 1; }
+    if (pe_fill >= 0) fill = pe_fill;
+    if (pe_stroke >= 0) stroke = pe_stroke;
     sw = m2g_hstroke_width(n);
     if (m2g_ceq(name, "rect")) {
         float x0 = m2g_hlen(n, "x", vw, 0.0f), y0 = m2g_hlen(n, "y", vh, 0.0f);
