@@ -31,7 +31,7 @@ repeated unless the code changed the path the verification used.
 
 ## 2026-12-27 JSR-226 M2G and SVG support
 
-- **VERIFIED** `test_m2g` runs **210 checks, 0 failed** and covers the 23
+- **VERIFIED** `test_m2g` runs **248 checks, 0 failed** and covers the 23
   official M2G/DOM/event/SVG types, interface assignability, constants,
   `createImage` from stream/URL (including `IOException` on bad XML),
   `ExternalResourceHandler` deduplication and `requestCompleted`, trait
@@ -39,24 +39,25 @@ repeated unless the code changed the path the verification used.
   segments, geometry/viewport/CTM, mouse/focus/activation events and the
   `ScalableGraphics`/`SVGAnimator` state checks.  The test is registered in
   `cmake/tests/Formats.cmake` and also passes in the `build-asan` tree
-  (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 210/0, no sanitizer
+  (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 248/0, no sanitizer
   reports).
-- **VERIFIED** `cmake --build build -j 8` completes all 135 targets; full
+- **VERIFIED** `cmake --build build -j 8` completes all 310 targets; full
   `ctest --test-dir build -j 8` passes every test except the three local
   `check_reference_frame*` checks, which need the unprovisioned FreeJ2ME
   reference harness (the three fail with `reference run exited 1` before any
   M2G code runs).  The headless run
   `./build/nj2me --port headless --size 240x320 --run-frames 5 119.jar`
-  reaches Doom.Doom, exits 0 and releases 1153 host blocks, confirming that
+  reaches Doom.Doom, exits 0 and releases 1156 host blocks, confirming that
   the previously missing `SVGImage`/`SVGAnimator`/`SVGEventListener` symbols
   are resolved.
 - **Scope** — `src/midp/nj_m2g.h`, `nj_m2g_svg.c`, `nj_m2g_render.c`,
   `nj_lib_m2g.c` and the `.inc` class/native/API tables implement the parser,
-  DOM/SVG traits, static renderer, external-resource callback path and
-  animator state surface.  The **not-yet-implemented** pieces are SVG SMIL
-  animation playback/redraw scheduling (the animator stores time/state but
-  does not advance it) and raster `<image>` drawing (the DOM and handler path
-  are implemented); `invokeLater` executes synchronously.  Details:
+  DOM/SVG traits, 2D renderer with raster `<image>` drawing,
+  external-resource callback path, a minimal SMIL animation timeline
+  (animate/set/animateColor/animateTransform with timer-driven playback and
+  queued `invokeLater`) and the animator state machine.  Remaining limits are
+  the wider SVG 1.2/SMIL features (full event-triggered timing, spline/paced
+  interpolation, filters, gradients/patterns and CSS stylesheets).  Details:
   [the M2G note](notes/2026-12-27-m2g-jsr226.md).
 
 ## 2026-12-27 Vulkan present font sharpness

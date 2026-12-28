@@ -429,7 +429,10 @@ static const nj_builtin_field m2g_animimpl_fields[] = {
     F("_canvas", "Ljava/lang/Object;", 0),
     F("_listener", "Ljavax/microedition/m2g/SVGEventListener;", 0),
     F("_state", "I", 0),
-    F("_timeInc", "F", 0)
+    F("_timeInc", "F", 0),
+    F("_timer", "Ljava/util/Timer;", 0),
+    F("_task", "Ljava/lang/Object;", 0),
+    F("_queue", "Ljava/util/Vector;", 0)
 };
 static const nj_builtin_method m2g_animimpl_methods[] = {
     M("setSVGEventListener", "(Ljavax/microedition/m2g/SVGEventListener;)V", M2G_PUB),
@@ -441,6 +444,14 @@ static const nj_builtin_method m2g_animimpl_methods[] = {
     M("getTargetComponent", "()Ljava/lang/Object;", M2G_PUB),
     M("invokeAndWait", "(Ljava/lang/Runnable;)V", M2G_PUB),
     M("invokeLater", "(Ljava/lang/Runnable;)V", M2G_PUB)
+};
+
+static const nj_builtin_field m2g_animtask_fields[] = {
+    F("_anim", "Ljavax/microedition/m2g/SVGAnimator;", 0)
+};
+static const nj_builtin_method m2g_animtask_methods[] = {
+    M("<init>", "(Ljavax/microedition/m2g/SVGAnimator;)V", M2G_PUB),
+    M("run", "()V", M2G_PUB)
 };
 
 static const nj_builtin_field m2g_canvasimpl_fields[] = {
@@ -543,6 +554,9 @@ const nj_builtin_class nj_lib_m2g_classes[] = {
     { CN_ANIMIMPL, CN_SVGANIMATOR, M2G_PUB,
       m2g_animimpl_fields, NF(m2g_animimpl_fields),
       m2g_animimpl_methods, NF(m2g_animimpl_methods) },
+    { CN_ANIMTASK, "java/util/TimerTask", M2G_PUB,
+      m2g_animtask_fields, NF(m2g_animtask_fields),
+      m2g_animtask_methods, NF(m2g_animtask_methods) },
     { CN_CANVASIMPL, CN_CANVAS, M2G_PUB,
       m2g_canvasimpl_fields, NF(m2g_canvasimpl_fields),
       m2g_canvasimpl_methods, NF(m2g_canvasimpl_methods) }
@@ -675,7 +689,9 @@ const nj_native_entry nj_lib_m2g_table[] = {
     NA(CN_ANIMIMPL, "stop", "()V", m2g_anim_stop),
     NA(CN_ANIMIMPL, "getTargetComponent", "()Ljava/lang/Object;", m2g_anim_get_component),
     NA(CN_ANIMIMPL, "invokeAndWait", "(Ljava/lang/Runnable;)V", m2g_anim_invoke),
-    NA(CN_ANIMIMPL, "invokeLater", "(Ljava/lang/Runnable;)V", m2g_anim_invoke),
+    NA(CN_ANIMIMPL, "invokeLater", "(Ljava/lang/Runnable;)V", m2g_anim_invoke_later),
+    NA(CN_ANIMTASK, "<init>", "(Ljavax/microedition/m2g/SVGAnimator;)V", m2g_animtask_init),
+    NA(CN_ANIMTASK, "run", "()V", m2g_animtask_run),
     NA(CN_CANVASIMPL, "paint", "(Ljavax/microedition/lcdui/Graphics;)V", m2g_canvas_paint),
     NA(CN_CANVASIMPL, "keyPressed", "(I)V", m2g_canvas_key_pressed),
     NA(CN_CANVASIMPL, "keyReleased", "(I)V", m2g_canvas_key_released),

@@ -1047,7 +1047,10 @@ NJFN(m2g_svg_get_time)
 NJFN(m2g_svg_set_time)
 {
     m2g_doc *d = m2g_self_doc(vm, NJ_THIS(args));
-    if (d) d->current_time = NJ_ARG_FLOAT(args, 0);
+    if (d) {
+        d->current_time = NJ_ARG_FLOAT(args, 0);
+        m2g_anim_update(vm, d, d->current_time);
+    }
     return NJ_OK;
 }
 
@@ -1084,5 +1087,16 @@ NJFN(m2g_svg_create_rgb)
     return ret->r ? NJ_OK : nj_throw_oom(vm);
 }
 
-NJFN(m2g_anim_element_begin) { (void)vm; (void)args; (void)ret; return NJ_OK; }
-NJFN(m2g_anim_element_end) { (void)vm; (void)args; (void)ret; return NJ_OK; }
+NJFN(m2g_anim_element_begin)
+{
+    m2g_node *n = m2g_self_node(vm, NJ_THIS(args));
+    m2g_anim_begin(vm, n, NJ_ARG_FLOAT(args, 0));
+    return NJ_OK;
+}
+
+NJFN(m2g_anim_element_end)
+{
+    m2g_node *n = m2g_self_node(vm, NJ_THIS(args));
+    m2g_anim_end(vm, n, NJ_ARG_FLOAT(args, 0));
+    return NJ_OK;
+}

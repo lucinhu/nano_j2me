@@ -90,6 +90,7 @@ static int m2g_node_name_in(const m2g_node *n, const char *const *names)
 #define CN_COLORIMPL   "com/lucinhu/nj2me/m2g/ColorImpl"
 #define CN_EVENTIMPL   "com/lucinhu/nj2me/m2g/EventImpl"
 #define CN_ANIMIMPL    "com/lucinhu/nj2me/m2g/AnimatorImpl"
+#define CN_ANIMTASK    "com/lucinhu/nj2me/m2g/AnimTaskImpl"
 #define CN_CANVASIMPL  "com/lucinhu/nj2me/m2g/M2GCanvas"
 #define CN_CANVAS      "javax/microedition/lcdui/Canvas"
 #define CN_GRAPHICS    "javax/microedition/lcdui/Graphics"

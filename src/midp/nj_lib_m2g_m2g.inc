@@ -122,6 +122,11 @@ static m2g_res *m2g_res_add(nj_vm *vm, m2g_image *im, const char *uri)
     r->uri = u;
     r->data = NULL;
     r->len = 0;
+    r->pixels = NULL;
+    r->pw = 0;
+    r->ph = 0;
+    r->decoded = 0;
+    r->decode_ok = 0;
     r->requested = 0;
     r->complete = 0;
     r->next = im->res;
@@ -129,11 +134,134 @@ static m2g_res *m2g_res_add(nj_vm *vm, m2g_image *im, const char *uri)
     return r;
 }
 
+static int m2g_ci_eq_n(const char *a, const char *b, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) {
+        char ca = a[i];
+        char cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+        if (!ca) return 1;
+    }
+    return 1;
+}
+
+static int m2g_b64_val(char c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+/* Decode a data: URI into r->data.  The M2G API requires embedded data URIs
+ * to be loaded without going through the application's resource handler. */
+static void m2g_decode_data_uri(nj_vm *vm, m2g_res *r)
+{
+    const char *p, *comma, *meta, *data;
+    size_t mlen, dlen, cap, n = 0;
+    int b64 = 0;
+    unsigned char *out;
+    if (!r || !r->uri) return;
+    p = r->uri;
+    if (!m2g_str_prefix(p, "data:")) return;
+    meta = p + 5;
+    comma = meta;
+    while (*comma && *comma != ',') comma++;
+    if (*comma != ',') return;
+    data = comma + 1;
+    mlen = (size_t)(comma - meta);
+    {
+        size_t i = 0;
+        while (i < mlen) {
+            size_t start = i;
+            while (i < mlen && meta[i] != ';') i++;
+            if (i - start == 6 && m2g_ci_eq_n(meta + start, "base64", 6)) b64 = 1;
+            if (i < mlen) i++;
+        }
+    }
+    dlen = 0;
+    while (data[dlen]) dlen++;
+    if (b64) {
+        cap = (dlen / 4u + 1u) * 3u + 4u;
+    } else {
+        cap = dlen + 1u;
+    }
+    out = (unsigned char *)nj_host_alloc(vm, (nj_size)cap);
+    if (!out) return;
+    if (b64) {
+        int vals[4];
+        int nv = 0, pad = 0;
+        size_t i = 0;
+        for (; i < dlen; i++) {
+            char c = data[i];
+            int v;
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
+            if (c == '=') {
+                if (nv < 2) { pad = 1; break; }
+                vals[nv++] = 0;
+                pad++;
+                if (nv == 4) {
+                    out[n++] = (unsigned char)((vals[0] << 2) | (vals[1] >> 4));
+                    if (pad < 2) out[n++] = (unsigned char)(((vals[1] & 15) << 4) | (vals[2] >> 2));
+                    if (pad < 1) out[n++] = (unsigned char)(((vals[2] & 3) << 6) | vals[3]);
+                    nv = 0;
+                    if (pad) break;
+                }
+                if (pad >= 2) break;
+                continue;
+            }
+            v = m2g_b64_val(c);
+            if (v < 0) { pad = 1; break; }
+            vals[nv++] = v;
+            if (nv == 4) {
+                out[n++] = (unsigned char)((vals[0] << 2) | (vals[1] >> 4));
+                out[n++] = (unsigned char)(((vals[1] & 15) << 4) | (vals[2] >> 2));
+                out[n++] = (unsigned char)(((vals[2] & 3) << 6) | vals[3]);
+                nv = 0;
+            }
+        }
+        if (nv && !pad) {
+            out[n++] = (unsigned char)((vals[0] << 2) | (vals[1] >> 4));
+            if (nv >= 3) out[n++] = (unsigned char)(((vals[1] & 15) << 4) | (vals[2] >> 2));
+        }
+        (void)pad;
+    } else {
+        size_t i = 0;
+        while (i < dlen) {
+            char c = data[i++];
+            if (c == '%' && i + 1u < dlen) {
+                int h1 = -1, h2 = -1;
+                unsigned char c1 = (unsigned char)data[i], c2 = (unsigned char)data[i + 1];
+                if (c1 >= '0' && c1 <= '9') h1 = c1 - '0';
+                else if (c1 >= 'a' && c1 <= 'f') h1 = c1 - 'a' + 10;
+                else if (c1 >= 'A' && c1 <= 'F') h1 = c1 - 'A' + 10;
+                if (c2 >= '0' && c2 <= '9') h2 = c2 - '0';
+                else if (c2 >= 'a' && c2 <= 'f') h2 = c2 - 'a' + 10;
+                else if (c2 >= 'A' && c2 <= 'F') h2 = c2 - 'A' + 10;
+                if (h1 >= 0 && h2 >= 0) {
+                    out[n++] = (unsigned char)((h1 << 4) | h2);
+                    i += 2u;
+                    continue;
+                }
+            }
+            out[n++] = (unsigned char)c;
+        }
+    }
+    r->data = out;
+    r->len = (nj_u4)n;
+    r->complete = 1;
+}
+
 static nj_status m2g_resource_request_call(nj_vm *vm, nj_ref image,
                                             nj_ref handler, const char *uri)
 {
     nj_ref us;
-    nj_value a[2];
+    nj_value a[3];
     nj_u4 mark;
     nj_status st;
     us = nj_string_new(vm, uri);
@@ -155,13 +283,34 @@ static nj_status m2g_request_one(nj_vm *vm, nj_ref image, m2g_image *im,
                                  nj_ref handler, const char *uri)
 {
     m2g_res *r;
-    if (!uri || !uri[0] || m2g_str_prefix(uri, "data:")) return NJ_OK;
+    if (!uri || !uri[0]) return NJ_OK;
     r = m2g_res_add(vm, im, uri);
     if (!r) return vm->exception ? NJ_ERR : nj_throw_oom(vm);
     if (r->requested) return NJ_OK;
     r->requested = 1;
+    if (m2g_str_prefix(uri, "data:")) {
+        m2g_decode_data_uri(vm, r);
+        return NJ_OK;
+    }
     if (!handler) return NJ_OK;
     return m2g_resource_request_call(vm, image, handler, uri);
+}
+
+m2g_res *m2g_image_lookup_res(nj_vm *vm, m2g_image *im, const char *href)
+{
+    char uri[2048];
+    m2g_res *r;
+    if (!im || !href) return NULL;
+    m2g_uri_resolve(im->base, href, uri, sizeof(uri));
+    r = m2g_res_find(im, uri);
+    if (r) return r;
+    if (im->owner) {
+        nj_ref self = im->owner;
+        nj_ref handler = m2g_rget(vm, self, CN_SVGIMAGE, "_handler", D_EXT);
+        (void)m2g_request_one(vm, self, im, handler, uri);
+        r = m2g_res_find(im, uri);
+    }
+    return r;
 }
 
 static nj_status m2g_request_walk(nj_vm *vm, nj_ref image, m2g_image *im,
@@ -489,6 +638,12 @@ NJFN(m2g_svgimage_request_completed)
         if (st != NJ_OK) return st;
     }
     if (r->data) nj_host_free(vm, r->data);
+    if (r->pixels) nj_host_free(vm, r->pixels);
+    r->pixels = NULL;
+    r->pw = 0;
+    r->ph = 0;
+    r->decoded = 0;
+    r->decode_ok = 0;
     r->data = buf;
     r->len = len;
     r->complete = 1;
@@ -1070,7 +1225,10 @@ NJFN(m2g_svgimage_increment_time)
     m2g_image *im = m2g_image_of(vm, self);
     if (!(s >= 0.0f))
         return nj_throw(vm, "java/lang/IllegalArgumentException", "negative time increment");
-    if (im && im->doc) im->doc->current_time += s;
+    if (im && im->doc) {
+        im->doc->current_time += s;
+        m2g_anim_update(vm, im->doc, im->doc->current_time);
+    }
     return NJ_OK;
 }
 
@@ -1165,6 +1323,111 @@ static int m2g_anim_state(nj_vm *vm, nj_ref anim)
     return m2g_iget(vm, anim, CN_ANIMIMPL, "_state");
 }
 
+/* Stop and detach the periodic timer used to drive animation playback. */
+static void m2g_anim_cancel_timer(nj_vm *vm, nj_ref anim)
+{
+    nj_ref timer = m2g_rget(vm, anim, CN_ANIMIMPL, "_timer",
+                            "Ljava/util/Timer;");
+    m2g_rput(vm, anim, CN_ANIMIMPL, "_timer", "Ljava/util/Timer;", NULL);
+    m2g_rput(vm, anim, CN_ANIMIMPL, "_task", D_OBJECT, NULL);
+    if (timer)
+        (void)nj_call(vm, timer, "java/util/Timer", "cancel", "()V",
+                      NULL, NULL);
+}
+
+/* Run and remove every queued invokeLater Runnable. */
+static nj_status m2g_anim_drain_queue(nj_vm *vm, nj_ref anim)
+{
+    nj_ref q = m2g_rget(vm, anim, CN_ANIMIMPL, "_queue",
+                        "Ljava/util/Vector;");
+    if (!q) return NJ_OK;
+    for (;;) {
+        nj_value out, idx;
+        nj_ref r;
+        nj_u4 mark;
+        nj_status st;
+        idx.i = 0;
+        st = nj_call(vm, q, "java/util/Vector", "size", "()I", NULL, &out);
+        if (st != NJ_OK) return st;
+        if (out.i <= 0) return NJ_OK;
+        out.r = NULL;
+        st = nj_call(vm, q, "java/util/Vector", "elementAt",
+                     "(I)Ljava/lang/Object;", &idx, &out);
+        if (st != NJ_OK) return st;
+        r = out.r;
+        if (!r) {
+            (void)nj_call(vm, q, "java/util/Vector", "removeElementAt",
+                          "(I)V", &idx, NULL);
+            continue;
+        }
+        mark = nj_root_mark(vm);
+        r = nj_root(vm, r);
+        st = nj_call(vm, q, "java/util/Vector", "removeElementAt",
+                     "(I)V", &idx, NULL);
+        if (st == NJ_OK)
+            st = nj_call(vm, r, "java/lang/Runnable", "run", "()V",
+                         NULL, NULL);
+        nj_root_release(vm, mark);
+        if (st != NJ_OK) return st;
+    }
+}
+
+static nj_status m2g_anim_start_timer(nj_vm *vm, nj_ref anim)
+{
+    nj_ref timer, task;
+    float inc = m2g_fget(vm, anim, CN_ANIMIMPL, "_timeInc");
+    nj_s8 period = (nj_s8)(inc * 1000.0f);
+    nj_u4 mark = nj_root_mark(vm);
+    nj_value a[5] = {{0}};
+    nj_status st;
+
+    if (period < 1) period = 1;
+    timer = nj_object_new(vm, "java/util/Timer");
+    if (!timer) {
+        nj_root_release(vm, mark);
+        return nj_throw_oom(vm);
+    }
+    timer = nj_root(vm, timer);
+    st = nj_call_special(vm, timer, "java/util/Timer", "<init>", "()V",
+                         NULL, NULL);
+    if (st != NJ_OK) {
+        nj_root_release(vm, mark);
+        return st;
+    }
+    task = nj_object_new(vm, CN_ANIMTASK);
+    if (!task) {
+        (void)nj_call(vm, timer, "java/util/Timer", "cancel", "()V",
+                      NULL, NULL);
+        nj_root_release(vm, mark);
+        return nj_throw_oom(vm);
+    }
+    task = nj_root(vm, task);
+    a[0].r = anim;
+    st = nj_call_special(vm, task, CN_ANIMTASK, "<init>",
+                         "(Ljavax/microedition/m2g/SVGAnimator;)V",
+                         a, NULL);
+    if (st != NJ_OK) {
+        (void)nj_call(vm, timer, "java/util/Timer", "cancel", "()V",
+                      NULL, NULL);
+        nj_root_release(vm, mark);
+        return st;
+    }
+    m2g_rput(vm, anim, CN_ANIMIMPL, "_timer", "Ljava/util/Timer;", timer);
+    m2g_rput(vm, anim, CN_ANIMIMPL, "_task", D_OBJECT, task);
+    a[0].r = task;
+    a[1].j = period;
+    a[3].j = period;
+    st = nj_call(vm, timer, "java/util/Timer", "schedule",
+                 "(Ljava/util/TimerTask;JJ)V", a, NULL);
+    if (st != NJ_OK) {
+        m2g_anim_cancel_timer(vm, anim);
+        nj_root_release(vm, mark);
+        return st;
+    }
+    nj_root_release(vm, mark);
+    return NJ_OK;
+}
+
 NJFN(m2g_svganimator_create1)
 {
     nj_ref img = NJ_ARG_REF(args, 0);
@@ -1186,6 +1449,21 @@ NJFN(m2g_svganimator_create1)
     m2g_rput(vm, anim, CN_ANIMIMPL, "_listener", D_SVGEL, NULL);
     m2g_iput(vm, anim, CN_ANIMIMPL, "_state", 0);
     m2g_put_translate(vm, anim, CN_ANIMIMPL, "_timeInc", 0.1f);
+    {
+        nj_ref q = nj_object_new(vm, "java/util/Vector");
+        if (!q) {
+            nj_root_release(vm, mark);
+            return nj_throw_oom(vm);
+        }
+        q = nj_root(vm, q);
+        st = nj_call_special(vm, q, "java/util/Vector", "<init>", "()V",
+                             NULL, NULL);
+        if (st != NJ_OK) {
+            nj_root_release(vm, mark);
+            return st;
+        }
+        m2g_rput(vm, anim, CN_ANIMIMPL, "_queue", "Ljava/util/Vector;", q);
+    }
     m2g_rput(vm, canvas, CN_CANVASIMPL, "_anim", D_SVGANIMATOR, anim);
     nj_root_release(vm, mark);
     ret->r = anim;
@@ -1219,6 +1497,12 @@ NJFN(m2g_anim_set_time_inc)
     float f = NJ_ARG_FLOAT(args, 0);
     if (!(f > 0.0f)) return nj_throw(vm, "java/lang/IllegalArgumentException", "invalid time increment");
     m2g_put_translate(vm, NJ_THIS(args), CN_ANIMIMPL, "_timeInc", f);
+    if (m2g_anim_state(vm, NJ_THIS(args)) == 1) {
+        nj_status st;
+        m2g_anim_cancel_timer(vm, NJ_THIS(args));
+        st = m2g_anim_start_timer(vm, NJ_THIS(args));
+        if (st != NJ_OK) return st;
+    }
     return NJ_OK;
 }
 
@@ -1233,6 +1517,12 @@ NJFN(m2g_anim_play)
 {
     int st = m2g_anim_state(vm, NJ_THIS(args));
     if (st == 1) return nj_throw(vm, "java/lang/IllegalStateException", "already playing");
+    if (st != 0 && st != 2)
+        return nj_throw(vm, "java/lang/IllegalStateException", "bad animator state");
+    {
+        nj_status s = m2g_anim_start_timer(vm, NJ_THIS(args));
+        if (s != NJ_OK) return s;
+    }
     m2g_iput(vm, NJ_THIS(args), CN_ANIMIMPL, "_state", 1);
     return NJ_OK;
 }
@@ -1241,6 +1531,7 @@ NJFN(m2g_anim_pause)
 {
     int st = m2g_anim_state(vm, NJ_THIS(args));
     if (st != 1) return nj_throw(vm, "java/lang/IllegalStateException", "not playing");
+    m2g_anim_cancel_timer(vm, NJ_THIS(args));
     m2g_iput(vm, NJ_THIS(args), CN_ANIMIMPL, "_state", 2);
     return NJ_OK;
 }
@@ -1249,6 +1540,7 @@ NJFN(m2g_anim_stop)
 {
     int st = m2g_anim_state(vm, NJ_THIS(args));
     if (st != 1 && st != 2) return nj_throw(vm, "java/lang/IllegalStateException", "not playing");
+    m2g_anim_cancel_timer(vm, NJ_THIS(args));
     m2g_iput(vm, NJ_THIS(args), CN_ANIMIMPL, "_state", 0);
     return NJ_OK;
 }
@@ -1267,6 +1559,63 @@ NJFN(m2g_anim_invoke)
     if (m2g_anim_state(vm, self) == 0)
         return nj_throw(vm, "java/lang/IllegalStateException", "animator is stopped");
     st = nj_call(vm, r, "java/lang/Runnable", "run", "()V", NULL, NULL);
+    return st;
+}
+
+NJFN(m2g_anim_invoke_later)
+{
+    nj_ref self = NJ_THIS(args), r = NJ_ARG_REF(args, 0);
+    nj_ref q;
+    nj_status st;
+    if (!r) return nj_throw(vm, "java/lang/NullPointerException", "runnable is null");
+    if (m2g_anim_state(vm, self) == 0)
+        return nj_throw(vm, "java/lang/IllegalStateException", "animator is stopped");
+    if (m2g_anim_state(vm, self) == 2)
+        return nj_call(vm, r, "java/lang/Runnable", "run", "()V", NULL, NULL);
+    q = m2g_rget(vm, self, CN_ANIMIMPL, "_queue", "Ljava/util/Vector;");
+    if (!q)
+        return nj_call(vm, r, "java/lang/Runnable", "run", "()V", NULL, NULL);
+    {
+        nj_value a;
+        a.r = r;
+        st = nj_call(vm, q, "java/util/Vector", "add",
+                     "(Ljava/lang/Object;)Z", &a, NULL);
+    }
+    return st;
+}
+
+NJFN(m2g_animtask_init)
+{
+    nj_ref self = NJ_THIS(args), anim = NJ_ARG_REF(args, 0);
+    nj_status st;
+    st = nj_call_special(vm, self, "java/util/TimerTask", "<init>", "()V",
+                         NULL, NULL);
+    if (st != NJ_OK) return st;
+    m2g_rput(vm, self, CN_ANIMTASK, "_anim", D_SVGANIMATOR, anim);
+    return NJ_OK;
+}
+
+NJFN(m2g_animtask_run)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_ref anim = m2g_rget(vm, self, CN_ANIMTASK, "_anim", D_SVGANIMATOR);
+    nj_ref img, canvas;
+    nj_value a;
+    nj_status st;
+    if (!anim || m2g_anim_state(vm, anim) != 1) return NJ_OK;
+    st = m2g_anim_drain_queue(vm, anim);
+    if (st != NJ_OK) return st;
+    img = m2g_anim_image(vm, anim);
+    if (img) {
+        a.f = m2g_fget(vm, anim, CN_ANIMIMPL, "_timeInc");
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "incrementTime", "(F)V", &a, NULL);
+        if (st != NJ_OK) return st;
+    }
+    canvas = m2g_rget(vm, anim, CN_ANIMIMPL, "_canvas", D_OBJECT);
+    if (canvas)
+        st = nj_call(vm, canvas, "javax/microedition/lcdui/Canvas",
+                     "repaint", "()V", NULL, NULL);
     return st;
 }
 

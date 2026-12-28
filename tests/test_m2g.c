@@ -26,6 +26,8 @@ static nj_status set_trait_str(nj_vm *vm, nj_ref el, const char *name,
 static nj_ref new_svg_image(nj_vm *vm, const char *xml);
 static nj_ref new_svg_image_handler(nj_vm *vm, const char *xml,
                                     nj_ref handler);
+int nj_midp_image_size(nj_vm *vm, nj_ref image_obj, int *w, int *h);
+nj_u4 *nj_midp_image_pixels(nj_vm *vm, nj_ref image_obj);
 
 static nj_status test_handler_request(nj_vm *vm, nj_thread *th,
                                       nj_value *args, nj_value *ret)
@@ -1287,6 +1289,299 @@ static void test_m2g_resources_events(nj_vm *vm)
     (void)rv;
 }
 
+static void test_m2g_image_render(nj_vm *vm)
+{
+    /* 2x2 RGBA PNG: red, green / blue, transparent. */
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"12\" height=\"12\">"
+        "<image xlink:href=\"data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAE0lEQVR4nGP4z8DwHwyBNIhgAAA/"
+        "0gX7yxemzgAAAABJRU5ErkJggg==\" x=\"1\" y=\"1\" width=\"10\" height=\"10\"/>"
+        "</svg>";
+    nj_ref img = new_svg_image(vm, xml);
+    nj_ref sg = NULL, lcimg = NULL, gfx = NULL;
+    nj_value args[3], ret;
+    nj_status st;
+    int w = 0, h = 0;
+    nj_u4 *px;
+    nj_u4 bg;
+
+    OK(img != NULL, "image fixture parses");
+    st = nj_call_static(vm, "javax/microedition/m2g/ScalableGraphics",
+                        "createInstance", "()Ljavax/microedition/m2g/ScalableGraphics;",
+                        NULL, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "ScalableGraphics instance for image test");
+    sg = ret.r;
+    args[0].i = 20;
+    args[1].i = 20;
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/lcdui/Image", "createImage",
+                        "(II)Ljavax/microedition/lcdui/Image;", args, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "LCDUI image for SVG image render");
+    lcimg = ret.r;
+    ret.r = NULL;
+    st = nj_call(vm, lcimg, "javax/microedition/lcdui/Image", "getGraphics",
+                 "()" D_GRFX, NULL, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "LCDUI graphics for SVG image render");
+    gfx = ret.r;
+    if (img && sg && lcimg && gfx) {
+        px = nj_midp_image_pixels(vm, lcimg);
+        bg = px ? px[0] : 0;
+        args[0].r = gfx;
+        OK(nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                   "bindTarget", "(Ljava/lang/Object;)V", args, NULL) == NJ_OK,
+           "bind image-render target");
+        args[0].i = 0;
+        args[1].i = 0;
+        args[2].r = img;
+        OK(nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics",
+                   "render", "(IILjavax/microedition/m2g/ScalableImage;)V",
+                   args, NULL) == NJ_OK,
+           "render SVG with embedded image");
+        OK(nj_midp_image_size(vm, lcimg, &w, &h) == 1 && w == 20 && h == 20,
+           "rendered image dimensions");
+        px = nj_midp_image_pixels(vm, lcimg);
+        OK(px != NULL, "rendered pixel buffer readable");
+        if (px) {
+            OK(px[0] == bg, "pixel outside image stays untouched");
+            OK((px[2 * 20 + 2] >> 24) == 255u &&
+               ((px[2 * 20 + 2] >> 16) & 255u) == 255u &&
+               ((px[2 * 20 + 2] >> 8) & 255u) == 0u,
+               "image pixel red");
+            OK((px[2 * 20 + 8] >> 24) == 255u &&
+               ((px[2 * 20 + 8] >> 8) & 255u) == 255u,
+               "image pixel green");
+            OK((px[8 * 20 + 2] >> 24) == 255u &&
+               (px[8 * 20 + 2] & 255u) == 255u,
+               "image pixel blue");
+            OK(px[8 * 20 + 8] == bg, "transparent image pixel leaves background");
+        }
+    }
+}
+
+
+static float anim_f(nj_vm *vm, nj_ref el, const char *name)
+{
+    nj_value a[1], r;
+    a[0].r = nj_string_new(vm, name);
+    r.f = -99999.0f;
+    if (call_val(vm, el, "org/w3c/dom/svg/SVGElement", "getFloatTrait",
+                 "(Ljava/lang/String;)F", a, &r) != NJ_OK)
+        return -99999.0f;
+    return r.f;
+}
+
+static int anim_rgb(nj_vm *vm, nj_ref el, const char *name,
+                    int *rr, int *gg, int *bb)
+{
+    nj_value a[1], r;
+    a[0].r = nj_string_new(vm, name);
+    r.r = NULL;
+    if (call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "getRGBColorTrait",
+                 "(Ljava/lang/String;)Lorg/w3c/dom/svg/SVGRGBColor;",
+                 a, &r.r) != NJ_OK || !r.r)
+        return 0;
+    {
+        nj_value c;
+        c.i = 0;
+        call_val(vm, r.r, "org/w3c/dom/svg/SVGRGBColor", "getRed", "()I",
+                 NULL, &c);
+        *rr = c.i;
+        call_val(vm, r.r, "org/w3c/dom/svg/SVGRGBColor", "getGreen", "()I",
+                 NULL, &c);
+        *gg = c.i;
+        call_val(vm, r.r, "org/w3c/dom/svg/SVGRGBColor", "getBlue", "()I",
+                 NULL, &c);
+        *bb = c.i;
+    }
+    return 1;
+}
+
+static void test_m2g_animation(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+        "<rect id=\"r\" x=\"0\" y=\"2\" fill=\"#000000\">"
+        "<animate id=\"ax\" attributeName=\"x\" from=\"0\" to=\"10\" dur=\"2s\" fill=\"freeze\"/>"
+        "<animateColor id=\"ac\" attributeName=\"fill\" from=\"#000000\" to=\"#ffffff\" dur=\"2s\" fill=\"freeze\"/>"
+        "<animateTransform id=\"at\" attributeName=\"transform\" type=\"translate\" from=\"0,0\" to=\"10,20\" dur=\"2s\" fill=\"freeze\"/>"
+        "<set id=\"si\" attributeName=\"y\" to=\"7\" begin=\"indefinite\" dur=\"1s\"/>"
+        "<set id=\"sg\" attributeName=\"fill\" to=\"#00ff00\" begin=\"3s\" dur=\"1s\" fill=\"freeze\"/>"
+        "</rect>"
+        "</svg>";
+    nj_ref img, doc, root, r, ax, si;
+    nj_value a[2], v;
+    nj_status st;
+    nj_ref js = NULL, mat = NULL;
+
+    img = new_svg_image(vm, xml);
+    OK(img != NULL, "animation fixture parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    root = get_root(vm, doc);
+    r = doc_by_id(vm, doc, "r");
+    ax = doc_by_id(vm, doc, "ax");
+    si = doc_by_id(vm, doc, "si");
+    OK(root && r && ax && si, "animation elements found");
+    if (!root || !r) return;
+
+    /* t = 0 */
+    OK(anim_f(vm, r, "x") > -0.01f && anim_f(vm, r, "x") < 0.01f,
+       "animate x at t=0 is 0");
+    {
+        int cr = -1, cg = -1, cb = -1;
+        OK(anim_rgb(vm, r, "fill", &cr, &cg, &cb) && cr == 0 && cg == 0 && cb == 0,
+           "animateColor fill at t=0 is black");
+    }
+
+    /* t = 1 */
+    a[0].f = 1.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, r, "x") > 4.99f && anim_f(vm, r, "x") < 5.01f,
+       "animate x at t=1 is 5");
+    {
+        int cr = -1, cg = -1, cb = -1;
+        OK(anim_rgb(vm, r, "fill", &cr, &cg, &cb) &&
+           cr >= 127 && cr <= 128 && cg >= 127 && cg <= 128 &&
+           cb >= 127 && cb <= 128, "animateColor fill at t=1 is gray");
+    }
+    a[0].r = nj_string_new(vm, "transform");
+    mat = NULL;
+    call_ref(vm, r, "org/w3c/dom/svg/SVGElement", "getMatrixTrait",
+             "(Ljava/lang/String;)Lorg/w3c/dom/svg/SVGMatrix;", a, &mat);
+    OK(mat != NULL, "animateTransform produces matrix at t=1");
+    if (mat) {
+        a[0].i = 4; v.f = -1;
+        call_val(vm, mat, "org/w3c/dom/svg/SVGMatrix", "getComponent",
+                 "(I)F", a, &v);
+        OK(v.f > 4.9f && v.f < 5.1f, "animateTransform e at t=1 is 5");
+        a[0].i = 5; v.f = -1;
+        call_val(vm, mat, "org/w3c/dom/svg/SVGMatrix", "getComponent",
+                 "(I)F", a, &v);
+        OK(v.f > 9.9f && v.f < 10.1f, "animateTransform f at t=1 is 10");
+    }
+
+    /* t = 2: freeze values. */
+    a[0].f = 2.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, r, "x") > 9.99f && anim_f(vm, r, "x") < 10.01f,
+       "animate x at t=2 is 10");
+
+    /* t = 3.5: delayed set overrides fill (order in doc puts it last). */
+    a[0].f = 3.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    {
+        int cr = -1, cg = -1, cb = -1;
+        OK(anim_rgb(vm, r, "fill", &cr, &cg, &cb) &&
+           cr == 0 && cg == 255 && cb == 0,
+           "delayed set fill at t=3.5 is green");
+    }
+
+    /* beginElementAt/endElementAt on an indefinite set. */
+    a[0].f = 0.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, r, "y") > 1.99f && anim_f(vm, r, "y") < 2.01f,
+       "base y before begin");
+    if (ax) {
+        a[0].f = 0.0f;
+        st = call_val(vm, si, "org/w3c/dom/svg/SVGAnimationElement",
+                      "beginElementAt", "(F)V", a, NULL);
+        OK(st == NJ_OK, "beginElementAt succeeds");
+        a[0].f = 0.25f;
+        call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+                 "(F)V", a, NULL);
+        OK(anim_f(vm, r, "y") > 6.99f && anim_f(vm, r, "y") < 7.01f,
+           "indefinite set becomes active after beginElementAt");
+        a[0].f = 0.0f;
+        st = call_val(vm, si, "org/w3c/dom/svg/SVGAnimationElement",
+                      "endElementAt", "(F)V", a, NULL);
+        OK(st == NJ_OK, "endElementAt succeeds");
+        OK(anim_f(vm, r, "y") > 1.99f && anim_f(vm, r, "y") < 2.01f,
+           "endElementAt removes set override");
+    }
+    nj_clear_exception(vm);
+}
+
+
+static void test_m2g_animator_timer(nj_vm *vm, nj_port *port)
+{
+    nj_value args[2], ret;
+    nj_ref img = NULL, anim = NULL, doc = NULL, root = NULL;
+    nj_u4 mark = nj_root_mark(vm);
+    float t = 0.0f;
+    int i, advanced = 0;
+    int was_running = vm->running;
+    nj_status st;
+
+    args[0].r = NULL;
+    args[1].r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGImage",
+                        "createEmptyImage",
+                        "(Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/SVGImage;",
+                        args, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "timer fixture empty image");
+    if (st != NJ_OK || !ret.r) { nj_root_release(vm, mark); return; }
+    img = nj_root(vm, ret.r);
+    args[0].r = img;
+    args[1].r = NULL;
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGAnimator",
+                        "createAnimator",
+                        "(Ljavax/microedition/m2g/SVGImage;)Ljavax/microedition/m2g/SVGAnimator;",
+                        args, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "timer fixture animator");
+    if (st != NJ_OK || !ret.r) { nj_root_release(vm, mark); return; }
+    anim = nj_root(vm, ret.r);
+    doc = get_doc(vm, img);
+    root = doc ? get_root(vm, doc) : NULL;
+    OK(root != NULL, "timer fixture document root");
+    if (root) root = nj_root(vm, root);
+
+    vm->running = 1;
+    args[0].f = 0.01f;
+    st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                 "setTimeIncrement", "(F)V", args, NULL);
+    OK(st == NJ_OK, "timer fixture time increment accepted");
+    st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                 "play", "()V", NULL, NULL);
+    OK(st == NJ_OK, "timer fixture play starts");
+    for (i = 0; root && i < 500; i++) {
+        if (nj_scheduler_step(vm) != NJ_OK) break;
+        if (port && port->sleep_ms) port->sleep_ms(port->ud, 1);
+        st = call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                      "getCurrentTime", "()F", NULL, &ret);
+        if (st == NJ_OK && ret.f > 0.0f) { advanced = 1; break; }
+    }
+    OK(advanced, "animator timer advances SVG document time");
+    st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                 "pause", "()V", NULL, NULL);
+    OK(st == NJ_OK, "timer fixture pause");
+    if (root) {
+        st = call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                      "getCurrentTime", "()F", NULL, &ret);
+        if (st == NJ_OK) t = ret.f;
+    }
+    for (i = 0; i < 20; i++) {
+        (void)nj_scheduler_step(vm);
+        if (port && port->sleep_ms) port->sleep_ms(port->ud, 1);
+    }
+    if (root) {
+        st = call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement",
+                      "getCurrentTime", "()F", NULL, &ret);
+        OK(st == NJ_OK && ret.f == t, "pause stops animator timer");
+    }
+    st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                 "stop", "()V", NULL, NULL);
+    OK(st == NJ_OK, "timer fixture stop");
+    vm->running = was_running;
+    nj_root_release(vm, mark);
+}
+
 int main(void)
 {
     nj_port port;
@@ -1540,6 +1835,9 @@ int main(void)
     test_m2g_dom(vm);
     test_m2g_geometry(vm);
     test_m2g_resources_events(vm);
+    test_m2g_image_render(vm);
+    test_m2g_animation(vm);
+    test_m2g_animator_timer(vm, &port);
     nj_vm_destroy(vm);
     printf("%d passed, %d failed\n", g_pass, g_fail);
     nj_port_shutdown(&port);

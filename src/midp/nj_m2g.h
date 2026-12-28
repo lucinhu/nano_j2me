@@ -20,6 +20,7 @@ typedef struct m2g_doc m2g_doc;
 typedef struct m2g_point m2g_point;
 typedef struct m2g_image m2g_image;
 typedef struct m2g_res m2g_res;
+typedef struct m2g_anim m2g_anim;
 
 struct m2g_node {
     m2g_doc *doc;
@@ -33,8 +34,12 @@ struct m2g_node {
     m2g_attr *attrs;
     int nattrs;
     int capattrs;
+    m2g_attr *ovr;              /* animation overrides (presentation values) */
+    int novr;
+    int capovr;
     void *listeners;            /* owned by nj_lib_m2g.c */
     int wrapper_slot;           /* 1-based Java wrapper cache slot, 0 = none */
+    m2g_anim *anim;             /* set on SMIL animation elements */
 };
 
 struct m2g_point {
@@ -55,12 +60,18 @@ struct m2g_doc {
     m2g_node *focus;
     m2g_point current_translate;
     m2g_image *image;
+    m2g_anim *anims;
 };
 
 struct m2g_res {
     char *uri;
     unsigned char *data;
     nj_u4 len;
+    nj_u4 *pixels;              /* decoded ARGB8888 image, host memory */
+    int pw;
+    int ph;
+    int decoded;
+    int decode_ok;
     int requested;
     int complete;
     m2g_res *next;
@@ -104,6 +115,38 @@ typedef struct m2g_path {
     m2g_path_cmd *cmd;
 } m2g_path;
 
+enum {
+    M2G_ANIM_ANIMATE = 0,
+    M2G_ANIM_SET = 1,
+    M2G_ANIM_COLOR = 2,
+    M2G_ANIM_TRANSFORM = 3
+};
+
+struct m2g_anim {
+    m2g_anim *next;
+    m2g_node *target;
+    char *attr;
+    char *values;
+    char *from;
+    char *to;
+    char *by;
+    float begin;
+    float dur;
+    float end_time;
+    float manual_begin;
+    float manual_end;
+    float repeat;
+    int kind;
+    int ttype;                  /* animateTransform: 0 translate, 1 scale, 2 rotate */
+    int has_dur;
+    int has_end;
+    int has_manual_begin;
+    int has_manual_end;
+    int has_begin;
+    int fill_freeze;
+    int discrete;
+};
+
 /* SVG namespace URIs */
 #define M2G_NS_SVG   "http://www.w3.org/2000/svg"
 #define M2G_NS_XLINK "http://www.w3.org/1999/xlink"
@@ -129,6 +172,14 @@ const char *m2g_node_attr(m2g_node *n, const char *name);
 void m2g_node_set_attr(nj_vm *vm, m2g_node *n, const char *name,
                        const char *value);
 void m2g_node_remove_attr(nj_vm *vm, m2g_node *n, const char *name);
+void m2g_node_set_override(nj_vm *vm, m2g_node *n, const char *name,
+                           const char *value);
+void m2g_node_clear_overrides(nj_vm *vm, m2g_node *n);
+void m2g_anim_init(nj_vm *vm, m2g_doc *d);
+void m2g_anim_update(nj_vm *vm, m2g_doc *d, float time);
+void m2g_anim_free(nj_vm *vm, m2g_doc *d);
+void m2g_anim_begin(nj_vm *vm, m2g_node *n, float offset);
+void m2g_anim_end(nj_vm *vm, m2g_node *n, float offset);
 char *m2g_strdup_n(nj_vm *vm, const char *s, size_t len);
 char *m2g_strdup(nj_vm *vm, const char *s);
 void m2g_set_id(nj_vm *vm, m2g_node *n, const char *id);
@@ -170,5 +221,6 @@ void m2g_notify_external(nj_vm *vm, m2g_image *img, nj_ref image_obj,
                          nj_ref handler);
 void m2g_image_reconcile(nj_vm *vm, m2g_image *img, nj_ref image_obj);
 void m2g_image_on_href_change(nj_vm *vm, m2g_node *n);
+m2g_res *m2g_image_lookup_res(nj_vm *vm, m2g_image *img, const char *href);
 
 #endif /* NJ_M2G_H */

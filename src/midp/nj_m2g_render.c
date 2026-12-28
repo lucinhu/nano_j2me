@@ -11,6 +11,8 @@
 #include "nj_midp.h"
 #include "nj_m2g.h"
 
+#include <math.h>
+
 #if NJ_USE_LIBC
 #  include <string.h>
 #endif
@@ -610,6 +612,227 @@ static int draw_line_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
     return ok;
 }
 
+static int xstarts(const char *s, const char *prefix)
+{
+    while (*prefix) {
+        if (!*s || *s != *prefix) return 0;
+        s++; prefix++;
+    }
+    return 1;
+}
+
+static const char *xskipws(const char *s)
+{
+    while (s && (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r')) s++;
+    return s ? s : "";
+}
+
+/* Build the placement matrix mapping source image pixels to the current
+ * user coordinate system, honouring preserveAspectRatio. */
+static void image_place_matrix(const char *par, float x, float y,
+                               float w, float h, float sw, float sh,
+                               m2g_matrix *out)
+{
+    int ax = 1, ay = 1, slice = 0, none = 0;
+    float sx, sy, dx = 0.0f, dy = 0.0f;
+    const char *p = xskipws(par);
+    if (!p[0]) p = "xMidYMid meet";
+    if (xstarts(p, "defer")) p = xskipws(p + 5);
+    if (xstarts(p, "none")) {
+        none = 1;
+        p += 4;
+    } else {
+        if (xstarts(p, "xMin")) ax = 0;
+        else if (xstarts(p, "xMax")) ax = 2;
+        else ax = 1;
+        if (p[0] == 'x') {
+            p++;
+            if (xstarts(p, "Min")) { ax = 0; p += 3; }
+            else if (xstarts(p, "Mid")) { ax = 1; p += 3; }
+            else if (xstarts(p, "Max")) { ax = 2; p += 3; }
+        }
+        if (p[0] == 'Y') {
+            p++;
+            if (xstarts(p, "Min")) { ay = 0; p += 3; }
+            else if (xstarts(p, "Mid")) { ay = 1; p += 3; }
+            else if (xstarts(p, "Max")) { ay = 2; p += 3; }
+        }
+        p = xskipws(p);
+        if (xstarts(p, "slice")) slice = 1;
+    }
+    if (none) {
+        sx = w / sw;
+        sy = h / sh;
+    } else {
+        float fx = w / sw, fy = h / sh;
+        sx = sy = slice ? (fx > fy ? fx : fy) : (fx < fy ? fx : fy);
+        dx = ax == 0 ? 0.0f : ax == 2 ? w - sw * sx : (w - sw * sx) * 0.5f;
+        dy = ay == 0 ? 0.0f : ay == 2 ? h - sh * sy : (h - sh * sy) * 0.5f;
+    }
+    m2g_mat_ident(out);
+    m2g_mat_translate(out, x + dx, y + dy);
+    m2g_mat_scale(out, sx, sy);
+}
+
+static int image_decode_pixels(nj_vm *vm, m2g_res *r)
+{
+    nj_u4 mark;
+    nj_ref bytes, image;
+    nj_value av[3], rv;
+    nj_status st;
+    int w = 0, h = 0;
+    nj_u4 *src, *dst;
+    nj_size count;
+    if (!vm || !r) return 0;
+    if (r->decoded) return r->decode_ok;
+    r->decoded = 1;
+    r->decode_ok = 0;
+    if (!r->complete || !r->data || r->len == 0) return 0;
+    mark = nj_root_mark(vm);
+    bytes = nj_byte_array_new(vm, r->len);
+    if (!bytes) { nj_root_release(vm, mark); return 0; }
+    memcpy(nj_array_data(bytes), r->data, r->len);
+    bytes = nj_root(vm, bytes);
+    av[0].r = bytes; av[1].i = 0; av[2].i = (nj_s4)r->len;
+    rv.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/lcdui/Image", "createImage",
+                        "([BII)Ljavax/microedition/lcdui/Image;", av, &rv);
+    if (st != NJ_OK || !rv.r || nj_has_exception(vm)) {
+        if (nj_has_exception(vm)) nj_clear_exception(vm);
+        nj_root_release(vm, mark);
+        return 0;
+    }
+    image = nj_root(vm, rv.r);
+    if (nj_midp_image_size(vm, image, &w, &h) != 1 || w <= 0 || h <= 0) {
+        nj_root_release(vm, mark);
+        return 0;
+    }
+    src = nj_midp_image_pixels(vm, image);
+    if (!src) { nj_root_release(vm, mark); return 0; }
+    count = (nj_size)w * (nj_size)h;
+    if (count > (nj_size)0x7fffffffu / sizeof(nj_u4)) {
+        nj_root_release(vm, mark);
+        return 0;
+    }
+    dst = (nj_u4 *)nj_host_alloc(vm, count * (nj_size)sizeof(nj_u4));
+    if (!dst) { nj_root_release(vm, mark); return 0; }
+    memcpy(dst, src, count * (nj_size)sizeof(nj_u4));
+    r->pixels = dst;
+    r->pw = w;
+    r->ph = h;
+    r->decode_ok = 1;
+    nj_root_release(vm, mark);
+    return 1;
+}
+
+static int get_int_method(nj_vm *vm, nj_ref g, const char *name, nj_s4 *out);
+
+static int draw_image_shape(nj_vm *vm, nj_ref g, const m2g_image *img,
+                            m2g_node *n, const m2g_matrix *m,
+                            const m2g_style *st, float alpha,
+                            float vw, float vh)
+{
+    const char *href = m2g_node_attr(n, "xlink:href");
+    m2g_res *r;
+    m2g_matrix local, total, inv;
+    float x, y, w, h, minx, miny, maxx, maxy, det;
+    nj_s4 cx = 0, cy = 0, cw = 0, ch = 0;
+    int bx0, by0, bx1, by1, dw, dh, a;
+    nj_u4 mark;
+    nj_ref arr;
+    nj_u4 *out;
+    nj_value av[8];
+    nj_status status;
+    if (!img) return 1;
+    if (!href) href = m2g_node_attr(n, "href");
+    if (!href || !*href || href[0] == '#') return 1;
+    r = m2g_image_lookup_res(vm, (m2g_image *)img, href);
+    if (!r || !image_decode_pixels(vm, r)) return 1;
+    x = attr_float(n, "x", 0.0f);
+    y = attr_float(n, "y", 0.0f);
+    w = attr_len(n, "width", vw, 0.0f);
+    h = attr_len(n, "height", vh, 0.0f);
+    if (!(w > 0.0f) || !(h > 0.0f)) return 1;
+    image_place_matrix(m2g_node_attr(n, "preserveAspectRatio"),
+                       x, y, w, h, (float)r->pw, (float)r->ph, &local);
+    total = *m;
+    m2g_mat_mul(&total, &local);
+    det = total.a * total.d - total.b * total.c;
+    if (det > -1e-12f && det < 1e-12f) return 1;
+    m2g_mat_apply(&total, 0.0f, 0.0f, &minx, &miny);
+    maxx = minx; maxy = miny;
+    {
+        static const float corner_x[4] = {0.0f, 1.0f, 1.0f, 0.0f};
+        static const float corner_y[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+        int i;
+        for (i = 0; i < 4; i++) {
+            float fx, fy;
+            m2g_mat_apply(&total, (float)r->pw * corner_x[i],
+                          (float)r->ph * corner_y[i], &fx, &fy);
+            if (fx < minx) minx = fx;
+            if (fy < miny) miny = fy;
+            if (fx > maxx) maxx = fx;
+            if (fy > maxy) maxy = fy;
+        }
+    }
+    if (get_int_method(vm, g, "getClipX", &cx) &&
+        get_int_method(vm, g, "getClipY", &cy) &&
+        get_int_method(vm, g, "getClipWidth", &cw) &&
+        get_int_method(vm, g, "getClipHeight", &ch)) {
+        bx0 = (int)floorf(minx);
+        by0 = (int)floorf(miny);
+        bx1 = (int)ceilf(maxx);
+        by1 = (int)ceilf(maxy);
+        if (bx0 < cx) bx0 = cx;
+        if (by0 < cy) by0 = cy;
+        if (bx1 > cx + cw) bx1 = cx + cw;
+        if (by1 > cy + ch) by1 = cy + ch;
+    } else {
+        return 1;
+    }
+    if (bx1 <= bx0 || by1 <= by0) return 1;
+    dw = bx1 - bx0;
+    dh = by1 - by0;
+    if ((nj_size)dw > 0x7fffffffu / (nj_size)dh) return 1;
+    inv.a = total.d / det;
+    inv.b = -total.b / det;
+    inv.c = -total.c / det;
+    inv.d = total.a / det;
+    inv.e = (total.c * total.f - total.d * total.e) / det;
+    inv.f = (total.b * total.e - total.a * total.f) / det;
+    a = clamp_int(alpha * st->group_alpha * 255.0f, 0, 255);
+    if (a <= 0) return 1;
+    mark = nj_root_mark(vm);
+    arr = nj_int_array_new(vm, (nj_u4)(dw * dh));
+    if (!arr) { nj_root_release(vm, mark); return 0; }
+    arr = nj_root(vm, arr);
+    out = (nj_u4 *)nj_array_data(arr);
+    {
+        int ix, iy;
+        for (iy = 0; iy < dh; iy++) {
+            for (ix = 0; ix < dw; ix++) {
+                float fx = (float)(bx0 + ix) + 0.5f;
+                float fy = (float)(by0 + iy) + 0.5f;
+                float sx = inv.a * fx + inv.c * fy + inv.e;
+                float sy = inv.b * fx + inv.d * fy + inv.f;
+                nj_u4 px = 0;
+                if (sx >= 0.0f && sy >= 0.0f && sx < (float)r->pw && sy < (float)r->ph) {
+                    nj_u4 src = r->pixels[(int)sy * r->pw + (int)sx];
+                    unsigned srca = (src >> 24) & 255u;
+                    unsigned oa = (srca * (unsigned)a + 127u) / 255u;
+                    px = (oa << 24) | (src & 0x00ffffffu);
+                }
+                out[iy * dw + ix] = px;
+            }
+        }
+    }
+    av[0].r = arr; av[1].i = 0; av[2].i = dw;
+    av[3].i = bx0; av[4].i = by0; av[5].i = dw; av[6].i = dh; av[7].i = 1;
+    status = nj_call(vm, g, M2G_GCLASS, "drawRGB", "([IIIIIIIZ)V", av, NULL);
+    nj_root_release(vm, mark);
+    return status == NJ_OK && !nj_has_exception(vm);
+}
+
 static int draw_text_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
                            const m2g_matrix *m, const m2g_style *st, float alpha)
 {
@@ -752,9 +975,7 @@ static int draw_node(nj_vm *vm, nj_ref g, const m2g_image *img,
         if (ok) ok = draw_children(vm, g, img, n, &m, &st, alpha, depth,
                                    vw, vh);
     } else if (xeq(name, "image")) {
-        /* Raster image references are deliberately ignored by the base
-         * renderer; the DOM and handler API still expose them. */
-        ok = 1;
+        ok = draw_image_shape(vm, g, img, n, &m, &st, alpha, vw, vh);
     } else {
         /* Unknown SVG container: traverse children so simple groupings still
          * draw. */
@@ -762,6 +983,8 @@ static int draw_node(nj_vm *vm, nj_ref g, const m2g_image *img,
     }
     return ok;
 }
+
+static int get_int_method(nj_vm *vm, nj_ref g, const char *name, nj_s4 *out);
 
 static int get_int_method(nj_vm *vm, nj_ref g, const char *name, nj_s4 *out)
 {
@@ -790,6 +1013,7 @@ int m2g_render_image(nj_vm *vm, m2g_image *img, nj_ref graphics,
     if (!vm || !img || !img->doc || !graphics) return 1;
     d = img->doc;
     root = d->root_elem;
+    m2g_anim_update(vm, d, d->current_time);
     if (!root) return 1;
     if (alpha <= 0.0f) return 1;
     if (alpha > 1.0f) alpha = 1.0f;

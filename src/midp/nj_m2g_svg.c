@@ -1385,10 +1385,56 @@ const char *m2g_node_attr(m2g_node *n, const char *name)
 {
     int i;
     if (!n || !name) return NULL;
+    for (i = 0; i < n->novr; i++)
+        if (xseq(n->ovr[i].name, name))
+            return n->ovr[i].value;
     for (i = 0; i < n->nattrs; i++)
         if (xseq(n->attrs[i].name, name))
             return n->attrs[i].value;
     return NULL;
+}
+
+void m2g_node_clear_overrides(nj_vm *vm, m2g_node *n)
+{
+    int i;
+    if (!vm || !n) return;
+    for (i = 0; i < n->novr; i++) {
+        if (n->ovr[i].name) nj_host_free(vm, n->ovr[i].name);
+        if (n->ovr[i].value) nj_host_free(vm, n->ovr[i].value);
+    }
+    if (n->ovr) nj_host_free(vm, n->ovr);
+    n->ovr = NULL;
+    n->novr = 0;
+    n->capovr = 0;
+}
+
+void m2g_node_set_override(nj_vm *vm, m2g_node *n, const char *name,
+                           const char *value)
+{
+    int i;
+    if (!vm || !n || !name) return;
+    for (i = 0; i < n->novr; i++) {
+        if (xseq(n->ovr[i].name, name)) {
+            if (n->ovr[i].value) nj_host_free(vm, n->ovr[i].value);
+            n->ovr[i].value = value ? m2g_strdup(vm, value) : NULL;
+            return;
+        }
+    }
+    if (!value) return;
+    if (n->novr == n->capovr) {
+        int cap = n->capovr ? n->capovr * 2 : 4;
+        m2g_attr *a = (m2g_attr *)nj_host_alloc(vm, (nj_size)cap * sizeof(*a));
+        if (!a) return;
+        if (n->ovr) {
+            memcpy(a, n->ovr, (size_t)n->novr * sizeof(*a));
+            nj_host_free(vm, n->ovr);
+        }
+        n->ovr = a;
+        n->capovr = cap;
+    }
+    n->ovr[n->novr].name = m2g_strdup(vm, name);
+    n->ovr[n->novr].value = m2g_strdup(vm, value);
+    if (n->ovr[n->novr].name && n->ovr[n->novr].value) n->novr++;
 }
 
 void m2g_node_set_attr(nj_vm *vm, m2g_node *n, const char *name,
@@ -1578,6 +1624,7 @@ static void node_free_single(nj_vm *vm, m2g_node *n)
         if (n->attrs[i].value) nj_host_free(vm, n->attrs[i].value);
     }
     if (n->attrs) nj_host_free(vm, n->attrs);
+    m2g_node_clear_overrides(vm, n);
     nj_host_free(vm, n);
 }
 
@@ -1625,6 +1672,7 @@ void m2g_doc_destroy(nj_vm *vm, m2g_doc *d)
 {
     m2g_node *root;
     if (!vm || !d) return;
+    m2g_anim_free(vm, d);
     m2g_doc_destroy_children(vm, &d->root);
     root = &d->root;
     if (root->name) nj_host_free(vm, root->name);
@@ -1638,6 +1686,7 @@ void m2g_doc_destroy(nj_vm *vm, m2g_doc *d)
         }
         nj_host_free(vm, root->attrs);
     }
+    m2g_node_clear_overrides(vm, root);
     nj_host_free(vm, d);
 }
 
@@ -2173,5 +2222,7 @@ m2g_image *m2g_image_new(nj_vm *vm, m2g_doc *doc, int width, int height)
     im->playing = 0;
     im->paused = 0;
     doc->image = im;
+    m2g_anim_init(vm, doc);
+    m2g_anim_update(vm, doc, doc->current_time);
     return im;
 }

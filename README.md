@@ -377,7 +377,7 @@ that way:
 | JSR 184 M3G: scene graph, `.m3g` parser, animation, skinned meshes, camera/light/fog, software rasterizer | complete |
 | Mascot Capsule Micro3D v3: figures, command lists, affine/parallel/perspective projections | complete |
 | Vodafone V10 J3D (`com.vodafone.v10.graphics.j3d`): figures, transforms, lights, toon/semi-transparent effects, textures | complete; class layer over Micro3D |
-| JSR 226 M2G (`javax.microedition.m2g`): `SVGImage`/`SVGAnimator`/`SVGEventListener`, DOM/SVG interfaces and traits, SVG Tiny XML parser, static 2D renderer | implemented for 119.jar linkage and static SVG; SMIL animation timeline and `<image>` bitmap drawing are not implemented |
+| JSR 226 M2G (`javax.microedition.m2g`): `SVGImage`/`SVGAnimator`/`SVGEventListener`, DOM/SVG interfaces and traits, SVG Tiny XML parser, 2D renderer | implemented for 119.jar linkage, static SVG and `<image>` bitmaps; SVG SMIL animation subset (animate/set/animateColor/animateTransform) and the animator timer loop |
 | Networking: `http(s)://` and `socket://` via portable port hooks; Bluetooth discovery and JSR 256 sensors | complete where a port supplies the radio |
 | Software rasterizer, bitmap fonts, image decoders, DEFLATE/ZIP | complete |
 | Vendor APIs: Nokia UI, Siemens, Vodafone, RIM/BlackBerry, Samsung, Motorola, Sprint PCS, Immersion | present for shipped games; hardware-less calls are documented no-ops |

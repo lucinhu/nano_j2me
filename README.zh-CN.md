@@ -350,7 +350,7 @@ GLES2 二维后端及 M3G/Micro3D fragment 路径（`NJ_BUILD_GLES2_ACCEL=ON`，
 | JSR 184 M3G：场景图、`.m3g` 解析、动画、蒙皮网格、相机、光照与雾、软件光栅器 | 完成 |
 | Mascot Capsule Micro3D v3：figures、命令列表、仿射/平行/透视投影 | 完成 |
 | Vodafone V10 J3D（`com.vodafone.v10.graphics.j3d`）：Figure、变换、光照、卡通/半透明效果与纹理 | 完成；基于 Micro3D 的兼容类层 |
-| JSR 226 M2G（`javax.microedition.m2g`）：`SVGImage`/`SVGAnimator`/`SVGEventListener`、DOM/SVG 接口与 trait、SVG Tiny XML 解析器、静态 2D 渲染 | 已覆盖 119.jar 链接和静态 SVG；尚未实现 SMIL 动画时间线与 `<image>` 位图绘制 |
+| JSR 226 M2G（`javax.microedition.m2g`）：`SVGImage`/`SVGAnimator`/`SVGEventListener`、DOM/SVG 接口与 trait、SVG Tiny XML 解析器、2D 渲染 | 已覆盖 119.jar 链接、静态 SVG 与 `<image>` 位图；支持最小 SVG SMIL 动画子集（animate/set/animateColor/animateTransform）和动画器定时更新循环 |
 | 网络：通过移植层钩子提供 `http(s)://` 与 `socket://`；蓝牙发现和 JSR 256 传感器 | 移植层提供无线能力时可用 |
 | 软件光栅器、点阵字体、图像解码器、DEFLATE/ZIP | 完成 |
 | 厂商 API：Nokia UI、Siemens、Vodafone、RIM/BlackBerry、Samsung、Motorola、Sprint PCS、Immersion | 已为现有游戏补齐；无硬件调用按文档作为空操作 |

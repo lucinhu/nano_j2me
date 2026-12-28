@@ -66,6 +66,7 @@ set(NJ_EMBEDDED_SOURCES
     "${NJ_ROOT}/src/midp/nj_lib_m2g.c"
     "${NJ_ROOT}/src/midp/nj_m2g_svg.c"
     "${NJ_ROOT}/src/midp/nj_m2g_render.c"
+    "${NJ_ROOT}/src/midp/nj_m2g_anim.c"
     "${NJ_ROOT}/src/midp/nj_lib_socket.c"
     "${NJ_ROOT}/src/midp/nj_lib_datagram.c"
     "${NJ_ROOT}/src/midp/nj_lib_sensor.c"
