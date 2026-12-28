@@ -1861,13 +1861,21 @@ static void p_text_append(parser *p, m2g_node *n, const char *s, size_t len,
         perr(p, "out of memory");
         return;
     }
-    /* Text inside <tspan> belongs to the enclosing <text>; the renderer
-     * draws one string per text element. */
-    textnode = n;
-    while (textnode && textnode->name && xseq(textnode->name, "tspan"))
-        textnode = textnode->parent;
+    /* Descriptive elements carry text but are not drawn. */
+    if (b.len > 0 && n && n->name &&
+        (xseq(n->name, "title") || xseq(n->name, "desc"))) {
+        textnode = n;
+    } else {
+        /* Text inside <tspan> belongs to the enclosing <text>; the renderer
+         * draws one string per text element. */
+        textnode = n;
+        while (textnode && textnode->name && xseq(textnode->name, "tspan"))
+            textnode = textnode->parent;
+    }
     if (b.len > 0 && (!textnode || !textnode->name ||
-                      !xseq(textnode->name, "text"))) {
+                      (!xseq(textnode->name, "text") &&
+                       !xseq(textnode->name, "title") &&
+                       !xseq(textnode->name, "desc")))) {
         size_t k;
         for (k = 0; k < b.len; k++) {
             if (!is_space(b.s[k])) {

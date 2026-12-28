@@ -1705,9 +1705,13 @@ static void test_m2g_image_render(nj_vm *vm)
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
             "<text x=\"4\" y=\"20\" fill=\"#000000\" font-size=\"24\">MMMM</text>"
             "</svg>";
+        static const char *large_px_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
+            "<text x=\"4px\" y=\"20px\" fill=\"#000000\" font-size=\"24px\">MMMM</text>"
+            "</svg>";
         nj_u4 m = nj_root_mark(vm);
         nj_ref simg = NULL, slc = NULL;
-        int ink_small = -1, ink_large = -1;
+        int ink_small = -1, ink_large = -1, ink_px = -1;
         if (render_small_svg(vm, small_xml, 40, &simg, &slc)) {
             nj_u4 *p = nj_midp_image_pixels(vm, slc);
             if (p) {
@@ -1731,6 +1735,18 @@ static void test_m2g_image_render(nj_vm *vm)
         nj_root_release(vm, m);
         OK(ink_small > 0, "text renders visible glyphs");
         OK(ink_large > ink_small, "font-size=24 increases rendered ink");
+        m = nj_root_mark(vm);
+        if (render_small_svg(vm, large_px_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                int i, n = 40 * 40;
+                ink_px = 0;
+                for (i = 0; i < n; i++)
+                    if (p[i] != p[0]) ink_px++;
+            }
+        }
+        nj_root_release(vm, m);
+        OK(ink_px == ink_large, "px units on text and font-size are honoured");
     }
 
     /* Text inside a tspan must be parsed and rendered as part of <text>. */
@@ -1753,6 +1769,73 @@ static void test_m2g_image_render(nj_vm *vm)
             OK(ink > 0, "tspan text produces visible glyphs");
         }
         nj_root_release(vm, m);
+    }
+
+    /* <title>/<desc> may contain text and must not fail parsing. */
+    {
+        static const char *desc_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\">"
+            "<title>Example title</title><desc>Example description</desc>"
+            "<rect x=\"2\" y=\"2\" width=\"10\" height=\"10\" fill=\"#000000\"/>"
+            "</svg>";
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref simg = NULL, slc = NULL;
+        OK(render_small_svg(vm, desc_xml, 20, &simg, &slc),
+           "title and desc text parse and render");
+        nj_root_release(vm, m);
+    }
+
+    /* Length attributes accept CSS/SVG units such as px. */
+    {
+        static const char *unit_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20px\" height=\"20px\">"
+            "<rect x=\"2px\" y=\"2px\" width=\"10px\" height=\"10px\" fill=\"#000000\"/>"
+            "</svg>";
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref simg = NULL, slc = NULL;
+        int ok = render_small_svg(vm, unit_xml, 20, &simg, &slc);
+        int ink = 0;
+        OK(ok, "px units on root/rect attributes parse and render");
+        if (ok) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            int i;
+            if (p) for (i = 0; i < 20 * 20; i++) if (p[i] != p[0]) ink++;
+        }
+        OK(ink > 0, "px-unit rect produces visible pixels");
+        nj_root_release(vm, m);
+    }
+
+    /* Unit-suffixed coordinates must position text identically. */
+    {
+        static const char *plain_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">"
+            "<text x=\"9\" y=\"22\" fill=\"#000000\">A</text></svg>";
+        static const char *unit_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">"
+            "<text x=\"9px\" y=\"22px\" fill=\"#000000\">A</text></svg>";
+        static nj_u4 plain_px[40 * 40], unit_px[40 * 40];
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref simg = NULL, slc = NULL;
+        int ok_plain = 0, ok_unit = 0;
+        if (render_small_svg(vm, plain_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                memcpy(plain_px, p, sizeof(plain_px));
+                ok_plain = 1;
+            }
+        }
+        nj_root_release(vm, m);
+        m = nj_root_mark(vm);
+        if (render_small_svg(vm, unit_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                memcpy(unit_px, p, sizeof(unit_px));
+                ok_unit = 1;
+            }
+        }
+        nj_root_release(vm, m);
+        OK(ok_plain && ok_unit && memcmp(plain_px, unit_px, sizeof(plain_px)) == 0,
+           "px units on text coordinates render identically");
     }
 }
 
