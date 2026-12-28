@@ -1202,6 +1202,7 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y,
         char tmp[64];
         unsigned char ch;
         if (!q) return 0;
+        if (!fill) return 0;
         sz = m2g_hfont_size(n, 0);
         while ((ch = (unsigned char)*q) != 0) {
             if (ch < 0x80) { adv += sz * 0.6f; q++; }

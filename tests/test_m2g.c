@@ -1182,6 +1182,8 @@ static void test_m2g_resources_events(nj_vm *vm)
         "fill=\"blue\"/>"
         "<text id=\"anchored\" x=\"220\" y=\"20\" font-size=\"200%\" "
         "text-anchor=\"end\">ABCDEFGHIJ</text>"
+        "<text id=\"unfilled\" x=\"180\" y=\"28\" font-size=\"4\" "
+        "fill=\"none\" text-anchor=\"end\">ABCDEFGHIJ</text>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
     nj_class *hc;
@@ -1551,6 +1553,30 @@ static void test_m2g_resources_events(nj_vm *vm)
                                       a, NULL);
                         OK(st == NJ_OK && g_event_calls == 0,
                            "percentage rect is not hit outside its resolved bounds");
+                    }
+                }
+                {
+                    nj_ref hidden = doc_by_id(vm, doc, "unfilled");
+                    OK(hidden != NULL, "fill=none text found");
+                    if (hidden) {
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        st = call_val(vm, hidden,
+                                      "org/w3c/dom/events/EventTarget",
+                                      "addEventListener",
+                                      "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                      a, NULL);
+                        OK(st == NJ_OK, "fill=none text listener added");
+                        g_event_calls = 0;
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].i = 170;
+                        a[2].i = 28;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 0,
+                           "fill=none text is not hit");
                     }
                 }
             }
