@@ -90,6 +90,10 @@ static nj_status form_add_item(nj_vm *vm, nj_ref form, nj_ref item, nj_s4 at)
         return nj_throw(vm, "java/lang/IllegalStateException",
                         "item is already owned by a form");
     }
+    if (fget(vm, item, NJ_C_ITEM, "itAlert", D_BOOL)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is used by an Alert");
+    }
     if (at < 0 || at > n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
@@ -341,6 +345,10 @@ NJFN(form_set)
     if (rget(vm, item, NJ_C_ITEM, "itOwner", D_FORM) != NULL) {
         return nj_throw(vm, "java/lang/IllegalStateException",
                         "item is already owned by a form");
+    }
+    if (fget(vm, item, NJ_C_ITEM, "itAlert", D_BOOL)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is used by an Alert");
     }
     if (at < 0 || at >= n || !items || (nj_u4)at >= items->length) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
@@ -2121,16 +2129,32 @@ NJFN(alert_setIndicator)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref g = NJ_ARG_REF(args, 0);
+    nj_ref old = rget(vm, self, NJ_C_ALERT, "alIndicator", NJ_C_GAUGE);
 
     if (g) {
         if (!isa(vm, g, NJ_C_GAUGE)) {
             return nj_throw(vm, "java/lang/IllegalArgumentException",
                             "indicator must be a Gauge");
         }
-        if (fget(vm, g, NJ_C_GAUGE, "gaInteractive", D_BOOL)) {
+        if (fget(vm, g, NJ_C_GAUGE, "gaInteractive", D_BOOL) ||
+            rget(vm, g, NJ_C_ITEM, "itOwner", D_FORM) != NULL ||
+            (fget(vm, g, NJ_C_ITEM, "itAlert", D_BOOL) && g != old) ||
+            fget(vm, g, NJ_C_ITEM, "itCmdType", D_INT) != -1 ||
+            rget(vm, g, NJ_C_ITEM, "itDefaultCmd", D_CMD) != NULL ||
+            rget(vm, g, NJ_C_ITEM, "itCmdListener", D_ICL) != NULL ||
+            rget(vm, g, NJ_C_ITEM, "itLabel", D_STR) != NULL ||
+            fget(vm, g, NJ_C_ITEM, "itPrefW", D_INT) != -1 ||
+            fget(vm, g, NJ_C_ITEM, "itPrefH", D_INT) != -1 ||
+            fget(vm, g, NJ_C_ITEM, "itLayout", D_INT) != 0) {
             return nj_throw(vm, "java/lang/IllegalArgumentException",
-                            "indicator must be a non-interactive Gauge");
+                            "Gauge violates the Alert indicator restrictions");
         }
+    }
+    if (old && old != g) {
+        fput(vm, old, NJ_C_ITEM, "itAlert", D_BOOL, 0);
+    }
+    if (g) {
+        fput(vm, g, NJ_C_ITEM, "itAlert", D_BOOL, 1);
     }
     rput(vm, self, NJ_C_ALERT, "alIndicator", NJ_C_GAUGE, g);
     return NJ_OK;

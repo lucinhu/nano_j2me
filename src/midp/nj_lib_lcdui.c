@@ -730,6 +730,7 @@ static const nj_builtin_field item_fields[] = {
     FLD("itDefaultCmd",  D_CMD,   0),
     FLD("itCmdListener", D_ICL,   0),
     FLD("itOwner",       D_FORM,  0),
+    FLD("itAlert",       D_BOOL,  0),
     FLD("itImage",       D_IMAGE, 0),
     FLD("itGraphics",    D_GFX,   0),
     FLD("LAYOUT_DEFAULT",    D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),

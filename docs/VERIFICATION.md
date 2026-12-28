@@ -29,6 +29,31 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Item preferred size, Gauge labels, and Alert indicators
+
+- **VERIFIED** `test_lcdui` runs **13,416 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_alert_indicator_rules` covers
+  the Gauge label constructor/`setLabel` round-trip, all locked Item methods
+  (`setLabel`, `setLayout`, `addCommand`, `setItemCommandListener`,
+  `setDefaultCommand`, `setPreferredSize`) throwing `IllegalStateException`
+  on an Alert indicator, rejection of invalid indicator candidates
+  (interactive, labelled, command/listener-bearing, sized, laid out,
+  Form-owned, or belonging to another Alert) with
+  `IllegalArgumentException`, Form rejection of an indicator, and lock
+  release after `setIndicator(null)`.
+- Also verified that `setLayout` preserves a preferred size locked through
+  `setPreferredSize(80, 30)`: `getPreferredWidth`/`getPreferredHeight`
+  remain 80/30.
+- Implementation: removed the preferred-size reset in `item_setLayout`;
+  Gauge labels use `Item.itLabel`; `Item.itAlert` marks active Alert
+  indicators, validates all `Alert.setIndicator` constraints, and blocks
+  restricted Item setters and Form ownership.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,416 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Item/Alert restrictions](notes/2026-12-29-item-alert-restrictions.md).
+
 ## 2026-12-29 ImageItem mutable-image snapshot
 
 - **VERIFIED** `test_lcdui` runs **13,263 assertions per round, 0 failures**

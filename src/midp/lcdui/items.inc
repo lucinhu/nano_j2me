@@ -12,7 +12,13 @@ static void item_init_on(nj_vm *vm, nj_ref self)
     rput(vm, self, NJ_C_ITEM, "itDefaultCmd", D_CMD, NULL);
     rput(vm, self, NJ_C_ITEM, "itCmdListener", D_ICL, NULL);
     rput(vm, self, NJ_C_ITEM, "itOwner", NULL, NULL);
+    fput(vm, self, NJ_C_ITEM, "itAlert", D_BOOL, 0);
     rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, NULL);
+}
+
+static int item_in_alert(nj_vm *vm, nj_ref self)
+{
+    return fget(vm, self, NJ_C_ITEM, "itAlert", D_BOOL) != 0;
 }
 
 NJFN(item_init)
@@ -29,7 +35,12 @@ NJFN(item_getLabel)
 
 NJFN(item_setLabel)
 {
-    rput(vm, NJ_THIS(args), NJ_C_ITEM, "itLabel", D_STR, NJ_ARG_REF(args, 0));
+    nj_ref self = NJ_THIS(args);
+    if (item_in_alert(vm, self)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is contained in an Alert");
+    }
+    rput(vm, self, NJ_C_ITEM, "itLabel", D_STR, NJ_ARG_REF(args, 0));
     return NJ_OK;
 }
 
@@ -52,15 +63,15 @@ NJFN(item_setLayout)
     nj_ref self = NJ_THIS(args);
     nj_s4 l = NJ_ARG_INT(args, 0);
 
+    if (item_in_alert(vm, self)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is contained in an Alert");
+    }
     if (!item_layout_valid(l)) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "unknown layout directives");
     }
     fput(vm, self, NJ_C_ITEM, "itLayout", D_INT, l);
-    if (l != -1) {
-        fput(vm, self, NJ_C_ITEM, "itPrefW", D_INT, -1);
-        fput(vm, self, NJ_C_ITEM, "itPrefH", D_INT, -1);
-    }
     return NJ_OK;
 }
 
@@ -70,6 +81,10 @@ NJFN(item_addCommand)
     nj_ref c = NJ_ARG_REF(args, 0);
     nj_s4 t;
 
+    if (item_in_alert(vm, self)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is contained in an Alert");
+    }
     if (!c) {
         return nj_throw(vm, "java/lang/NullPointerException", "command is null");
     }
@@ -87,8 +102,12 @@ NJFN(item_removeCommand)
 
 NJFN(item_setItemCommandListener)
 {
-    rput(vm, NJ_THIS(args), NJ_C_ITEM, "itCmdListener", D_ICL,
-         NJ_ARG_REF(args, 0));
+    nj_ref self = NJ_THIS(args);
+    if (item_in_alert(vm, self)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is contained in an Alert");
+    }
+    rput(vm, self, NJ_C_ITEM, "itCmdListener", D_ICL, NJ_ARG_REF(args, 0));
     return NJ_OK;
 }
 
@@ -103,6 +122,10 @@ NJFN(item_setDefaultCommand)
     nj_ref self = NJ_THIS(args);
     nj_ref c = NJ_ARG_REF(args, 0);
 
+    if (item_in_alert(vm, self)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is contained in an Alert");
+    }
     rput(vm, self, NJ_C_ITEM, "itDefaultCmd", D_CMD, c);
     return NJ_OK;
 }
@@ -119,6 +142,10 @@ NJFN(item_setPreferredSize)
     nj_s4 w = NJ_ARG_INT(args, 0);
     nj_s4 h = NJ_ARG_INT(args, 1);
 
+    if (item_in_alert(vm, self)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is contained in an Alert");
+    }
     if (w < -1 || h < -1) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "preferred size must be -1 or positive");
@@ -1014,7 +1041,7 @@ NJFN(gauge_init)
         if (initial < 0) initial = 0;
         if (initial > max) initial = max;
     }
-    rput(vm, self, NJ_C_GAUGE, "gaLabel", D_STR, label);
+    rput(vm, self, NJ_C_ITEM, "itLabel", D_STR, label);
     fput(vm, self, NJ_C_GAUGE, "gaInteractive", D_BOOL, interactive ? 1 : 0);
     fput(vm, self, NJ_C_GAUGE, "gaMax", D_INT, max);
     fput(vm, self, NJ_C_GAUGE, "gaValue", D_INT, initial);
@@ -1085,7 +1112,7 @@ NJFN(gauge_isInteractive)
 NJFN(gauge_njText)
 {
     nj_ref self = NJ_THIS(args);
-    nj_ref label = rget(vm, self, NJ_C_GAUGE, "gaLabel", D_STR);
+    nj_ref label = rget(vm, self, NJ_C_ITEM, "itLabel", D_STR);
     nj_s4 v = fget(vm, self, NJ_C_GAUGE, "gaValue", D_INT);
     nj_s4 max = fget(vm, self, NJ_C_GAUGE, "gaMax", D_INT);
     char buf[48];

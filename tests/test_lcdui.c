@@ -1728,6 +1728,15 @@ static void test_item_layout(nj_vm *vm)
             OK(call_int(vm, items[i], NJ_C_ITEM, "getLayout", "()I", NULL, &ok) == 0x7f33 && ok);
         }
     }
+    /* A layout change must not discard an application-locked preferred size. */
+    if (items[1]) {
+        a[0] = iref(80); a[1] = iref(30);
+        OK(nj_call(vm, items[1], NJ_C_ITEM, "setPreferredSize", "(II)V", a, NULL) == NJ_OK);
+        a[0] = iref(0x203);
+        OK(nj_call(vm, items[1], NJ_C_ITEM, "setLayout", "(I)V", a, NULL) == NJ_OK);
+        OK(call_int(vm, items[1], NJ_C_ITEM, "getPreferredWidth", "()I", NULL, &ok) == 80 && ok);
+        OK(call_int(vm, items[1], NJ_C_ITEM, "getPreferredHeight", "()I", NULL, &ok) == 30 && ok);
+    }
     /* Both ImageItem constructors apply the same validation and publish the
      * constructor layout through the inherited Item.getLayout(). */
     a[0] = sref(label); a[1] = sref(NULL); a[2] = iref(0x203); a[3] = sref(label); a[4] = iref(0);
@@ -1744,6 +1753,170 @@ static void test_item_layout(nj_vm *vm)
     OK(construct(vm, NJ_C_IMAGEITEM,
         "(Ljava/lang/String;Ljavax/microedition/lcdui/Image;ILjava/lang/String;I)V", a) == NULL);
     OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    nj_root_release(vm, mark);
+}
+
+static void test_alert_indicator_rules(nj_vm *vm)
+{
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref alert = nj_root(vm, construct(vm, NJ_C_ALERT, "(Ljava/lang/String;)V",
+        (nj_value[]){ sref(str(vm, "Indicator rules")) }));
+    nj_ref alert2 = nj_root(vm, construct(vm, NJ_C_ALERT, "(Ljava/lang/String;)V",
+        (nj_value[]){ sref(str(vm, "Second alert")) }));
+    nj_ref ind = nj_root(vm, construct(vm, NJ_C_GAUGE,
+        "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(0), iref(100), iref(30) }));
+    nj_ref cmd = nj_root(vm, construct(vm, NJ_C_COMMAND,
+        "(Ljava/lang/String;II)V",
+        (nj_value[]){ sref(str(vm, "Go")), iref(4), iref(1) }));
+    nj_ref listener = nj_root(vm, nj_object_new(vm, NJ_C_ITEMCOMMANDLISTENER));
+    nj_ref form = nj_root(vm, construct(vm, NJ_C_FORM, "(Ljava/lang/String;)V",
+        (nj_value[]){ sref(str(vm, "Holder")) }));
+    nj_ref bad;
+    nj_ref gtitle;
+    nj_value a[5];
+    int ok = 0;
+
+    OK(alert && alert2 && ind && cmd && listener && form);
+    if (!alert || !alert2 || !ind || !cmd || !listener || !form) {
+        nj_root_release(vm, mark);
+        return;
+    }
+
+    gtitle = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(str(vm, "Gauge title")), iref(0), iref(100), iref(0) });
+    OK(gtitle != NULL);
+    if (gtitle) {
+        nj_ref lbl = call_ref(vm, gtitle, NJ_C_GAUGE, "getLabel",
+                              "()Ljava/lang/String;", NULL, &ok);
+        OK(lbl && ok && nj_string_equals_utf8(lbl, "Gauge title"));
+        a[0] = sref(str(vm, "Renamed gauge"));
+        OK(nj_call(vm, gtitle, NJ_C_GAUGE, "setLabel",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        lbl = call_ref(vm, gtitle, NJ_C_GAUGE, "getLabel",
+                       "()Ljava/lang/String;", NULL, &ok);
+        OK(lbl && ok && nj_string_equals_utf8(lbl, "Renamed gauge"));
+    }
+
+    a[0] = sref(ind);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+    OK(call_ref(vm, alert, NJ_C_ALERT, "getIndicator",
+                "()L" NJ_C_GAUGE ";", NULL, &ok) == ind && ok);
+
+    /* While the Gauge is an Alert indicator its Item state is locked. */
+    a[0] = sref(str(vm, "x"));
+    OK(nj_call(vm, ind, NJ_C_GAUGE, "setLabel",
+               "(Ljava/lang/String;)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = iref(0x203);
+    OK(nj_call(vm, ind, NJ_C_GAUGE, "setLayout", "(I)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = sref(cmd);
+    OK(nj_call(vm, ind, NJ_C_GAUGE, "addCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = sref(listener);
+    OK(nj_call(vm, ind, NJ_C_GAUGE, "setItemCommandListener",
+               "(L" NJ_C_ITEMCOMMANDLISTENER ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = iref(10); a[1] = iref(10);
+    OK(nj_call(vm, ind, NJ_C_GAUGE, "setPreferredSize",
+               "(II)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = sref(cmd);
+    OK(nj_call(vm, ind, NJ_C_GAUGE, "setDefaultCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = sref(ind);
+    OK(call_int(vm, form, NJ_C_FORM, "append",
+                "(L" NJ_C_ITEM ";)I", a, &ok) == 0 && !ok);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+
+    /* An Alert indicator cannot simultaneously belong to another Alert. */
+    a[0] = sref(ind);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    OK(call_ref(vm, alert2, NJ_C_ALERT, "getIndicator",
+                "()L" NJ_C_GAUGE ";", NULL, &ok) == NULL && ok);
+
+    /* Invalid candidate Gauge states are rejected by setIndicator. */
+    bad = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(1), iref(100), iref(0) });
+    a[0] = sref(bad);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    bad = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(0), iref(100), iref(0) });
+    a[0] = sref(cmd);
+    OK(nj_call(vm, bad, NJ_C_GAUGE, "addCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(bad);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    bad = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(0), iref(100), iref(0) });
+    a[0] = sref(listener);
+    OK(nj_call(vm, bad, NJ_C_GAUGE, "setItemCommandListener",
+               "(L" NJ_C_ITEMCOMMANDLISTENER ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(bad);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    bad = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(str(vm, "Labelled")), iref(0), iref(100), iref(0) });
+    a[0] = sref(bad);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    bad = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(0), iref(100), iref(0) });
+    a[0] = iref(10); a[1] = iref(20);
+    OK(nj_call(vm, bad, NJ_C_GAUGE, "setPreferredSize",
+               "(II)V", a, NULL) == NJ_OK);
+    a[0] = sref(bad);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    bad = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(0), iref(100), iref(0) });
+    a[0] = iref(1);
+    OK(nj_call(vm, bad, NJ_C_GAUGE, "setLayout", "(I)V", a, NULL) == NJ_OK);
+    a[0] = sref(bad);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    bad = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(0), iref(100), iref(0) });
+    a[0] = sref(bad);
+    OK(call_int(vm, form, NJ_C_FORM, "append",
+                "(L" NJ_C_ITEM ";)I", a, &ok) == 0 && ok);
+    a[0] = sref(bad);
+    OK(nj_call(vm, alert2, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    /* Detaching the indicator releases its Item lock. */
+    a[0] = sref(NULL);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+    OK(call_ref(vm, alert, NJ_C_ALERT, "getIndicator",
+                "()L" NJ_C_GAUGE ";", NULL, &ok) == NULL && ok);
+    a[0] = sref(str(vm, "released"));
+    OK(nj_call(vm, ind, NJ_C_GAUGE, "setLabel",
+               "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+    a[0] = sref(ind);
+    OK(call_int(vm, form, NJ_C_FORM, "append",
+                "(L" NJ_C_ITEM ";)I", a, &ok) == 1 && ok);
     nj_root_release(vm, mark);
 }
 static void test_font(nj_vm *vm)
@@ -3220,7 +3393,7 @@ static void test_widgets(nj_vm *vm)
         /* A non-interactive Gauge is the only legal indicator. */
         {
             nj_ref ind = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
-                                   (nj_value[]){ sref(str(vm, "Wait")), iref(0),
+                                   (nj_value[]){ sref(NULL), iref(0),
                                                  iref(100), iref(30) });
             a[0] = sref(ind);
             OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
@@ -5323,6 +5496,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_all_methods_bound(vm);
     test_constants(vm);
     test_item_layout(vm);
+    test_alert_indicator_rules(vm);
     test_image(vm, png, png_alpha);
     test_drawrgb_views(vm);
     test_graphics_state(vm);
