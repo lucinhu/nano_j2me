@@ -918,7 +918,10 @@ static void test_m2g_geometry(nj_vm *vm)
         "transform=\"translate(5,0)\"/>"
         "<rect id=\"hidden\" x=\"0\" y=\"0\" width=\"90\" height=\"90\" "
         "style=\"display: none\"/>"
-        "</g></svg>";
+        "</g>"
+        "<g id=\"empty\"/>"
+        "<path id=\"emptypath\" d=\"\"/>"
+        "</svg>";
     const char *nested =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" "
         "viewBox=\"0 0 100 100\">"
@@ -931,7 +934,7 @@ static void test_m2g_geometry(nj_vm *vm)
         "viewBox=\"0 0 50 50\" preserveAspectRatio=\"xMaxYMax meet\">"
         "<rect id=\"q\" x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>"
         "</svg>";
-    nj_ref img, doc, root, r, g, hr;
+    nj_ref img, doc, root, r, g, hr, eg, ep;
 
     img = new_svg_image(vm, xml);
     OK(img != NULL, "geometry fixture parses");
@@ -941,7 +944,9 @@ static void test_m2g_geometry(nj_vm *vm)
     g = doc_by_id(vm, doc, "g");
     r = doc_by_id(vm, doc, "r");
     hr = doc_by_id(vm, doc, "hidden");
-    OK(root && g && r && hr, "geometry elements found");
+    eg = doc_by_id(vm, doc, "empty");
+    ep = doc_by_id(vm, doc, "emptypath");
+    OK(root && g && r && hr && eg && ep, "geometry elements found");
 
     rect_is(vm, geom_rect(vm, r, "org/w3c/dom/svg/SVGLocatableElement",
                           "getBBox"), 1, 2, 3, 4,
@@ -953,8 +958,17 @@ static void test_m2g_geometry(nj_vm *vm)
                           "getBBox"), 22, 24, 6, 8,
             "root getBBox applies nested transforms");
     rect_is(vm, geom_rect(vm, hr, "org/w3c/dom/svg/SVGLocatableElement",
-                          "getBBox"), 0, 0, 0, 0,
-            "display:none element has empty getBBox");
+                          "getBBox"), 0, 0, 90, 90,
+            "display:none element still reports its own geometry bbox");
+    OK(geom_rect(vm, eg, "org/w3c/dom/svg/SVGLocatableElement",
+                 "getBBox") == NULL,
+       "empty group getBBox returns null");
+    OK(geom_rect(vm, ep, "org/w3c/dom/svg/SVGLocatableElement",
+                 "getBBox") == NULL,
+       "empty path getBBox returns null");
+    OK(geom_rect(vm, eg, "org/w3c/dom/svg/SVGLocatableElement",
+                 "getScreenBBox") == NULL,
+       "empty group getScreenBBox returns null");
 
     mat_is(vm, geom_ctm(vm, r), 4, 0, 0, 4, 40, 40,
            "rect screen CTM includes transforms and viewBox");

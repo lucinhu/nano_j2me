@@ -941,7 +941,7 @@ NJFN(m2g_loc_bbox)
     float b[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     int has = 0;
     m2g_node_local_bbox(vm, n, b, &has);
-    if (!has) { b[0] = b[1] = b[2] = b[3] = 0.0f; }
+    if (!has) { ret->r = 0; return NJ_OK; }
     ret->r = m2g_new_rect_obj(vm, &(m2g_rect){b[0], b[1], b[2] - b[0], b[3] - b[1]});
     return ret->r ? NJ_OK : nj_throw_oom(vm);
 }
@@ -975,7 +975,7 @@ NJFN(m2g_loc_screen_bbox)
         return NJ_OK;
     }
     m2g_node_local_bbox(vm, n, b, &has);
-    if (!has) { ret->r = m2g_new_rect_obj(vm, NULL); return ret->r ? NJ_OK : nj_throw_oom(vm); }
+    if (!has) { ret->r = 0; return NJ_OK; }
     {
         float minx, miny, maxx, maxy;
         m2g_mat_apply(&m, b[0], b[1], &ox, &oy); minx = maxx = ox; miny = maxy = oy;

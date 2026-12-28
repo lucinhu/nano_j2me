@@ -754,7 +754,7 @@ static void xbb_node(nj_vm *vm, m2g_node *n, float b[4], int *has,
     const char *name;
     m2g_node *c;
     float x, y, w, h, r;
-    if (!n || depth > 64 || xnode_display_none(n)) return;
+    if (!n || depth > 64) return;
     name = n->name ? n->name : "";
     if (xseq(name, "rect")) {
         w = xnode_f(n, "width", 0.0f);
