@@ -133,15 +133,17 @@ struct m2g_anim {
     float begin;
     float dur;
     float end_time;
-    float manual_begin;
-    float manual_end;
+    float *manual_begins;
+    float *manual_ends;
+    int nmanual_begin;
+    int nmanual_end;
+    int capmanual_begin;
+    int capmanual_end;
     float repeat;
     int kind;
     int ttype;                  /* animateTransform: 0 translate, 1 scale, 2 rotate */
     int has_dur;
     int has_end;
-    int has_manual_begin;
-    int has_manual_end;
     int has_begin;
     int fill_freeze;
     int begin_click;

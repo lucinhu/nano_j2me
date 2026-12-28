@@ -896,17 +896,26 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
 {
     float start, end = 0.0f, elapsed, frac = 0.0f;
     float active_end = 1e30f;
-    int has_end = 0, ended = 0;
+    int has_start = 0, has_end = 0, ended = 0, i;
     char l[256], r[256], out[512];
     int active = 1;
     float local_t = 0.0f;
     if (!a || !a->target) return;
-    start = a->has_begin ? a->begin : 0.0f;
-    if (a->has_manual_begin) start = a->manual_begin;
-    if (now < start) return;
+    start = 0.0f;
+    if (!a->has_begin) { has_start = 1; }
+    else if (a->begin <= now) { start = a->begin; has_start = 1; }
+    for (i = 0; i < a->nmanual_begin; i++) {
+        if (a->manual_begins[i] <= now &&
+            (!has_start || a->manual_begins[i] > start)) {
+            start = a->manual_begins[i];
+            has_start = 1;
+        }
+    }
+    if (!has_start) return;
     if (a->has_end && a->end_time >= start) { end = a->end_time; has_end = 1; }
-    if (a->has_manual_end && a->manual_end >= start) {
-        if (!has_end || a->manual_end < end) { end = a->manual_end; has_end = 1; }
+    for (i = 0; i < a->nmanual_end; i++) {
+        float te = a->manual_ends[i];
+        if (te >= start && (!has_end || te < end)) { end = te; has_end = 1; }
     }
     elapsed = now - start;
     if (a->kind == M2G_ANIM_SET) {
@@ -980,13 +989,32 @@ void m2g_anim_update(nj_vm *vm, m2g_doc *d, float time)
     }
 }
 
+static int m2g_anim_add_time(nj_vm *vm, float **arr, int *n, int *cap,
+                             float t)
+{
+    if (*n >= *cap) {
+        int next = *cap > 0 ? *cap * 2 : 4;
+        float *na = (float *)nj_host_alloc(vm,
+                        (nj_size)((size_t)next * sizeof(float)));
+        int i;
+        if (!na) return 1;
+        for (i = 0; i < *n; i++) na[i] = (*arr)[i];
+        if (*arr) nj_host_free(vm, *arr);
+        *arr = na;
+        *cap = next;
+    }
+    (*arr)[(*n)++] = t;
+    return 0;
+}
+
 void m2g_anim_begin(nj_vm *vm, m2g_node *n, float offset)
 {
     m2g_anim *a;
     if (!n || !(a = n->anim)) return;
-    a->has_manual_begin = 1;
-    a->manual_begin = (n->doc ? n->doc->current_time : 0.0f) + offset;
-    a->has_manual_end = 0;
+    if (m2g_anim_add_time(vm, &a->manual_begins, &a->nmanual_begin,
+                          &a->capmanual_begin,
+                          (n->doc ? n->doc->current_time : 0.0f) + offset))
+        return;
     if (n->doc) m2g_anim_update(vm, n->doc, n->doc->current_time);
 }
 
@@ -994,8 +1022,10 @@ void m2g_anim_end(nj_vm *vm, m2g_node *n, float offset)
 {
     m2g_anim *a;
     if (!n || !(a = n->anim)) return;
-    a->has_manual_end = 1;
-    a->manual_end = (n->doc ? n->doc->current_time : 0.0f) + offset;
+    if (m2g_anim_add_time(vm, &a->manual_ends, &a->nmanual_end,
+                          &a->capmanual_end,
+                          (n->doc ? n->doc->current_time : 0.0f) + offset))
+        return;
     if (n->doc) m2g_anim_update(vm, n->doc, n->doc->current_time);
 }
 
@@ -1012,6 +1042,8 @@ void m2g_anim_free(nj_vm *vm, m2g_doc *d)
         if (a->from) nj_host_free(vm, a->from);
         if (a->to) nj_host_free(vm, a->to);
         if (a->by) nj_host_free(vm, a->by);
+        if (a->manual_begins) nj_host_free(vm, a->manual_begins);
+        if (a->manual_ends) nj_host_free(vm, a->manual_ends);
         nj_host_free(vm, a);
         a = next;
     }

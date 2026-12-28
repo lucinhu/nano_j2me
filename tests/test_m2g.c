@@ -2588,6 +2588,82 @@ static void test_m2g_animator_timer(nj_vm *vm, nj_port *port)
     nj_root_release(vm, mark);
 }
 
+static void test_m2g_anim_instances(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+        "<rect id=\"a\" x=\"5\">"
+        "<animate id=\"aa\" attributeName=\"x\" from=\"10\" to=\"20\" dur=\"20s\"/>"
+        "</rect>"
+        "<rect id=\"b\" x=\"5\">"
+        "<animate id=\"ab\" attributeName=\"x\" from=\"10\" to=\"30\" dur=\"20s\"/>"
+        "</rect>"
+        "</svg>";
+    nj_ref img = new_svg_image(vm, xml);
+    nj_ref doc, root, a, b, aa, ab;
+    nj_value a1[1];
+    nj_status st;
+
+    OK(img != NULL, "animation instance-time fixture parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    root = get_root(vm, doc);
+    a = doc_by_id(vm, doc, "a");
+    b = doc_by_id(vm, doc, "b");
+    aa = doc_by_id(vm, doc, "aa");
+    ab = doc_by_id(vm, doc, "ab");
+    OK(root && a && b && aa && ab, "animation instance-time elements found");
+    if (!root || !a || !b || !aa || !ab) return;
+
+    a1[0].f = 0.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    a1[0].f = 2.0f;
+    st = call_val(vm, aa, "org/w3c/dom/svg/SVGAnimationElement",
+                  "endElementAt", "(F)V", a1, NULL);
+    OK(st == NJ_OK, "first endElementAt accepted");
+    a1[0].f = 3.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    a1[0].f = 0.0f;
+    st = call_val(vm, aa, "org/w3c/dom/svg/SVGAnimationElement",
+                  "endElementAt", "(F)V", a1, NULL);
+    OK(st == NJ_OK, "second endElementAt accepted");
+    a1[0].f = 2.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    OK(anim_f(vm, a, "x") > 4.99f && anim_f(vm, a, "x") < 5.01f,
+       "earliest end instance ends the animation");
+
+    a1[0].f = 0.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    st = call_val(vm, aa, "org/w3c/dom/svg/SVGAnimationElement",
+                  "beginElementAt", "(F)V", a1, NULL);
+    OK(st == NJ_OK, "beginElementAt after end instances accepted");
+    a1[0].f = 2.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    OK(anim_f(vm, a, "x") > 4.99f && anim_f(vm, a, "x") < 5.01f,
+       "beginElementAt keeps existing end instances");
+
+    a1[0].f = 0.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    call_val(vm, ab, "org/w3c/dom/svg/SVGAnimationElement",
+             "beginElementAt", "(F)V", a1, NULL);
+    a1[0].f = 5.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    call_val(vm, ab, "org/w3c/dom/svg/SVGAnimationElement",
+             "beginElementAt", "(F)V", a1, NULL);
+    a1[0].f = 1.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a1, NULL);
+    OK(anim_f(vm, b, "x") > 10.99f && anim_f(vm, b, "x") < 11.01f,
+       "earlier begin instance remains in the begin instance list");
+}
+
 
 static void test_m2g_inline_style(nj_vm *vm)
 {
@@ -2992,6 +3068,7 @@ int main(void)
     test_m2g_image_render(vm);
     test_m2g_animation(vm);
     test_m2g_smil_regressions(vm);
+    test_m2g_anim_instances(vm);
     test_m2g_inline_style(vm);
     test_m2g_file_loader(vm);
     test_m2g_animator_timer(vm, &port);
