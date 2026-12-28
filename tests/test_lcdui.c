@@ -3094,6 +3094,30 @@ static void test_canvas_key_methods(nj_vm *vm)
         nj_string_to_utf8(r.r, text, (int)sizeof(text));
         OK(strcmp(text, "-") == 0);
     }
+    /*
+     * Zero is not a valid key code; unknown vendor key codes are still
+     * accepted for getGameAction() and getKeyName() compatibility above.
+     * Invalid game actions likewise have to be rejected.
+     */
+    a[0] = iref(0);
+    OK(call_static_int(vm, NJ_C_CANVAS, "getGameAction", "(I)I", a, &ok) == 0);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    a[0] = iref(0);
+    OK(nj_call_static(vm, NJ_C_CANVAS, "getKeyName",
+                      "(I)Ljava/lang/String;", a, &r) != NJ_OK);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    {
+        static const int bad_actions[] = { 0, 3, 4, 7, 13, -1 };
+        unsigned b;
+
+        for (b = 0; b < sizeof(bad_actions) / sizeof(bad_actions[0]); ++b) {
+            a[0] = iref(bad_actions[b]);
+            OK(call_static_int(vm, NJ_C_CANVAS, "getKeyCode", "(I)I", a, &ok) == 0);
+            OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        }
+    }
+    a[0] = iref(-12345);
+    OK(call_static_int(vm, NJ_C_CANVAS, "getGameAction", "(I)I", a, &ok) == 0 && ok);
     OK(vm->exception == NULL);
 }
 
@@ -3635,6 +3659,17 @@ static void test_customitem(nj_vm *vm)
                 NULL, &ok) == 0 && ok);
     OK(call_int(vm, item, NJ_C_CUSTOMITEM, "getContentHeight", "()I",
                 NULL, &ok) == 0 && ok);
+    {
+        nj_value k[1];
+
+        k[0] = iref(NJ_MIDP_KEY_LEFT);
+        OK(call_int(vm, item, NJ_C_CUSTOMITEM, "getGameAction", "(I)I",
+                    k, &ok) == 2 && ok);
+        k[0] = iref(0);
+        OK(call_int(vm, item, NJ_C_CUSTOMITEM, "getGameAction", "(I)I",
+                    k, &ok) == 0 && !ok);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    }
 
     /* With no explicit preference, the content size follows the overridden
      * minimum-size methods rather than the base 0. */

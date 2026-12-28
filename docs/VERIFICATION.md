@@ -48,12 +48,17 @@ directory, and the commit carries the text that quotes it.
 
 ## 2026-12-29 GameCanvas suppresses only game-key callbacks
 
-- **VERIFIED** `test_lcdui` runs **12,351 assertions in each of three
+- **VERIFIED** `test_lcdui` runs **12,411 assertions in each of three
   create/run/destroy rounds, 0 failures**, and `test_game` runs **795
   assertions x 3 rounds, 0 failures**. The LCDUI fixture observes real
   `Canvas.keyPressed/keyReleased/keyRepeated` callbacks for a plain Canvas and
   both GameCanvas suppression modes while dispatching numeric, directional,
   FIRE, GAME_A..D, CLEAR, volume and both soft-key encodings.
+- Key-code validation is also covered: `Canvas.getGameAction(0)`,
+  `Canvas.getKeyName(0)` and `CustomItem.getGameAction(0)` throw
+  `IllegalArgumentException`, while unknown nonzero vendor key codes remain
+  accepted for compatibility; `Canvas.getKeyCode()` rejects non-game-action
+  inputs (`0, 3, 4, 7, 13, -1`).
 - Implementation: `canvas_key_is_game()` in `src/midp/lcdui/input.inc`
   classifies the port key before MIDP code translation. This is necessary
   because `KEY_SOFTKEY1`, `KEY_SOFTKEY2` and `KEY_CLEAR` share MIDP codes with

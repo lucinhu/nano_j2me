@@ -300,6 +300,10 @@ NJFN(d_getKeyName)
         break;
     }
     if (!name) {
+        if (code == 0) {
+            return nj_throw(vm, "java/lang/IllegalArgumentException",
+                            "invalid keyCode");
+        }
         /*
          * The specification says a key code the device does not define is
          * rejected with IllegalArgumentException, but real handsets answer a
@@ -533,13 +537,26 @@ NJFN(c_hasRepeatEvents)
 
 NJFN(c_getGameAction)
 {
-    ret->i = midp_game_action(NJ_ARG_INT(args, 0));
+    nj_s4 code = NJ_ARG_INT(args, 0);
+
+    /* Zero is the one key code the MIDP specification defines as invalid. */
+    if (code == 0) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid keyCode");
+    }
+    ret->i = midp_game_action(code);
     return NJ_OK;
 }
 
 NJFN(c_getKeyCode)
 {
-    ret->i = game_action_to_key(NJ_ARG_INT(args, 0));
+    int key = game_action_to_key(NJ_ARG_INT(args, 0));
+
+    if (!key) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid gameAction");
+    }
+    ret->i = key;
     return NJ_OK;
 }
 

@@ -512,6 +512,11 @@ NJFN(ci_traverse)
 NJFN(ci_getGameAction)
 {
     nj_s4 code = NJ_ARG_INT(args, 0);
+
+    if (code == 0) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid keyCode");
+    }
     ret->i = midp_game_action(code);
     return NJ_OK;
 }
