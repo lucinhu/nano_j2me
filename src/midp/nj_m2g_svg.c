@@ -594,12 +594,22 @@ void m2g_doc_view_matrix(const m2g_doc *d, float vw, float vh,
     if (!(vw > 0.0f)) vw = (float)(d->width > 0 ? d->width : 1);
     if (!(vh > 0.0f)) vh = (float)(d->height > 0 ? d->height : 1);
     m2g_mat_ident(&ua);
-    m2g_mat_translate(&ua, vw * 0.5f + d->current_tx,
-                      vh * 0.5f + d->current_ty);
-    if (d->current_rotate != 0.0f) m2g_mat_rotate(&ua, d->current_rotate);
-    if (d->current_scale != 1.0f)
-        m2g_mat_scale(&ua, d->current_scale, d->current_scale);
-    m2g_mat_translate(&ua, -vw * 0.5f, -vh * 0.5f);
+    {
+        const char *zap = d->root_elem
+            ? m2g_node_attr((m2g_node *)d->root_elem, "zoomAndPan") : NULL;
+        if (!zap) zap = d->root_elem
+            ? m2g_node_attr((m2g_node *)d->root_elem, "zoomandpan") : NULL;
+        if (!zap || !xseq(zap, "disable")) {
+            /* JSR-226 SVGSVGElement "User Agent Transforms":
+             * T(currentTranslate) * S(currentScale) * R(currentRotate),
+             * with the origin (0,0) as the pivot. */
+            m2g_mat_translate(&ua, d->current_tx, d->current_ty);
+            if (d->current_scale != 1.0f)
+                m2g_mat_scale(&ua, d->current_scale, d->current_scale);
+            if (d->current_rotate != 0.0f)
+                m2g_mat_rotate(&ua, d->current_rotate);
+        }
+    }
     *out = ua;
     if (!d->root_elem) return;
     vbs = m2g_node_attr((m2g_node *)d->root_elem, "viewBox");

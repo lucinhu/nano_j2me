@@ -1035,6 +1035,67 @@ static void test_m2g_geometry(nj_vm *vm)
                 "aligned screen bbox");
     }
 
+    /* User-agent scale/rotate/translate apply outside the root viewBox with
+     * origin pivot, and are disabled when zoomAndPan="disable". */
+    {
+        const char *ua_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" "
+            "height=\"100\" viewBox=\"0 0 100 100\">"
+            "<rect id=\"ua\" x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>"
+            "</svg>";
+        nj_ref uimg = new_svg_image(vm, ua_xml);
+        OK(uimg != NULL, "user-agent transform fixture parses");
+        if (uimg) {
+            nj_ref udoc = get_doc(vm, uimg);
+            nj_ref uroot = get_root(vm, udoc);
+            nj_ref ur = doc_by_id(vm, udoc, "ua");
+            nj_ref up;
+            nj_value uaargs[2];
+            OK(uroot && ur, "user-agent transform elements found");
+            if (uroot && ur) {
+                nj_value v;
+                v.f = 2.0f;
+                OK(call_val(vm, uroot, "org/w3c/dom/svg/SVGSVGElement",
+                            "setCurrentScale", "(F)V", &v, NULL) == NJ_OK,
+                   "set currentScale 2");
+                v.f = 90.0f;
+                OK(call_val(vm, uroot, "org/w3c/dom/svg/SVGSVGElement",
+                            "setCurrentRotate", "(F)V", &v, NULL) == NJ_OK,
+                   "set currentRotate 90");
+                up = NULL;
+                OK(call_ref(vm, uroot, "org/w3c/dom/svg/SVGSVGElement",
+                            "getCurrentTranslate", "()" D_SVGPOINT, NULL,
+                            &up) == NJ_OK && up != NULL,
+                   "getCurrentTranslate for UA test");
+                if (up) {
+                    v.f = 5.0f;
+                    call_val(vm, up, "org/w3c/dom/svg/SVGPoint", "setX", "(F)V",
+                             &v, NULL);
+                    v.f = 7.0f;
+                    call_val(vm, up, "org/w3c/dom/svg/SVGPoint", "setY", "(F)V",
+                             &v, NULL);
+                }
+                mat_is(vm, geom_ctm(vm, ur), 0, 2, -2, 0, 5, 7,
+                       "UA transform is T(translate)*S(scale)*R(rotate) "
+                       "about the origin");
+                rect_is(vm, geom_rect(vm, ur,
+                                      "org/w3c/dom/svg/SVGLocatableElement",
+                                      "getScreenBBox"),
+                        -15, 7, 20, 20,
+                        "screen bbox reflects UA transform");
+                uaargs[0].r = nj_string_new(vm, "zoomAndPan");
+                uaargs[1].r = nj_string_new(vm, "disable");
+                OK(call_val(vm, uroot, "org/w3c/dom/svg/SVGElement",
+                            "setTrait",
+                            "(Ljava/lang/String;Ljava/lang/String;)V",
+                            uaargs, NULL) == NJ_OK,
+                   "zoomAndPan disable set");
+                mat_is(vm, geom_ctm(vm, ur), 1, 0, 0, 1, 0, 0,
+                       "zoomAndPan=disable ignores UA scale/rotate/translate");
+            }
+        }
+    }
+
     /* Viewport changes update the screen mapping. */
     img = new_svg_image(vm, xml);
     if (img) {
