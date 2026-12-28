@@ -1924,17 +1924,18 @@ static void p_skip_ws(parser *p)
     while (!p_eof(p) && is_space((char)p->s[p->pos])) p->pos++;
 }
 
-static void p_skip_until(parser *p, const char *end)
+static int p_skip_until(parser *p, const char *end)
 {
     size_t n = xslen(end);
     while (p->pos + n <= p->len) {
         if (xseq_n((const char *)(p->s + p->pos), end, n)) {
             p->pos += n;
-            return;
+            return 1;
         }
         p->pos++;
     }
     p->pos = p->len;
+    return 0;
 }
 
 static void p_skip_decl(parser *p)
@@ -2125,6 +2126,157 @@ static const char *ns_lookup(m2g_node *n, const char *prefix, size_t plen)
     return NULL;
 }
 
+static int xval_in_list(const char *v, const char *const *vals, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        if (xseq(v, vals[i])) return 1;
+    }
+    return 0;
+}
+
+/* Validate a single SVG presentation/geometry attribute value.  Attributes
+ * outside SVG Tiny's supported trait table are intentionally left alone:
+ * they may be namespace declarations, animation timing, or uDOM-only data. */
+static int xval_trait_ok(const char *name, const char *v, nj_vm *vm)
+{
+    static const char *const display[] = { "inline", "none", "inherit" };
+    static const char *const visibility[] = { "visible", "hidden", "inherit" };
+    static const char *const fill_rule[] = { "nonzero", "evenodd", "inherit" };
+    static const char *const linecap[] = { "butt", "round", "square", "inherit" };
+    static const char *const linejoin[] = { "miter", "round", "bevel", "inherit" };
+    static const char *const anchor[] = { "start", "middle", "end", "inherit" };
+    static const char *const fstyle[] = { "normal", "italic", "oblique", "inherit" };
+    static const char *const pe[] = {
+        "visiblePainted", "visibleFill", "visibleStroke", "visible",
+        "painted", "fill", "stroke", "all", "none", "inherit"
+    };
+    static const char *const fsize[] = {
+        "xx-small", "x-small", "small", "medium", "large", "x-large",
+        "xx-large", "smaller", "larger", "inherit"
+    };
+    float f;
+    int r;
+
+    if (!name || !v) return 0;
+    if (xseq(name, "display")) return xval_in_list(v, display, 3);
+    if (xseq(name, "visibility")) return xval_in_list(v, visibility, 3);
+    if (xseq(name, "fill-rule")) return xval_in_list(v, fill_rule, 3);
+    if (xseq(name, "stroke-linecap")) return xval_in_list(v, linecap, 4);
+    if (xseq(name, "stroke-linejoin")) return xval_in_list(v, linejoin, 4);
+    if (xseq(name, "text-anchor")) return xval_in_list(v, anchor, 4);
+    if (xseq(name, "font-style")) return xval_in_list(v, fstyle, 4);
+    if (xseq(name, "pointer-events")) return xval_in_list(v, pe, 10);
+    if (xseq(name, "font-size")) {
+        if (xval_in_list(v, fsize, 10)) return 1;
+        r = m2g_parse_length(v, &f);
+        return r >= 0 && isfinite(f) && f >= 0.0f;
+    }
+    if (xseq(name, "font-weight")) {
+        if (xseq(v, "normal") || xseq(v, "bold") || xseq(v, "bolder") ||
+            xseq(v, "lighter") || xseq(v, "inherit")) return 1;
+        if (!m2g_parse_float(v, &f)) return 0;
+        return f >= 100.0f && f <= 900.0f;
+    }
+    if (xseq(name, "fill") || xseq(name, "stroke") ||
+        xseq(name, "color") || xseq(name, "stop-color")) {
+        int cr, cg, cb;
+        if (xseq(v, "none") || xseq(v, "currentColor") || xseq(v, "inherit"))
+            return 1;
+        return m2g_color_parse(v, &cr, &cg, &cb);
+    }
+    if (xseq(name, "opacity") || xseq(name, "fill-opacity") ||
+        xseq(name, "stroke-opacity") || xseq(name, "stop-opacity")) {
+        r = m2g_parse_length(v, &f);
+        if (r < 0 || !isfinite(f)) return 0;
+        if (r == 0) f /= 100.0f;
+        return f >= 0.0f && f <= 1.0f;
+    }
+    if (xseq(name, "stroke-miterlimit")) {
+        r = m2g_parse_length(v, &f);
+        return r >= 0 && isfinite(f) && f >= 1.0f;
+    }
+    if (xseq(name, "x") || xseq(name, "y") || xseq(name, "cx") ||
+        xseq(name, "cy") || xseq(name, "x1") || xseq(name, "y1") ||
+        xseq(name, "x2") || xseq(name, "y2") ||
+        xseq(name, "stroke-dashoffset")) {
+        r = m2g_parse_length(v, &f);
+        return r >= 0 && isfinite(f);
+    }
+    if (xseq(name, "width") || xseq(name, "height") || xseq(name, "r") ||
+        xseq(name, "rx") || xseq(name, "ry") ||
+        xseq(name, "stroke-width")) {
+        r = m2g_parse_length(v, &f);
+        return r >= 0 && isfinite(f) && f >= 0.0f;
+    }
+    if (xseq(name, "transform")) {
+        m2g_matrix tm;
+        return m2g_mat_parse(v, &tm) && isfinite(tm.a) && isfinite(tm.b) &&
+               isfinite(tm.c) && isfinite(tm.d) &&
+               isfinite(tm.e) && isfinite(tm.f);
+    }
+    if (xseq(name, "viewBox")) {
+        float vb[5];
+        return m2g_parse_float_list(v, vb, 5) == 4;
+    }
+    if (xseq(name, "d")) {
+        m2g_path *p = m2g_path_new_from_d(vm, v);
+        int ok = p && !p->bad;
+        if (p) {
+            if (p->cmd) nj_host_free(vm, p->cmd);
+            nj_host_free(vm, p);
+        }
+        return ok;
+    }
+    return 1;
+}
+
+static int xval_element_ok(parser *p, m2g_node *n, const char *name)
+{
+    int i, r;
+    const char *v;
+
+    /* SMIL animation attributes share names with presentation traits (for
+     * example fill="freeze"); their values follow SMIL, not SVG paint. */
+    if (xelem_is_anim(name)) return 1;
+
+    if (xseq(name, "rect")) {
+        r = m2g_node_attr(n, "width") != NULL &&
+            m2g_node_attr(n, "height") != NULL;
+    } else if (xseq(name, "circle")) {
+        r = m2g_node_attr(n, "r") != NULL;
+    } else if (xseq(name, "ellipse")) {
+        r = m2g_node_attr(n, "rx") != NULL &&
+            m2g_node_attr(n, "ry") != NULL;
+    } else if (xseq(name, "path")) {
+        r = m2g_node_attr(n, "d") != NULL;
+    } else if (xseq(name, "image")) {
+        v = m2g_node_attr(n, "xlink:href");
+        if (!v) v = m2g_node_attr(n, "href");
+        r = v != NULL && v[0] != 0 && v[0] != '#' &&
+            m2g_node_attr(n, "width") != NULL &&
+            m2g_node_attr(n, "height") != NULL;
+    } else {
+        r = 1;
+    }
+    if (!r) {
+        perr(p, "required attribute missing or invalid");
+        return 0;
+    }
+    for (i = 0; i < n->nattrs; i++) {
+        const char *nm = n->attrs[i].name;
+        v = n->attrs[i].value;
+        if (!nm || !v) continue;
+        if (xseq(nm, "xmlns") || xseq_n(nm, "xmlns:", 6)) continue;
+        if (strchr(nm, ':') != NULL) continue;
+        if (!xval_trait_ok(nm, v, p->vm)) {
+            perr(p, "attribute value is not permissible");
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static m2g_node *parse_element(parser *p, m2g_node *parent, int depth)
 {
     char qname[160];
@@ -2160,24 +2312,26 @@ static m2g_node *parse_element(parser *p, m2g_node *parent, int depth)
         char an[160];
         char *av;
         p_skip_ws(p);
-        if (p_eof(p)) { perr(p, "unexpected end of tag"); return NULL; }
+        if (p_eof(p)) { perr(p, "unexpected end of tag"); goto fail_node; }
         if (p_peek(p) == '>') { p->pos++; break; }
         if (p_starts(p, "/>")) { p->pos += 2; selfclose = 1; break; }
-        if (!p_name(p, an, sizeof(an))) return NULL;
-        if (!an[0]) { perr(p, "bad attribute name"); return NULL; }
+        if (!p_name(p, an, sizeof(an))) goto fail_node;
+        if (!an[0]) { perr(p, "bad attribute name"); goto fail_node; }
         if (m2g_node_attr(n, an)) {
             perr(p, "duplicate attribute");
-            return NULL;
+            goto fail_node;
         }
         p_skip_ws(p);
-        if (p_peek(p) != '=') { perr(p, "expected '='"); return NULL; }
+        if (p_peek(p) != '=') { perr(p, "expected '='"); goto fail_node; }
         p->pos++;
         p_skip_ws(p);
         av = p_parse_attr_value(p);
-        if (!av) return NULL;
+        if (!av) goto fail_node;
         m2g_node_set_attr(p->vm, n, an, av);
         nj_host_free(p->vm, av);
     }
+
+    if (!xval_element_ok(p, n, colon)) goto fail_node;
 
     /* namespace: prefixed element uses xmlns:prefix; unprefixed uses default
      * (falling back to the SVG namespace for lenient SVG Tiny files). */
@@ -2193,10 +2347,10 @@ static m2g_node *parse_element(parser *p, m2g_node *parent, int depth)
             pre[pl] = 0;
             {
                 const char *nsv = ns_lookup(n, pre, pl);
-                if (!nsv) { perr(p, "undeclared namespace prefix"); return NULL; }
+                if (!nsv) { perr(p, "undeclared namespace prefix"); goto fail_node; }
                 if (!xseq(nsv, M2G_NS_SVG)) {
                     perr(p, "unsupported element namespace");
-                    return NULL;
+                    goto fail_node;
                 }
                 node_set_ns(p->vm, n, nsv);
             }
@@ -2204,7 +2358,7 @@ static m2g_node *parse_element(parser *p, m2g_node *parent, int depth)
             const char *ns = ns_lookup(n, "", 0);
             if (ns && !xseq(ns, M2G_NS_SVG)) {
                 perr(p, "unsupported element namespace");
-                return NULL;
+                goto fail_node;
             }
             node_set_ns(p->vm, n, ns ? ns : M2G_NS_SVG);
         }
@@ -2235,18 +2389,28 @@ static m2g_node *parse_element(parser *p, m2g_node *parent, int depth)
         }
         if (p_starts(p, "<!--")) {
             p->pos += 4;
-            p_skip_until(p, "-->");
+            if (!p_skip_until(p, "-->")) {
+                perr(p, "unterminated comment");
+                return NULL;
+            }
         } else if (p_starts(p, "<![CDATA[")) {
             size_t start;
             p->pos += 9;
             start = p->pos;
             while (!p_eof(p) && !p_starts(p, "]]>")) p->pos++;
-            if (!p_eof(p)) p_text_append(p, n, (const char *)(p->s + start),
-                                         p->pos - start, 0);
-            if (!p_eof(p)) p->pos += 3;
+            if (p_eof(p)) {
+                perr(p, "unterminated CDATA");
+                return NULL;
+            }
+            p_text_append(p, n, (const char *)(p->s + start),
+                          p->pos - start, 0);
+            p->pos += 3;
         } else if (p_starts(p, "<?")) {
             p->pos += 2;
-            p_skip_until(p, "?>");
+            if (!p_skip_until(p, "?>")) {
+                perr(p, "unterminated processing instruction");
+                return NULL;
+            }
         } else if (p_starts(p, "<!")) {
             p->pos += 2;
             p_skip_decl(p);
@@ -2254,6 +2418,10 @@ static m2g_node *parse_element(parser *p, m2g_node *parent, int depth)
             if (!parse_element(p, n, depth + 1)) return NULL;
         }
     }
+
+fail_node:
+    node_free_single(p->vm, n);
+    return NULL;
 }
 
 static void parse_err_set(char *err, size_t errcap, const char *msg)
@@ -2403,8 +2571,22 @@ m2g_doc *m2g_doc_parse(nj_vm *vm, const unsigned char *data, size_t len,
     while (!p_eof(&p)) {
         p_skip_ws(&p);
         if (p_eof(&p)) break;
-        if (p_starts(&p, "<?")) { p.pos += 2; p_skip_until(&p, "?>"); continue; }
-        if (p_starts(&p, "<!--")) { p.pos += 4; p_skip_until(&p, "-->"); continue; }
+        if (p_starts(&p, "<?")) {
+            p.pos += 2;
+            if (!p_skip_until(&p, "?>")) {
+                perr(&p, "unterminated processing instruction");
+                break;
+            }
+            continue;
+        }
+        if (p_starts(&p, "<!--")) {
+            p.pos += 4;
+            if (!p_skip_until(&p, "-->")) {
+                perr(&p, "unterminated comment");
+                break;
+            }
+            continue;
+        }
         if (p_starts(&p, "<!")) { p.pos += 2; p_skip_decl(&p); continue; }
         if (p_starts(&p, "</")) { perr(&p, "unexpected end tag"); break; }
         if (p_peek(&p) != '<') { perr(&p, "content before root element"); break; }

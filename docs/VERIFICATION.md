@@ -31,7 +31,7 @@ repeated unless the code changed the path the verification used.
 
 ## 2026-12-27 JSR-226 M2G and SVG support
 
-- **VERIFIED** `test_m2g` runs **483 checks, 0 failed** and covers the 23
+- **VERIFIED** `test_m2g` runs **496 checks, 0 failed** and covers the 23
   official M2G/DOM/event/SVG types, interface assignability, constants,
   `createImage` from stream/URL (including `IOException` on bad XML),
   `ExternalResourceHandler` deduplication and `requestCompleted`, trait
@@ -39,7 +39,7 @@ repeated unless the code changed the path the verification used.
   segments, geometry/viewport/CTM, mouse/focus/activation events and the
   `ScalableGraphics`/`SVGAnimator` state checks.  The test is registered in
   `cmake/tests/Formats.cmake` and also passes in the `build-asan` tree
-  (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 483/0, no sanitizer
+  (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 496/0, no sanitizer
   reports).
 - **VERIFIED** `cmake --build build -j 8` completes the full build; full
   `ctest --test-dir build -j 8` passes every test except the three local
@@ -56,7 +56,12 @@ repeated unless the code changed the path the verification used.
   external-resource callback path, a minimal SMIL animation timeline
   (animate/set/animateColor/animateTransform with timer-driven playback and
   queued `invokeLater`, spline/paced interpolation) and the animator state
-  machine.  Remaining limits are the wider SVG 1.2/SMIL features (full
+  machine.  The parser also rejects missing REQUIRED attributes (shape
+  geometry, `<path>` data, `<image>` size/href), impermissible geometry,
+  color and presentation values, local `<image>` URIs, and unterminated XML
+  comments/processing instructions; malformed element start tags are freed
+  without leaking host blocks.  Remaining limits are the wider SVG 1.2/SMIL
+  features (full
   event-triggered timing, filters, gradients/patterns and CSS stylesheets).  Details:
   [the M2G note](notes/2026-12-27-m2g-jsr226.md).
 

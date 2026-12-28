@@ -2635,14 +2635,14 @@ static void test_m2g_animation(nj_vm *vm)
 {
     const char *xml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
-        "<rect id=\"r\" x=\"0\" y=\"2\" fill=\"#000000\">"
+        "<rect id=\"r\" x=\"0\" y=\"2\" fill=\"#000000\" width=\"1\" height=\"1\">"
         "<animate id=\"ax\" attributeName=\"x\" from=\"0\" to=\"10\" dur=\"2s\" fill=\"freeze\"/>"
         "<animateColor id=\"ac\" attributeName=\"fill\" from=\"#000000\" to=\"#ffffff\" dur=\"2s\" fill=\"freeze\"/>"
         "<animateTransform id=\"at\" attributeName=\"transform\" type=\"translate\" from=\"0,0\" to=\"10,20\" dur=\"2s\" fill=\"freeze\"/>"
         "<set id=\"si\" attributeName=\"y\" to=\"7\" begin=\"indefinite\" dur=\"1s\"/>"
         "<set id=\"sg\" attributeName=\"fill\" to=\"#00ff00\" begin=\"3s\" dur=\"1s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"r2\" x=\"0\" y=\"0\" fill=\"#000000\">"
+        "<rect id=\"r2\" x=\"0\" y=\"0\" fill=\"#000000\" width=\"1\" height=\"1\">"
         "<animate id=\"ae\" attributeName=\"x\" from=\"0\" to=\"100\" dur=\"10s\" end=\"2s\" fill=\"freeze\"/>"
         "</rect>"
         "</svg>";
@@ -2753,51 +2753,51 @@ static void test_m2g_smil_regressions(nj_vm *vm)
 {
     const char *xml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
-        "<rect id=\"rv\" x=\"0\">"
+        "<rect id=\"rv\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" values=\"0;10;20\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rc\" x=\"0\">"
+        "<rect id=\"rc\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" from=\"0\" to=\"10\" begin=\"00:02\" dur=\"00:02\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"re\" x=\"0\">"
+        "<rect id=\"re\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate id=\"be\" attributeName=\"x\" begin=\"indefinite\" from=\"0\" to=\"10\" dur=\"10s\"/>"
         "</rect>"
-        "<rect id=\"rs\" x=\"0\">"
+        "<rect id=\"rs\" x=\"0\" width=\"1\" height=\"1\">"
         "<set attributeName=\"x\" to=\"5\" dur=\"1s\" repeatCount=\"indefinite\"/>"
         "</rect>"
-        "<rect id=\"rb\" x=\"0\">"
+        "<rect id=\"rb\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" from=\"5\" by=\"10\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rt\" x=\"0\">"
+        "<rect id=\"rt\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" to=\"10\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rcol\" fill=\"#000000\">"
+        "<rect id=\"rcol\" fill=\"#000000\" width=\"1\" height=\"1\">"
         "<animateColor attributeName=\"fill\" to=\"#ffffff\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rby\" fill=\"#000000\">"
+        "<rect id=\"rby\" fill=\"#000000\" width=\"1\" height=\"1\">"
         "<animateColor attributeName=\"fill\" by=\"#303030\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rm\">"
+        "<rect id=\"rm\" width=\"1\" height=\"1\">"
         "<animateTransform attributeName=\"transform\" type=\"translate\" "
         "from=\"translate(0)\" to=\"translate(10,20)\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rsk\">"
+        "<rect id=\"rsk\" width=\"1\" height=\"1\">"
         "<animateTransform attributeName=\"transform\" type=\"skewX\" "
         "from=\"0\" to=\"45\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rk\" x=\"0\">"
+        "<rect id=\"rk\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" values=\"0;10;20\" "
         "keyTimes=\"0;0.8;1\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rd\" x=\"0\">"
+        "<rect id=\"rd\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" values=\"0;10;20\" calcMode=\"discrete\" "
         "keyTimes=\"0;0.25;0.5\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rsp\" x=\"0\">"
+        "<rect id=\"rsp\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" from=\"0\" to=\"10\" calcMode=\"spline\" "
         "keyTimes=\"0;1\" keySplines=\"0.42 0 0.58 1\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
-        "<rect id=\"rp\" x=\"0\">"
+        "<rect id=\"rp\" x=\"0\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"x\" values=\"0;10;30\" calcMode=\"paced\" "
         "dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
@@ -3155,10 +3155,10 @@ static void test_m2g_anim_instances(nj_vm *vm)
 {
     const char *xml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
-        "<rect id=\"a\" x=\"5\">"
+        "<rect id=\"a\" x=\"5\" width=\"1\" height=\"1\">"
         "<animate id=\"aa\" attributeName=\"x\" from=\"10\" to=\"20\" dur=\"20s\"/>"
         "</rect>"
-        "<rect id=\"b\" x=\"5\">"
+        "<rect id=\"b\" x=\"5\" width=\"1\" height=\"1\">"
         "<animate id=\"ab\" attributeName=\"x\" from=\"10\" to=\"30\" dur=\"20s\"/>"
         "</rect>"
         "</svg>";
@@ -3231,15 +3231,15 @@ static void test_m2g_anim_timing_lists(nj_vm *vm)
 {
     const char *xml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
-        "<rect id=\"a\" fill=\"#0000ff\">"
+        "<rect id=\"a\" fill=\"#0000ff\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"fill\" begin=\"0s;2s\" dur=\"1s\" "
         "fill=\"remove\" from=\"#ff0000\" to=\"#00ff00\"/>"
         "</rect>"
-        "<rect id=\"b\" fill=\"#0000ff\">"
+        "<rect id=\"b\" fill=\"#0000ff\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"fill\" begin=\"2s;0s\" dur=\"1s\" "
         "fill=\"remove\" from=\"#ff0000\" to=\"#00ff00\"/>"
         "</rect>"
-        "<rect id=\"c\" fill=\"#0000ff\">"
+        "<rect id=\"c\" fill=\"#0000ff\" width=\"1\" height=\"1\">"
         "<animate attributeName=\"fill\" begin=\"0s\" dur=\"10s\" "
         "end=\"5s;1s\" fill=\"remove\" from=\"#ff0000\" to=\"#00ff00\"/>"
         "</rect>"
@@ -3521,6 +3521,53 @@ static void test_m2g_xml_markup(nj_vm *vm)
        "']]>' in character data raises IOException");
     nj_clear_exception(vm);
 
+    nj_root_release(vm, mark);
+}
+
+static void test_m2g_dom_validation(nj_vm *vm)
+{
+    static const char *const bad[] = {
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><image/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+        "<image xlink:href=\"#foo\" width=\"1\" height=\"1\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"bogus\" "
+        "height=\"10\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"-5\" "
+        "height=\"10\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"bogus\">"
+        "<rect width=\"1\" height=\"1\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" "
+        "height=\"1\" fill=\"notacolor\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/><!--",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/><?pi"
+    };
+    static const char *const dup =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+        "<rect x=\"1\" x=\"2\" width=\"1\" height=\"1\"/></svg>";
+    nj_u4 mark = nj_root_mark(vm);
+    nj_u4 before, after;
+    nj_ref img;
+    int i;
+
+    for (i = 0; i < (int)(sizeof(bad) / sizeof(bad[0])); i++) {
+        img = new_svg_image(vm, bad[i]);
+        OK(img == NULL && has_exc(vm, "java/io/IOException"),
+           "invalid SVG document raises IOException");
+        clear_exc(vm);
+    }
+
+    before = nj_host_live_count(vm);
+    for (i = 0; i < 100; i++) {
+        img = new_svg_image(vm, dup);
+        if (img || !has_exc(vm, "java/io/IOException")) break;
+        clear_exc(vm);
+    }
+    after = nj_host_live_count(vm);
+    OK(i == 100, "repeated duplicate-attribute XML raises IOException");
+    OK(before == after, "malformed element start-tag does not leak host blocks");
     nj_root_release(vm, mark);
 }
 
@@ -3809,6 +3856,7 @@ int main(void)
     test_m2g_inline_style(vm);
     test_m2g_file_loader(vm);
     test_m2g_xml_markup(vm);
+    test_m2g_dom_validation(vm);
     test_m2g_animator_timer(vm, &port);
     nj_vm_destroy(vm);
     printf("%d passed, %d failed\n", g_pass, g_fail);
