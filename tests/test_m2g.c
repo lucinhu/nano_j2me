@@ -8,6 +8,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #include "nj2me/nj.h"
 #include "nj2me/nj_port_headless.h"
@@ -978,6 +979,19 @@ static nj_ref geom_ctm(nj_vm *vm, nj_ref o)
     return r;
 }
 
+static float trait_f(nj_vm *vm, nj_ref o, const char *name)
+{
+    nj_value a[1], r;
+    a[0].r = nj_string_new(vm, name);
+    r.f = -99999.0f;
+    if (call_val(vm, o, "org/w3c/dom/svg/SVGElement",
+                 "getFloatTrait", "(Ljava/lang/String;)F", a, &r) != NJ_OK) {
+        clear_exc(vm);
+        return -99999.0f;
+    }
+    return r.f;
+}
+
 static void rect_is(nj_vm *vm, nj_ref r, float x, float y, float w, float h,
                     const char *msg)
 {
@@ -1413,6 +1427,84 @@ static void test_m2g_geometry_audit(nj_vm *vm)
         }
     }
     nj_root_release(vm, mark);
+}
+
+static void test_m2g_viewport_traits(nj_vm *vm)
+{
+    static const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50%\" height=\"25%\" "
+        "viewBox=\"0 0 50 25\">"
+        "<rect id=\"a\" x=\"10%\" y=\"20%\" width=\"30%\" height=\"40%\" "
+        "rx=\"10%\" ry=\"20%\"/>"
+        "<circle id=\"c\" cx=\"20%\" cy=\"40%\" r=\"10%\"/>"
+        "<line id=\"l\" x1=\"10%\" y1=\"20%\" x2=\"30%\" y2=\"40%\"/>"
+        "<svg id=\"n\" x=\"0\" y=\"0\" width=\"20\" height=\"10\">"
+        "<rect id=\"b\" x=\"10%\" y=\"20%\" width=\"50%\" height=\"50%\" "
+        "stroke=\"red\" stroke-width=\"10%\" stroke-dashoffset=\"10%\"/>"
+        "</svg></svg>";
+    nj_ref img = new_svg_image(vm, xml);
+    nj_ref doc, a, c, l, b;
+    float diag, ndiag;
+    OK(img != NULL, "viewport trait fixture parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    a = doc ? doc_by_id(vm, doc, "a") : NULL;
+    c = doc ? doc_by_id(vm, doc, "c") : NULL;
+    l = doc ? doc_by_id(vm, doc, "l") : NULL;
+    b = doc ? doc_by_id(vm, doc, "b") : NULL;
+    OK(doc && a && c && l && b, "viewport trait elements found");
+    if (!doc || !a || !c || !l || !b) return;
+
+    OK(trait_f(vm, a, "x") > 4.99f && trait_f(vm, a, "x") < 5.01f,
+       "percentage x trait resolves against root viewport");
+    OK(trait_f(vm, a, "y") > 4.99f && trait_f(vm, a, "y") < 5.01f,
+       "percentage y trait resolves against root viewport");
+    OK(trait_f(vm, a, "width") > 14.99f && trait_f(vm, a, "width") < 15.01f,
+       "percentage width trait resolves against root viewport");
+    OK(trait_f(vm, a, "height") > 9.99f && trait_f(vm, a, "height") < 10.01f,
+       "percentage height trait resolves against root viewport");
+    OK(trait_f(vm, a, "rx") > 4.99f && trait_f(vm, a, "rx") < 5.01f,
+       "percentage rx trait resolves against viewport width");
+    OK(trait_f(vm, a, "ry") > 4.99f && trait_f(vm, a, "ry") < 5.01f,
+       "percentage ry trait resolves against viewport height");
+    diag = sqrtf((50.0f * 50.0f + 25.0f * 25.0f) * 0.5f);
+    OK(trait_f(vm, c, "cx") > 9.99f && trait_f(vm, c, "cx") < 10.01f,
+       "percentage cx trait resolves against viewport width");
+    OK(trait_f(vm, c, "cy") > 9.99f && trait_f(vm, c, "cy") < 10.01f,
+       "percentage cy trait resolves against viewport height");
+    OK(trait_f(vm, c, "r") > diag * 0.1f - 0.01f &&
+       trait_f(vm, c, "r") < diag * 0.1f + 0.01f,
+       "percentage r trait resolves against normalized diagonal");
+    OK(trait_f(vm, l, "x1") > 4.99f && trait_f(vm, l, "x1") < 5.01f,
+       "percentage x1 trait resolves against viewport width");
+    OK(trait_f(vm, l, "y1") > 4.99f && trait_f(vm, l, "y1") < 5.01f,
+       "percentage y1 trait resolves against viewport height");
+    OK(trait_f(vm, l, "x2") > 14.99f && trait_f(vm, l, "x2") < 15.01f,
+       "percentage x2 trait resolves against viewport width");
+    OK(trait_f(vm, l, "y2") > 9.99f && trait_f(vm, l, "y2") < 10.01f,
+       "percentage y2 trait resolves against viewport height");
+
+    OK(trait_f(vm, b, "x") > 1.99f && trait_f(vm, b, "x") < 2.01f,
+       "nested percentage x trait resolves against nested viewport");
+    OK(trait_f(vm, b, "y") > 1.99f && trait_f(vm, b, "y") < 2.01f,
+       "nested percentage y trait resolves against nested viewport");
+    OK(trait_f(vm, b, "width") > 9.99f && trait_f(vm, b, "width") < 10.01f,
+       "nested percentage width trait resolves against nested viewport");
+    OK(trait_f(vm, b, "height") > 4.99f && trait_f(vm, b, "height") < 5.01f,
+       "nested percentage height trait resolves against nested viewport");
+    ndiag = sqrtf((20.0f * 20.0f + 10.0f * 10.0f) * 0.5f);
+    OK(trait_f(vm, b, "stroke-width") > ndiag * 0.1f - 0.01f &&
+       trait_f(vm, b, "stroke-width") < ndiag * 0.1f + 0.01f,
+       "nested stroke-width percentage resolves against nested viewport");
+    OK(trait_f(vm, b, "stroke-dashoffset") > ndiag * 0.1f - 0.01f &&
+       trait_f(vm, b, "stroke-dashoffset") < ndiag * 0.1f + 0.01f,
+       "nested stroke-dashoffset percentage resolves against viewport");
+    rect_is(vm, geom_rect(vm, a, "org/w3c/dom/svg/SVGLocatableElement",
+                          "getBBox"),
+            5, 5, 15, 10, "bbox resolves against percentage root viewport");
+    rect_is(vm, geom_rect(vm, b, "org/w3c/dom/svg/SVGLocatableElement",
+                          "getBBox"),
+            2, 2, 10, 5, "bbox resolves against nested viewport");
 }
 
 static void test_m2g_resources_events(nj_vm *vm)
@@ -3604,6 +3696,7 @@ int main(void)
     test_m2g_dom_audit(vm);
     test_m2g_geometry(vm);
     test_m2g_geometry_audit(vm);
+    test_m2g_viewport_traits(vm);
     test_m2g_resources_events(vm);
     test_m2g_image_render(vm);
     test_m2g_animation(vm);

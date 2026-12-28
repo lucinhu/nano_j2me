@@ -223,6 +223,7 @@ void m2g_doc_view_matrix(const m2g_doc *d, float vw, float vh,
 int m2g_node_screen_ctm(const m2g_doc *d, const m2g_node *n,
                         float vw, float vh, m2g_matrix *out);
 void m2g_node_local_bbox(nj_vm *vm, m2g_node *n, float b[4], int *has);
+void m2g_node_viewport(const m2g_node *n, float *vw, float *vh);
 
 /* Traits and points ------------------------------------------------- */
 int m2g_color_parse(const char *s, int *r, int *g, int *b);

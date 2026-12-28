@@ -732,7 +732,10 @@ static void xnode_parent_viewport(const m2g_doc *d, const m2g_node *n,
 {
     float w = (float)(d && d->width > 0 ? d->width : 1);
     float h = (float)(d && d->height > 0 ? d->height : 1);
-    if (n && n != &d->root) {
+    /* The root svg's width/height already produced d->width/d->height.
+     * Applying them again here would resolve a root percentage against
+     * itself (width="50%" would turn a 50px viewport into 25px). */
+    if (n && n != &d->root && n != d->root_elem) {
         if (n->parent) xnode_parent_viewport(d, n->parent, &w, &h);
         if (xseq(n->name ? n->name : "", "svg")) {
             w = xsvg_len(n, "width", w, w);
@@ -741,6 +744,16 @@ static void xnode_parent_viewport(const m2g_doc *d, const m2g_node *n,
     }
     *vw = w;
     *vh = h;
+}
+
+void m2g_node_viewport(const m2g_node *n, float *vw, float *vh)
+{
+    float w = 1.0f, h = 1.0f;
+    if (n && n->doc) {
+        xnode_parent_viewport(n->doc, n->parent, &w, &h);
+    }
+    if (vw) *vw = w;
+    if (vh) *vh = h;
 }
 
 static void xbb_point(float b[4], int *has, float x, float y)

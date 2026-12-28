@@ -506,21 +506,34 @@ static int m2g_trait_float_rec(m2g_node *n, const m2g_trait_info *ti,
     if (v && !m2g_ceq(v, "inherit")) {
         int lr = m2g_parse_length(v, out);
         if (lr > 0 && isfinite(*out)) return 1;
-        if (lr == 0 && m2g_ceq(ti->name, "stroke-width") &&
-            isfinite(*out)) {
-            float w = n->doc ? (float)n->doc->width : 0.0f;
-            float h = n->doc ? (float)n->doc->height : 0.0f;
-            *out = *out * sqrtf((w * w + h * h) * 0.5f) / 100.0f;
-            return isfinite(*out) && *out >= 0.0f;
-        }
-        if (lr == 0 && m2g_ceq(ti->name, "font-size") &&
-            isfinite(*out) && *out > 0.0f) {
-            float base = ti->deffloat;
-            if (depth < 32 && n->parent &&
-                (m2g_node_tagmask(n->parent) & ti->elements))
-                m2g_trait_float_rec(n->parent, ti, &base, depth + 1);
-            *out = base * (*out) / 100.0f;
-            return isfinite(*out) && *out > 0.0f;
+        if (lr == 0 && isfinite(*out)) {
+            if (m2g_ceq(ti->name, "font-size") && *out > 0.0f) {
+                float base = ti->deffloat;
+                if (depth < 32 && n->parent &&
+                    (m2g_node_tagmask(n->parent) & ti->elements))
+                    m2g_trait_float_rec(n->parent, ti, &base, depth + 1);
+                *out = base * (*out) / 100.0f;
+                return isfinite(*out) && *out > 0.0f;
+            }
+            {
+                float vw, vh, ref = 0.0f;
+                m2g_node_viewport(n, &vw, &vh);
+                if (m2g_ceq(ti->name, "stroke-width") ||
+                    m2g_ceq(ti->name, "stroke-dashoffset") ||
+                    m2g_ceq(ti->name, "r"))
+                    ref = sqrtf((vw * vw + vh * vh) * 0.5f);
+                else if (m2g_ceq(ti->name, "y") ||
+                         m2g_ceq(ti->name, "height") ||
+                         m2g_ceq(ti->name, "cy") ||
+                         m2g_ceq(ti->name, "ry") ||
+                         m2g_ceq(ti->name, "y1") ||
+                         m2g_ceq(ti->name, "y2"))
+                    ref = vh;
+                else
+                    ref = vw;
+                *out = ref * (*out) / 100.0f;
+                return isfinite(*out) && *out >= 0.0f;
+            }
         }
         return m2g_parse_float(v, out);
     }
