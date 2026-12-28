@@ -1881,6 +1881,14 @@ static char *p_parse_attr_value(parser *p)
                 i = ni;
                 continue;
             }
+            if (b.s) nj_host_free(p->vm, b.s);
+            perr(p, "invalid XML entity in attribute");
+            return NULL;
+        }
+        if (raw[i] == '<') {
+            if (b.s) nj_host_free(p->vm, b.s);
+            perr(p, "unescaped '<' in attribute");
+            return NULL;
         }
         xb_putc(&b, (char)raw[i++]);
     }
@@ -1911,6 +1919,15 @@ static void p_text_append(parser *p, m2g_node *n, const char *s, size_t len,
                     i = ni;
                     continue;
                 }
+                if (b.s) nj_host_free(p->vm, b.s);
+                perr(p, "invalid XML entity in character data");
+                return;
+            }
+            if (s[i] == ']' && i + 2 < len && s[i + 1] == ']' &&
+                s[i + 2] == '>') {
+                if (b.s) nj_host_free(p->vm, b.s);
+                perr(p, "']]>' in character data");
+                return;
             }
             xb_putc(&b, s[i++]);
         }

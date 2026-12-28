@@ -2869,6 +2869,85 @@ static void test_m2g_file_loader(nj_vm *vm)
     remove(path);
 }
 
+static void test_m2g_xml_markup(nj_vm *vm)
+{
+    static const char *valid =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">"
+        "<rect id=\"r&amp;s&#38;t\" x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>"
+        "<text x=\"2\" y=\"20\" font-size=\"14\" fill=\"#000000\">"
+        "<![CDATA[A&B < C]]></text></svg>";
+    static const char *named =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">"
+        "<text x=\"2\" y=\"20\" font-size=\"14\" fill=\"#000000\">A&amp;B</text>"
+        "</svg>";
+    static const char *numeric =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">"
+        "<text x=\"2\" y=\"20\" font-size=\"14\" fill=\"#000000\">A&#38;B</text>"
+        "</svg>";
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref img, doc, rect;
+    nj_ref named_img = NULL, named_lc = NULL;
+    nj_ref numeric_img = NULL, numeric_lc = NULL;
+    int ok_named, ok_numeric;
+
+    img = new_svg_image(vm, valid);
+    OK(img != NULL, "valid XML entities and CDATA parse");
+    doc = img ? get_doc(vm, img) : NULL;
+    rect = doc ? doc_by_id(vm, doc, "r&s&t") : NULL;
+    OK(rect != NULL, "named and numeric entities decode in attributes");
+
+    ok_named = render_small_svg(vm, named, 40, &named_img, &named_lc);
+    ok_numeric = render_small_svg(vm, numeric, 40, &numeric_img, &numeric_lc);
+    OK(ok_named && ok_numeric, "entity-encoded text renders");
+    if (ok_named && ok_numeric) {
+        nj_u4 *pn = nj_midp_image_pixels(vm, named_lc);
+        nj_u4 *pd = nj_midp_image_pixels(vm, numeric_lc);
+        int i, ink = 0, same = (pn != NULL && pd != NULL);
+        if (pn && pd) {
+            for (i = 0; i < 40 * 40; i++) {
+                if (pn[i] != pn[0]) ink++;
+                if (pn[i] != pd[i]) same = 0;
+            }
+        }
+        OK(ink > 0, "entity-encoded text produces glyphs");
+        OK(same, "named and numeric text entities render identically");
+    }
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>&bogus;</text></svg>");
+    OK(img == NULL && has_exc(vm, "java/io/IOException"),
+       "unknown entity in text raises IOException");
+    nj_clear_exception(vm);
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>A&B</text></svg>");
+    OK(img == NULL && has_exc(vm, "java/io/IOException"),
+       "bare ampersand in text raises IOException");
+    nj_clear_exception(vm);
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+        "<rect id=\"a&bogus;\" width=\"1\" height=\"1\"/></svg>");
+    OK(img == NULL && has_exc(vm, "java/io/IOException"),
+       "unknown entity in attribute raises IOException");
+    nj_clear_exception(vm);
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+        "<rect id=\"a<b\" width=\"1\" height=\"1\"/></svg>");
+    OK(img == NULL && has_exc(vm, "java/io/IOException"),
+       "unescaped '<' in attribute raises IOException");
+    nj_clear_exception(vm);
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>]]></text></svg>");
+    OK(img == NULL && has_exc(vm, "java/io/IOException"),
+       "']]>' in character data raises IOException");
+    nj_clear_exception(vm);
+
+    nj_root_release(vm, mark);
+}
+
 int main(void)
 {
     nj_port port;
@@ -3149,6 +3228,7 @@ int main(void)
     test_m2g_anim_timing_lists(vm);
     test_m2g_inline_style(vm);
     test_m2g_file_loader(vm);
+    test_m2g_xml_markup(vm);
     test_m2g_animator_timer(vm, &port);
     nj_vm_destroy(vm);
     printf("%d passed, %d failed\n", g_pass, g_fail);
