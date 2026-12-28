@@ -41,7 +41,7 @@ repeated unless the code changed the path the verification used.
   `cmake/tests/Formats.cmake` and also passes in the `build-asan` tree
   (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 262/0, no sanitizer
   reports).
-- **VERIFIED** `cmake --build build -j 8` completes all 310 targets; full
+- **VERIFIED** `cmake --build build -j 8` completes the full build; full
   `ctest --test-dir build -j 8` passes every test except the three local
   `check_reference_frame*` checks, which need the unprovisioned FreeJ2ME
   reference harness (the three fail with `reference run exited 1` before any
