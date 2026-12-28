@@ -29,6 +29,29 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Form item ownership
+
+- **VERIFIED** `test_lcdui` runs **12,483 assertions in each of three
+  create/run/destroy rounds, 0 failures**. A new ownership block proves:
+  appending, inserting or setting an item already owned by the same or another
+  Form throws `IllegalStateException` without changing the destination;
+  replacing an item with `set`, removing it with `delete`, or clearing with
+  `deleteAll` releases ownership so it can be appended elsewhere; and a failed
+  `Form(String, Item[])` constructor (externally owned item or duplicate)
+  detaches the otherwise free items it had already added.
+- Implementation: `src/midp/lcdui/screens.inc` now validates `Item.itOwner` in
+  `form_add_item` and `form_set`, clears `itOwner`/`itGraphics` when removing
+  or replacing items (`form_clear_item`), and rolls back owners when
+  `form_init_items` fails (`form_rollback_items`). This restores the MIDP
+  single-Form ownership rule and stops removed items from notifying a prior
+  Form's `ItemStateListener`.
+- Existing fixtures no longer put the same `StringItem`/`Spacer` into two
+  Forms; ownership state is released before re-inserting an item into the
+  same Form. Full build (136 targets) succeeds and
+  `ctest --test-dir build` reports **235/238**; the three failures are the
+  pre-existing unprovisioned `check_reference_frame*` tests.
+- Details: [Form item ownership](notes/2026-12-29-form-item-ownership.md).
+
 ## 2026-12-29 GameCanvas key states follow visibility
 
 - **VERIFIED** `test_game` runs **795 assertions x 3 rounds (2,385), 0
@@ -48,7 +71,7 @@ directory, and the commit carries the text that quotes it.
 
 ## 2026-12-29 GameCanvas suppresses only game-key callbacks
 
-- **VERIFIED** `test_lcdui` runs **12,411 assertions in each of three
+- **VERIFIED** `test_lcdui` runs **12,483 assertions in each of three
   create/run/destroy rounds, 0 failures**, and `test_game` runs **795
   assertions x 3 rounds, 0 failures**. The LCDUI fixture observes real
   `Canvas.keyPressed/keyReleased/keyRepeated` callbacks for a plain Canvas and

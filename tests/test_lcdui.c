@@ -2295,10 +2295,18 @@ static void test_widgets(nj_vm *vm)
         }
         /* Form(String, Item[]) */
         {
+            nj_ref built_si = construct(vm, NJ_C_STRINGITEM,
+                                        "(Ljava/lang/String;Ljava/lang/String;I)V",
+                                        (nj_value[]){ sref(str(vm, "lbl")),
+                                                      sref(str(vm, "txt")),
+                                                      iref(1) });
+            nj_ref built_spacer = construct(vm, NJ_C_SPACER, "(II)V",
+                                            (nj_value[]){ iref(10), iref(4) });
             nj_ref arr = nj_object_array_new(vm, NJ_C_ITEM, 2u);
             nj_ref f2;
-            nj_array_set_ref(arr, 0u, si);
-            nj_array_set_ref(arr, 1u, spacer);
+            OK(built_si != NULL && built_spacer != NULL);
+            nj_array_set_ref(arr, 0u, built_si);
+            nj_array_set_ref(arr, 1u, built_spacer);
             f2 = construct(vm, NJ_C_FORM, "(Ljava/lang/String;[L" NJ_C_ITEM ";)V",
                            (nj_value[]){ sref(str(vm, "Built")), sref(arr) });
             OK(f2 != NULL);
@@ -2362,14 +2370,134 @@ static void test_widgets(nj_vm *vm)
         a[0] = iref(0);
         OK(nj_call(vm, form, NJ_C_FORM, "delete", "(I)V", a, NULL) == NJ_OK);
         OK(call_int(vm, form, NJ_C_FORM, "size", "()I", NULL, &ok) == 6 && ok);
+        /* si is still owned by form; remove it before inserting it at 0. */
+        a[0] = iref(5);
+        OK(nj_call(vm, form, NJ_C_FORM, "delete", "(I)V", a, NULL) == NJ_OK);
+        OK(call_int(vm, form, NJ_C_FORM, "size", "()I", NULL, &ok) == 5 && ok);
         a[0] = iref(0);
         a[1] = sref(si);
         OK(nj_call(vm, form, NJ_C_FORM, "insert", "(IL" NJ_C_ITEM ";)V", a,
                    NULL) == NJ_OK);
-        OK(call_int(vm, form, NJ_C_FORM, "size", "()I", NULL, &ok) == 7 && ok);
+        OK(call_int(vm, form, NJ_C_FORM, "size", "()I", NULL, &ok) == 6 && ok);
         a[0] = iref(0);
         OK(call_ref(vm, form, NJ_C_FORM, "get", "(I)L" NJ_C_ITEM ";", a,
                     &ok) == si && ok);
+    }
+
+    /* ---- Form item ownership ---- */
+    {
+        nj_ref f1 = construct(vm, NJ_C_FORM, "(Ljava/lang/String;)V",
+                              (nj_value[]){ sref(str(vm, "Own1")) });
+        nj_ref f2 = construct(vm, NJ_C_FORM, "(Ljava/lang/String;)V",
+                              (nj_value[]){ sref(str(vm, "Own2")) });
+        nj_ref it = construct(vm, NJ_C_STRINGITEM,
+                              "(Ljava/lang/String;Ljava/lang/String;I)V",
+                              (nj_value[]){ sref(str(vm, "i")), sref(str(vm, "1")),
+                                            iref(0) });
+        nj_ref it2 = construct(vm, NJ_C_STRINGITEM,
+                               "(Ljava/lang/String;Ljava/lang/String;I)V",
+                               (nj_value[]){ sref(str(vm, "i")), sref(str(vm, "2")),
+                                             iref(0) });
+        nj_ref other = construct(vm, NJ_C_STRINGITEM,
+                                 "(Ljava/lang/String;Ljava/lang/String;I)V",
+                                 (nj_value[]){ sref(str(vm, "i")), sref(str(vm, "3")),
+                                               iref(0) });
+        nj_ref free1 = construct(vm, NJ_C_STRINGITEM,
+                                 "(Ljava/lang/String;Ljava/lang/String;I)V",
+                                 (nj_value[]){ sref(str(vm, "i")), sref(str(vm, "4")),
+                                               iref(0) });
+        nj_ref free2 = construct(vm, NJ_C_STRINGITEM,
+                                 "(Ljava/lang/String;Ljava/lang/String;I)V",
+                                 (nj_value[]){ sref(str(vm, "i")), sref(str(vm, "5")),
+                                               iref(0) });
+        nj_ref arr = nj_object_array_new(vm, NJ_C_ITEM, 2u);
+        nj_ref bad;
+
+        OK(f1 != NULL && f2 != NULL && it != NULL && it2 != NULL &&
+           other != NULL && free1 != NULL && free2 != NULL && arr != NULL);
+        if (!f1 || !f2 || !it || !it2 || !other || !free1 || !free2 || !arr) {
+            return;
+        }
+        a[0] = sref(it);
+        OK(call_int(vm, f1, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                    a, &ok) == 0 && ok);
+        (void)call_int(vm, f1, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                       a, &ok);
+        OK_MSG(exc_is(vm, "java/lang/IllegalStateException"),
+               "appending an owned item to the same Form did not throw");
+        OK(call_int(vm, f1, NJ_C_FORM, "size", "()I", NULL, &ok) == 1 && ok);
+        (void)call_int(vm, f2, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                       a, &ok);
+        OK_MSG(exc_is(vm, "java/lang/IllegalStateException"),
+               "appending an item owned by another Form did not throw");
+        OK(call_int(vm, f2, NJ_C_FORM, "size", "()I", NULL, &ok) == 0 && ok);
+
+        a[0] = iref(0);
+        a[1] = sref(it);
+        (void)nj_call(vm, f2, NJ_C_FORM, "insert", "(IL" NJ_C_ITEM ";)V",
+                      a, NULL);
+        OK_MSG(exc_is(vm, "java/lang/IllegalStateException"),
+               "inserting an owned item did not throw");
+        OK(call_int(vm, f2, NJ_C_FORM, "size", "()I", NULL, &ok) == 0 && ok);
+
+        a[0] = sref(other);
+        OK(call_int(vm, f2, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                    a, &ok) == 0 && ok);
+        a[0] = iref(0);
+        a[1] = sref(other);
+        (void)nj_call(vm, f1, NJ_C_FORM, "set", "(IL" NJ_C_ITEM ";)V",
+                      a, NULL);
+        OK_MSG(exc_is(vm, "java/lang/IllegalStateException"),
+               "setting an item owned by another Form did not throw");
+        a[0] = iref(0);
+        OK(call_ref(vm, f1, NJ_C_FORM, "get", "(I)L" NJ_C_ITEM ";", a,
+                    &ok) == it && ok);
+
+        /* Replacing an item releases the old item's ownership. */
+        a[0] = iref(0);
+        a[1] = sref(it2);
+        OK(nj_call(vm, f1, NJ_C_FORM, "set", "(IL" NJ_C_ITEM ";)V",
+                   a, NULL) == NJ_OK);
+        a[0] = sref(it);
+        OK(call_int(vm, f2, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                    a, &ok) == 1 && ok);
+
+        /* Deleting an item releases its ownership. */
+        a[0] = iref(0);
+        OK(nj_call(vm, f2, NJ_C_FORM, "delete", "(I)V", a, NULL) == NJ_OK);
+        a[0] = sref(other);
+        OK(call_int(vm, f1, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                    a, &ok) == 1 && ok);
+
+        /* deleteAll releases every remaining item. */
+        OK(nj_call(vm, f2, NJ_C_FORM, "deleteAll", "()V", NULL, NULL) == NJ_OK);
+        a[0] = sref(it);
+        OK(call_int(vm, f1, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                    a, &ok) == 2 && ok);
+
+        /* A failed Form(String, Item[]) constructor restores items it added. */
+        nj_array_set_ref(arr, 0u, free1);
+        nj_array_set_ref(arr, 1u, it);
+        bad = construct(vm, NJ_C_FORM, "(Ljava/lang/String;[L" NJ_C_ITEM ";)V",
+                        (nj_value[]){ sref(str(vm, "Bad")), sref(arr) });
+        OK_MSG(bad == NULL && exc_is(vm, "java/lang/IllegalStateException"),
+               "Form(String, Item[]) accepted an owned item");
+        a[0] = sref(free1);
+        OK_MSG(call_int(vm, f2, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                        a, &ok) == 0 && ok,
+               "failed Form constructor left an item owned");
+
+        /* A duplicate item in the array is also rejected and detached. */
+        nj_array_set_ref(arr, 0u, free2);
+        nj_array_set_ref(arr, 1u, free2);
+        bad = construct(vm, NJ_C_FORM, "(Ljava/lang/String;[L" NJ_C_ITEM ";)V",
+                        (nj_value[]){ sref(str(vm, "Dup")), sref(arr) });
+        OK_MSG(bad == NULL && exc_is(vm, "java/lang/IllegalStateException"),
+               "Form(String, Item[]) accepted a duplicate item");
+        a[0] = sref(free2);
+        OK_MSG(call_int(vm, f2, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                        a, &ok) == 1 && ok,
+               "failed duplicate Form constructor left an item owned");
     }
 
     /* ---- TextBox ---- */

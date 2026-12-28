@@ -8,6 +8,31 @@
 /* Forward: both Form and List append through the same code path. */
 static nj_status form_add_item(nj_vm *vm, nj_ref form, nj_ref item, nj_s4 at);
 
+/* An Item belongs to at most one Form. */
+static void form_clear_item(nj_vm *vm, nj_ref item)
+{
+    if (!item) {
+        return;
+    }
+    rput(vm, item, NJ_C_ITEM, "itOwner", D_FORM, NULL);
+    rput(vm, item, NJ_C_ITEM, "itGraphics", D_GFX, NULL);
+}
+
+static void form_rollback_items(nj_vm *vm, nj_ref form)
+{
+    nj_ref items = rget(vm, form, NJ_C_FORM, "fmItems", D_ITEMARR);
+    nj_s4 n = fget(vm, form, NJ_C_FORM, "fmCount", D_INT);
+    nj_s4 i;
+
+    for (i = 0; i < n && items && (nj_u4)i < items->length; i++) {
+        nj_ref it = nj_array_get_ref(items, (nj_u4)i);
+        if (it && rget(vm, it, NJ_C_ITEM, "itOwner", D_FORM) == form) {
+            form_clear_item(vm, it);
+        }
+    }
+    fput(vm, form, NJ_C_FORM, "fmCount", D_INT, 0);
+}
+
 NJFN(form_init)
 {
     nj_ref self = NJ_THIS(args);
@@ -40,10 +65,12 @@ NJFN(form_init_items)
     for (i = 0u; i < items->length; i++) {
         nj_ref it = nj_array_get_ref(items, i);
         if (!it) {
+            form_rollback_items(vm, self);
             return nj_throw(vm, "java/lang/NullPointerException",
                             "item is null");
         }
         if (form_add_item(vm, self, it, (nj_s4)i) != NJ_OK) {
+            form_rollback_items(vm, self);
             return NJ_ERR;
         }
     }
@@ -58,6 +85,10 @@ static nj_status form_add_item(nj_vm *vm, nj_ref form, nj_ref item, nj_s4 at)
 
     if (!item) {
         return nj_throw(vm, "java/lang/NullPointerException", "item is null");
+    }
+    if (rget(vm, item, NJ_C_ITEM, "itOwner", D_FORM) != NULL) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is already owned by a form");
     }
     if (at < 0 || at > n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
@@ -235,10 +266,13 @@ NJFN(form_delete)
     nj_ref items = rget(vm, self, NJ_C_FORM, "fmItems", D_ITEMARR);
     nj_s4 n = fget(vm, self, NJ_C_FORM, "fmCount", D_INT);
     nj_s4 i;
+    nj_ref removed;
 
     if (at < 0 || at >= n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
+    removed = (items && (nj_u4)at < items->length)
+                  ? nj_array_get_ref(items, (nj_u4)at) : NULL;
     if (items) {
         for (i = at; i < n - 1; i++) {
             nj_array_set_ref(items, (nj_u4)i,
@@ -246,6 +280,7 @@ NJFN(form_delete)
         }
         nj_array_set_ref(items, (nj_u4)(n - 1), NULL);
     }
+    form_clear_item(vm, removed);
     fput(vm, self, NJ_C_FORM, "fmCount", D_INT, n - 1);
     if (fget(vm, self, NJ_C_FORM, "fmIndex", D_INT) >= n - 1) {
         fput(vm, self, NJ_C_FORM, "fmIndex", D_INT, n - 2);
@@ -262,6 +297,7 @@ NJFN(form_deleteAll)
 
     if (items) {
         for (i = 0; i < n && (nj_u4)i < items->length; i++) {
+            form_clear_item(vm, nj_array_get_ref(items, (nj_u4)i));
             nj_array_set_ref(items, (nj_u4)i, NULL);
         }
     }
@@ -302,11 +338,21 @@ NJFN(form_set)
     if (!item) {
         return nj_throw(vm, "java/lang/NullPointerException", "item is null");
     }
+    if (rget(vm, item, NJ_C_ITEM, "itOwner", D_FORM) != NULL) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is already owned by a form");
+    }
     if (at < 0 || at >= n || !items || (nj_u4)at >= items->length) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
-    nj_array_set_ref(items, (nj_u4)at, item);
-    rput(vm, item, NJ_C_ITEM, "itOwner", D_FORM, self);
+    {
+        nj_ref old = nj_array_get_ref(items, (nj_u4)at);
+        nj_ref gfx = rget(vm, self, NJ_C_FORM, "fmBuffer", D_IMAGE);
+        nj_array_set_ref(items, (nj_u4)at, item);
+        form_clear_item(vm, old);
+        rput(vm, item, NJ_C_ITEM, "itOwner", D_FORM, self);
+        rput(vm, item, NJ_C_ITEM, "itGraphics", D_GFX, gfx);
+    }
     return NJ_OK;
 }
 
