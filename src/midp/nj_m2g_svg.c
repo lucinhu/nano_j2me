@@ -537,6 +537,15 @@ void m2g_view_matrix(const float vb[4], float vw, float vh, const char *par,
             while (*q && !xspace(*q)) q++;
             n = (size_t)(q - p);
         }
+        if (xtoken_is(p, n, "defer")) {
+            p += n;
+            while (xspace(*p)) p++;
+            {
+                const char *q = p;
+                while (*q && !xspace(*q)) q++;
+                n = (size_t)(q - p);
+            }
+        }
         if (xtoken_is(p, n, "none")) {
             none = 1;
         } else if (n >= 8) {
@@ -2136,6 +2145,68 @@ static int xval_in_list(const char *v, const char *const *vals, int n)
     return 0;
 }
 
+static int xval_par_ok(const char *v)
+{
+    static const char *const align[] = {
+        "none", "xMinYMin", "xMinYMid", "xMinYMax",
+        "xMidYMin", "xMidYMid", "xMidYMax",
+        "xMaxYMin", "xMaxYMid", "xMaxYMax"
+    };
+    const char *p = v;
+    size_t n;
+    int i;
+
+    while (xspace(*p)) p++;
+    n = 0;
+    while (p[n] && !xspace(p[n])) n++;
+    if (xtoken_is(p, n, "defer")) {
+        p += n;
+        while (xspace(*p)) p++;
+        n = 0;
+        while (p[n] && !xspace(p[n])) n++;
+    }
+    for (i = 0; i < (int)(sizeof(align) / sizeof(align[0])); i++) {
+        if (xtoken_is(p, n, align[i])) break;
+    }
+    if (i == (int)(sizeof(align) / sizeof(align[0]))) return 0;
+    p += n;
+    while (xspace(*p)) p++;
+    if (!*p) return 1;
+    n = 0;
+    while (p[n] && !xspace(p[n])) n++;
+    if (!xtoken_is(p, n, "meet") && !xtoken_is(p, n, "slice")) return 0;
+    p += n;
+    while (xspace(*p)) p++;
+    return *p == 0;
+}
+
+static int xval_viewbox_ok(const char *v)
+{
+    const char *p = v;
+    float vb[4];
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        if (i > 0) {
+            int sep = 0;
+            while (xspace(*p)) {
+                p++;
+                sep = 1;
+            }
+            if (*p == ',') {
+                p++;
+                sep = 1;
+                while (xspace(*p)) p++;
+            }
+            if (!sep) return 0;
+        }
+        if (!parse_f_advance(&p, &vb[i], 0) || !isfinite(vb[i])) return 0;
+    }
+    while (xspace(*p)) p++;
+    if (*p) return 0;
+    return vb[2] >= 0.0f && vb[3] >= 0.0f;
+}
+
 /* Validate a single SVG presentation/geometry attribute value.  Attributes
  * outside SVG Tiny's supported trait table are intentionally left alone:
  * they may be namespace declarations, animation timing, or uDOM-only data. */
@@ -2217,10 +2288,8 @@ static int xval_trait_ok(const char *name, const char *v, nj_vm *vm)
                isfinite(tm.c) && isfinite(tm.d) &&
                isfinite(tm.e) && isfinite(tm.f);
     }
-    if (xseq(name, "viewBox")) {
-        float vb[5];
-        return m2g_parse_float_list(v, vb, 5) == 4;
-    }
+    if (xseq(name, "viewBox")) return xval_viewbox_ok(v);
+    if (xseq(name, "preserveAspectRatio")) return xval_par_ok(v);
     if (xseq(name, "d")) {
         m2g_path *p = m2g_path_new_from_d(vm, v);
         int ok = p && !p->bad;

@@ -3712,7 +3712,19 @@ static void test_m2g_dom_validation(nj_vm *vm)
         "<svg xmlns=\"http://www.w3.org/2000/svg\">"
         "<text font-weight=\"150\">x</text></svg>",
         "<svg xmlns=\"http://www.w3.org/2000/svg\"/><!--",
-        "<svg xmlns=\"http://www.w3.org/2000/svg\"/><?pi"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/><?pi",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 -1 10\">"
+        "<rect width=\"1\" height=\"1\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10 junk\">"
+        "<rect width=\"1\" height=\"1\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10,\">"
+        "<rect width=\"1\" height=\"1\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+        "preserveAspectRatio=\"bogus\">"
+        "<rect width=\"1\" height=\"1\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+        "preserveAspectRatio=\"xMidYMid bogus\">"
+        "<rect width=\"1\" height=\"1\"/></svg>"
     };
     static const char *const dup =
         "<svg xmlns=\"http://www.w3.org/2000/svg\">"
@@ -3728,6 +3740,11 @@ static void test_m2g_dom_validation(nj_vm *vm)
            "invalid SVG document raises IOException");
         clear_exc(vm);
     }
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0,0,10,10\">"
+        "<rect width=\"1\" height=\"1\"/></svg>");
+    OK(img != NULL, "comma-separated viewBox is accepted");
 
     before = nj_host_live_count(vm);
     for (i = 0; i < 100; i++) {
