@@ -240,5 +240,6 @@ void m2g_image_reconcile(nj_vm *vm, m2g_image *img, nj_ref image_obj);
 void m2g_image_on_href_change(nj_vm *vm, m2g_node *n);
 void m2g_image_changed(nj_vm *vm, m2g_image *img);
 m2g_res *m2g_image_lookup_res(nj_vm *vm, m2g_image *img, const char *href);
+void m2g_uri_resolve(const char *base, const char *href, char *out, size_t cap);
 
 #endif /* NJ_M2G_H */

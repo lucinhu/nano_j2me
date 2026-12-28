@@ -71,20 +71,65 @@ static void m2g_copy_c(char *dst, size_t cap, const char *src)
     dst[n] = 0;
 }
 
-static void m2g_uri_resolve(const char *base, const char *href,
-                            char *out, size_t cap)
+void m2g_uri_resolve(const char *base, const char *href,
+                     char *out, size_t cap)
 {
     const char *slash = NULL;
-    size_t n = 0, i;
+    size_t n = 0, i, end = 0;
     if (!out || cap == 0) return;
     out[0] = 0;
     if (!href) return;
-    if (href[0] == '#' || href[0] == '/' || m2g_uri_has_scheme(href) ||
-        !base || !base[0]) {
+    if (m2g_uri_has_scheme(href) || !base || !base[0]) {
         m2g_copy_c(out, cap, href);
         return;
     }
-    for (i = 0; base[i]; i++) if (base[i] == '/') slash = base + i;
+    if (href[0] == '#') {
+        while (base[end] && base[end] != '#') end++;
+        if (end > cap - 1u) end = cap - 1u;
+        for (i = 0u; i < end; i++) out[i] = base[i];
+        out[end] = 0;
+        for (i = 0u; href[i] && end + 1u < cap; i++) out[end++] = href[i];
+        out[end] = 0;
+        return;
+    }
+    if (href[0] == '/' && href[1] == '/') {
+        const char *colon = NULL;
+        for (i = 0u; base[i]; i++) if (base[i] == ':') { colon = base + i; break; }
+        if (colon) {
+            for (i = 0u; base + i <= colon && i + 1u < cap; i++) out[i] = base[i];
+            out[i] = 0;
+            n = i;
+            for (i = 0u; href[i] && n + 1u < cap; i++) out[n++] = href[i];
+            out[n] = 0;
+        } else {
+            m2g_copy_c(out, cap, href);
+        }
+        return;
+    }
+    if (href[0] == '/') {
+        const char *colon = NULL;
+        for (i = 0u; base[i]; i++) if (base[i] == ':') { colon = base + i; break; }
+        if (colon) {
+            const char *p = colon + 1;
+            size_t prefix;
+            if (p[0] == '/' && p[1] == '/') {
+                p += 2;
+                while (*p && *p != '/' && *p != '?' && *p != '#') p++;
+            }
+            prefix = (size_t)(p - base);
+            if (prefix > cap - 1u) prefix = cap - 1u;
+            for (i = 0u; i < prefix; i++) out[i] = base[i];
+            out[prefix] = 0;
+            n = prefix;
+            for (i = 0u; href[i] && n + 1u < cap; i++) out[n++] = href[i];
+            out[n] = 0;
+        } else {
+            m2g_copy_c(out, cap, href);
+        }
+        return;
+    }
+    while (base[end] && base[end] != '?' && base[end] != '#') end++;
+    for (i = 0u; i < end; i++) if (base[i] == '/') slash = base + i;
     if (slash) {
         n = (size_t)(slash - base) + 1u;
         if (n >= cap) n = cap - 1u;
@@ -444,26 +489,46 @@ static nj_status m2g_read_string_file(nj_vm *vm, nj_ref s,
         m2g_str_prefix(path, "http:") ||
         m2g_str_prefix(path, "https:") ||
         m2g_str_prefix(path, "jar:")) {
-        nj_value a[1], rv;
+        nj_value a[2], rv;
         nj_u4 mark;
         nj_status st;
-        nj_ref stream;
+        nj_ref conn = NULL, stream = NULL;
         mark = nj_root_mark(vm);
         s = nj_root(vm, s);
         a[0].r = s;
+        a[1].i = 1;             /* Connector.READ */
         st = nj_call_static(vm, "javax/microedition/io/Connector",
-                            "openInputStream",
-                            "(Ljava/lang/String;)Ljava/io/InputStream;",
+                            "open",
+                            "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
                             a, &rv);
         if (st != NJ_OK) { nj_root_release(vm, mark); return st; }
+        conn = rv.r;
+        if (!conn) {
+            nj_root_release(vm, mark);
+            return nj_throw(vm, "java/io/IOException", "cannot open SVG resource");
+        }
+        conn = nj_root(vm, conn);
+        rv.r = NULL;
+        st = nj_call(vm, conn, nj_ref_class_name(conn), "openInputStream",
+                     "()Ljava/io/InputStream;", NULL, &rv);
+        if (st != NJ_OK) {
+            (void)nj_call(vm, conn, nj_ref_class_name(conn), "close", "()V",
+                          NULL, NULL);
+            nj_root_release(vm, mark);
+            return st;
+        }
         stream = rv.r;
         if (!stream) {
+            (void)nj_call(vm, conn, nj_ref_class_name(conn), "close", "()V",
+                          NULL, NULL);
             nj_root_release(vm, mark);
             return nj_throw(vm, "java/io/IOException", "cannot open SVG resource");
         }
         stream = nj_root(vm, stream);
         st = m2g_read_stream_all(vm, stream, out, outlen);
         (void)nj_call(vm, stream, "java/io/InputStream", "close", "()V",
+                      NULL, NULL);
+        (void)nj_call(vm, conn, nj_ref_class_name(conn), "close", "()V",
                       NULL, NULL);
         nj_root_release(vm, mark);
         return st;

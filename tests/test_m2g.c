@@ -3613,6 +3613,71 @@ static void test_m2g_file_loader(nj_vm *vm)
     nj_root_release(vm, mark);
 }
 
+static void test_m2g_url_trait_resolve(nj_vm *vm, nj_port *port)
+{
+    const char *path = "/tmp/nj2me_m2g_ns.svg";
+    const char *url = "file:///root/tmp/nj2me_m2g_ns.svg";
+    const char *xlink = "http://www.w3.org/1999/xlink";
+    const char *old_fs = port ? port->fs_dir : NULL;
+    FILE *fp = fopen(path, "wb");
+    nj_u4 mark;
+    nj_value args[2];
+    nj_ref img = NULL, doc, el, got, ns = NULL, name = NULL;
+    nj_status st;
+
+    OK(fp != NULL, "create base SVG file for URI trait test");
+    if (!fp) return;
+    fputs("<svg xmlns=\"http://www.w3.org/2000/svg\" "
+          "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" "
+          "height=\"10\">"
+          "<image id=\"im\" xlink:href=\"pics/a.png\" width=\"1\" height=\"1\"/>"
+          "<use id=\"u\" xlink:href=\"#im\"/></svg>", fp);
+    fclose(fp);
+    if (port) port->fs_dir = "/";
+
+    mark = nj_root_mark(vm);
+    args[0].r = nj_root(vm, nj_string_new(vm, url));
+    args[1].r = NULL;
+    st = call_static_ref(vm, "javax/microedition/m2g/ScalableImage", "createImage",
+                         "(Ljava/lang/String;Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/ScalableImage;",
+                         args, &img);
+    OK(st == NJ_OK && img != NULL, "SVG image loads from file URL");
+    if (img) {
+        doc = get_doc(vm, img);
+        el = doc ? doc_by_id(vm, doc, "im") : NULL;
+        OK(el != NULL, "file URL image element found");
+        ns = nj_root(vm, nj_string_new(vm, xlink));
+        name = nj_root(vm, nj_string_new(vm, "href"));
+        if (el) {
+            args[0].r = ns;
+            args[1].r = name;
+            got = NULL;
+            st = call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "getTraitNS",
+                          "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                          args, &got);
+            OK(st == NJ_OK && str_is(got, "file:///root/tmp/pics/a.png"),
+               "getTraitNS resolves relative xlink:href to absolute URI");
+        }
+        el = doc ? doc_by_id(vm, doc, "u") : NULL;
+        OK(el != NULL, "file URL use element found");
+        if (el) {
+            args[0].r = ns;
+            args[1].r = name;
+            got = NULL;
+            st = call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "getTraitNS",
+                          "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                          args, &got);
+            OK(st == NJ_OK &&
+               str_is(got, "file:///root/tmp/nj2me_m2g_ns.svg#im"),
+               "getTraitNS resolves local xlink:href against base document");
+        }
+    }
+    if (!img) clear_exc(vm);
+    if (port) port->fs_dir = old_fs;
+    remove(path);
+    nj_root_release(vm, mark);
+}
+
 static void test_m2g_xml_markup(nj_vm *vm)
 {
     static const char *valid =
@@ -4042,6 +4107,7 @@ int main(void)
     test_m2g_anim_timing_lists(vm);
     test_m2g_inline_style(vm);
     test_m2g_file_loader(vm);
+    test_m2g_url_trait_resolve(vm, &port);
     test_m2g_xml_markup(vm);
     test_m2g_dom_validation(vm);
     test_m2g_animator_timer(vm, &port);

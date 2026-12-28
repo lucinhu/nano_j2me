@@ -801,6 +801,11 @@ NJFN(m2g_el_get_trait_ns)
         v = m2g_node_attr(n, "xlink:href");
         if (!v) v = m2g_node_attr(n, "href");
         if (!v) v = ti->defstr ? ti->defstr : "";
+        if (v[0] && n->doc && n->doc->image) {
+            m2g_uri_resolve(n->doc->image->base, v, val,
+                            (size_t)sizeof(val));
+            v = val;
+        }
     } else if (ti->getter == M2G_TR_STR) {
         if (!m2g_trait_string_rec(n, ti, val, sizeof(val), 0))
             return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR,
