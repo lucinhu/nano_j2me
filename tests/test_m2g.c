@@ -785,6 +785,43 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     OK(st != NJ_OK && has_exc(vm, "javax/microedition/io/ConnectionNotFoundException"),
        "FC audit: a '.' path component is rejected");
     clear_exc(vm);
+
+    {
+        const char *delroot = "/tmp/nj2me_fc_root_del";
+        struct stat sb;
+        const char *root_urls[] = {
+            "file:///root/",
+            "file://localhost/root/"
+        };
+        int ri;
+
+        (void)mkdir(delroot, 0777);
+        if (port) port->fs_dir = delroot;
+        for (ri = 0; ri < 2; ri++) {
+            nj_ref rconn = NULL;
+
+            args[0].r = nj_root(vm, nj_string_new(vm, root_urls[ri]));
+            args[1].i = 3;
+            st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                                 "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                                 args, &rconn);
+            OK(st == NJ_OK && rconn != NULL,
+               "FC root audit: opens a sandbox root URL");
+            if (rconn) {
+                st = call_ref(vm, rconn,
+                              "javax/microedition/io/file/FileConnection",
+                              "delete", "()V", NULL, NULL);
+                OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+                   "FC root audit: delete() refuses the sandbox root");
+                clear_exc(vm);
+                OK(stat(delroot, &sb) == 0 && S_ISDIR(sb.st_mode),
+                   "FC root audit: sandbox root survives a refused delete");
+            }
+        }
+        if (port) port->fs_dir = "/";
+        (void)rmdir(delroot);
+    }
+
     if (port) port->fs_dir = old_fs;
     nj_root_release(vm, mark);
     (void)unlink(visible);

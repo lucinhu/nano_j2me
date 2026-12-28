@@ -285,6 +285,25 @@ static int fc_resolve(nj_vm *vm, const char *url, char *out, nj_size cap)
     return 0;
 }
 
+/* True for the registered file system root itself, in either accepted URL
+ * spelling, ignoring trailing slashes.  Some operations (delete, rename)
+ * must refuse the root: letting host remove()/rename() touch the sandbox
+ * directory itself corrupts the file system view for every connection. */
+static int fc_url_is_root(const char *url)
+{
+    nj_size n;
+
+    if (!url) {
+        return 0;
+    }
+    n = strlen(url);
+    while (n > 0u && url[n - 1u] == '/') {
+        --n;
+    }
+    return (n == 12u && memcmp(url, "file:///root", 12u) == 0) ||
+           (n == 21u && memcmp(url, "file://localhost/root", 21u) == 0);
+}
+
 static int fc_stat(nj_vm *vm, const char *path, int *is_dir, nj_u4 *size, nj_s8 *mtime)
 {
 #if NJ_USE_LIBC && defined(_WIN32)
@@ -1579,7 +1598,9 @@ NJFN(fc_rename)
     }
     end = strlen(old_url);
     while (end > 0u && old_url[end - 1u] == '/') --end;
-    if (end <= 12u) return nj_throw(vm, "java/io/IOException", "cannot rename a root");
+    if (fc_url_is_root(old_url)) {
+        return nj_throw(vm, "java/io/IOException", "cannot rename a root");
+    }
     prefix = end;
     while (prefix > 0u && old_url[prefix - 1u] != '/') --prefix;
     if (prefix + n + (is_dir ? 1u : 0u) >= sizeof(new_url)) {
@@ -1624,8 +1645,13 @@ NJFN(fc_delete)
     if (st != NJ_OK) {
         return st;
     }
-    if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
-        fc_resolve(vm, path, host, sizeof(host)) != 0) {
+    if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0) {
+        return nj_throw(vm, "java/io/IOException", "path is not accessible");
+    }
+    if (fc_url_is_root(path)) {
+        return nj_throw(vm, "java/io/IOException", "cannot delete a root");
+    }
+    if (fc_resolve(vm, path, host, sizeof(host)) != 0) {
         return nj_throw(vm, "java/io/IOException", "path is not accessible");
     }
 #if NJ_USE_LIBC && defined(_WIN32)
