@@ -228,6 +228,18 @@ static nj_ref cmd_at(nj_vm *vm, nj_ref displayable, int index)
                        "(I)Ljava/lang/Object;", a);
 }
 
+static int cmd_has(nj_vm *vm, nj_ref displayable, nj_ref command)
+{
+    int n = cmd_count(vm, displayable), i;
+
+    for (i = 0; i < n; i++) {
+        if (cmd_at(vm, displayable, i) == command) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Snapshot of the commands, or NULL when there are none. */
 static nj_ref cmd_snapshot(nj_vm *vm, nj_ref displayable, int *out_count)
 {
@@ -358,6 +370,27 @@ static void screen_commands(nj_vm *vm, nj_ref displayable,
     if (!*right) { *right = *left; }
 }
 
+/* Run the built-in Alert listener: ignore the command and restore the
+ * Displayable that Display.setCurrent(Alert, Displayable) supplied. */
+static void alert_default_action(nj_vm *vm, nj_ref alert)
+{
+    nj_ref disp;
+    nj_ref next = NULL;
+
+    if (!vm || !alert) {
+        return;
+    }
+    disp = nj_midp_display(vm);
+    if (disp) {
+        next = rget(vm, disp, NJ_C_DISPLAY, F_DISP_ALERT, D_DISPLAY);
+    }
+    if (next && next != alert) {
+        (void)nj_midp_set_current(vm, next);
+    } else {
+        nj_midp_repaint(vm);
+    }
+}
+
 /* Deliver commandAction(Command, Displayable) to the listener. */
 static int command_dispatch(nj_vm *vm, nj_ref displayable, nj_ref command)
 {
@@ -369,6 +402,11 @@ static int command_dispatch(nj_vm *vm, nj_ref displayable, nj_ref command)
     }
     listener = rget(vm, displayable, NJ_C_DISPLAYABLE, F_D_LISTENER, D_CL);
     if (!listener) {
+        /* setCommandListener(null) restores the built-in Alert listener. */
+        if (isa(vm, displayable, NJ_C_ALERT)) {
+            alert_default_action(vm, displayable);
+            return 1;
+        }
         return 0;
     }
     a[0].r = command;
@@ -438,8 +476,6 @@ static void alert_timer_consume_stale(nj_vm *vm, nj_ref alert)
 static void alert_frame_check(nj_vm *vm)
 {
     nj_ref alert;
-    nj_ref next;
-    nj_ref disp;
     nj_s4 deadline;
 
     if (!vm || vm->exception) {
@@ -456,6 +492,11 @@ static void alert_frame_check(nj_vm *vm)
     /* One-shot: clear before running the listener, so an exception or a
      * setCurrent() inside the callback cannot fire it twice. */
     fput(vm, alert, NJ_C_ALERT, AL_F_DEADLINE, D_INT, 0);
+    if (cmd_count(vm, alert) >= 2) {
+        /* Adding a second command cancels the timeout and makes the Alert
+         * modal; be defensive in case a Command was installed another way. */
+        return;
+    }
 
     if (rget(vm, alert, NJ_C_DISPLAYABLE, F_D_LISTENER, D_CL)) {
         nj_ref left = NULL;
@@ -470,16 +511,7 @@ static void alert_frame_check(nj_vm *vm)
         return;
     }
     /* No game listener: the built-in listener restores the previous screen. */
-    next = NULL;
-    disp = nj_midp_display(vm);
-    if (disp) {
-        next = rget(vm, disp, NJ_C_DISPLAY, F_DISP_ALERT, D_DISPLAY);
-    }
-    if (next && next != alert) {
-        (void)nj_midp_set_current(vm, next);
-    } else {
-        nj_midp_repaint(vm);
-    }
+    alert_default_action(vm, alert);
 }
 
 /* Activate the default command, if there is one. */

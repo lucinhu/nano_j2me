@@ -5330,7 +5330,7 @@ static void test_alert_timeout(nj_vm *vm, nj_port *port)
         OK(listener != NULL && alert != NULL && cmd != NULL);
         if (listener && alert && cmd) {
             a[0] = sref(cmd);
-            OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "addCommand",
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
                        "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
             a[0] = sref(listener);
             OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "setCommandListener",
@@ -5375,10 +5375,10 @@ static void test_alert_timeout(nj_vm *vm, nj_port *port)
         OK(alert != NULL && c1 != NULL && c2 != NULL);
         if (alert && c1 && c2) {
             a[0] = sref(c1);
-            OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "addCommand",
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
                        "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
             a[0] = sref(c2);
-            OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "addCommand",
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
                        "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
             a[0] = iref(100);
             OK(nj_call(vm, alert, NJ_C_ALERT, "setTimeout", "(I)V", a,
@@ -5435,6 +5435,180 @@ static void test_alert_timeout(nj_vm *vm, nj_port *port)
                        NULL) != NJ_OK);
             OK(exc_is(vm, "java/lang/IllegalArgumentException"));
             nj_clear_exception(vm);
+        }
+    }
+
+    /* (8) Alert command list: implicit DISMISS_COMMAND, its replacement /
+     * restoration, no-op explicit add/remove, and the default listener. */
+    {
+        nj_ref alert = construct(vm, NJ_C_ALERT, "(Ljava/lang/String;)V",
+                                 (nj_value[]){ sref(str(vm, "Implicit")) });
+        nj_ref disappear = static_ref(vm, NJ_C_ALERT, "DISMISS_COMMAND",
+                                      D_CMD);
+        int key_ok;
+
+        OK(alert != NULL && disappear != NULL);
+        if (alert && disappear) {
+            /* Removing the implicit command is a no-op. */
+            a[0] = sref(disappear);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "removeCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            a[0] = sref(alert);
+            a[1] = sref(prev);
+            OK(nj_call(vm, display, NJ_C_DISPLAY, "setCurrent",
+                       "(L" NJ_C_ALERT ";L" NJ_C_DISPLAYABLE ";)V", a,
+                       NULL) == NJ_OK);
+            key_ok = nj_midp_key(vm, NJ_KEY_FIRE, 1);
+            OK_MSG(key_ok == 1 && nj_midp_current(vm) == prev,
+                   "FIRE did not use the implicit DISMISS_COMMAND");
+            (void)nj_midp_key(vm, NJ_KEY_FIRE, 0);
+            OK(!vm->exception);
+        }
+    }
+
+    /* (9) A game command replaces DISMISS_COMMAND, removing the game command
+     * restores it, and the default listener ignores both commands. */
+    {
+        nj_ref alert = construct(vm, NJ_C_ALERT, "(Ljava/lang/String;)V",
+                                 (nj_value[]){ sref(str(vm, "Commands")) });
+        nj_ref c1 = construct(vm, NJ_C_COMMAND, "(Ljava/lang/String;II)V",
+                              (nj_value[]){ sref(str(vm, "App")), iref(4),
+                                            iref(1) });
+        nj_ref disappear = static_ref(vm, NJ_C_ALERT, "DISMISS_COMMAND",
+                                      D_CMD);
+        nj_ref listener = nj_object_new(vm, "test/AlertListener");
+
+        OK(alert != NULL && c1 != NULL && disappear != NULL &&
+           listener != NULL);
+        if (alert && c1 && disappear && listener) {
+            a[0] = sref(c1);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            /* Adding the same game command twice is a no-op. */
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            /* Adding DISMISS_COMMAND when another command exists is a no-op. */
+            a[0] = sref(disappear);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            /* A second command would have made this modal. */
+            a[0] = iref(300);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "setTimeout", "(I)V", a,
+                       NULL) == NJ_OK);
+            OK_MSG(call_int(vm, alert, NJ_C_ALERT, "getTimeout", "()I", NULL,
+                            &ok) == 300 && ok,
+                   "adding DISMISS_COMMAND duplicated the command list");
+            a[0] = sref(listener);
+            OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "setCommandListener",
+                       "(L" NJ_C_COMMANDLISTENER ";)V", a, NULL) == NJ_OK);
+            a[0] = sref(alert);
+            a[1] = sref(prev);
+            OK(nj_call(vm, display, NJ_C_DISPLAY, "setCurrent",
+                       "(L" NJ_C_ALERT ";L" NJ_C_DISPLAYABLE ";)V", a,
+                       NULL) == NJ_OK);
+            al_dispatch_calls = 0;
+            al_dispatch_command = NULL;
+            al_dispatch_screen = NULL;
+            OK(nj_midp_key(vm, NJ_KEY_FIRE, 1) == 1);
+            OK_MSG(al_dispatch_calls == 1 && al_dispatch_command == c1 &&
+                   al_dispatch_screen == alert,
+                   "FIRE did not deliver the replacement game command once");
+            (void)nj_midp_key(vm, NJ_KEY_FIRE, 0);
+            OK(nj_midp_current(vm) == alert);
+
+            /* Removing the last game command restores DISMISS_COMMAND. */
+            a[0] = sref(c1);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "removeCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            al_fake_ms += 301u;
+            OK(nj_midp_paint(vm) == NJ_OK);
+            OK_MSG(al_dispatch_calls == 2 &&
+                   al_dispatch_command == disappear &&
+                   al_dispatch_screen == alert,
+                   "removing the game command did not restore DISMISS_COMMAND");
+            OK(nj_midp_current(vm) == alert);
+
+            /* setCommandListener(null) restores the built-in listener. */
+            a[0].r = NULL;
+            OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "setCommandListener",
+                       "(L" NJ_C_COMMANDLISTENER ";)V", a, NULL) == NJ_OK);
+            al_dispatch_calls = 0;
+            OK(nj_midp_key(vm, NJ_KEY_FIRE, 1) == 1);
+            OK_MSG(nj_midp_current(vm) == prev,
+                   "the default Alert listener did not restore the screen");
+            OK_MSG(al_dispatch_calls == 0,
+                   "the removed listener still received commandAction");
+            (void)nj_midp_key(vm, NJ_KEY_FIRE, 0);
+
+            /* Null addCommand is an NPE; null removeCommand is permitted. */
+            a[0].r = NULL;
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) != NJ_OK);
+            OK(exc_is(vm, "java/lang/NullPointerException"));
+            nj_clear_exception(vm);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "removeCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            OK(!vm->exception);
+        }
+    }
+
+    /* (10) A second command makes the Alert modal and clears its timer; the
+     * stored timeout is usable again once only one command remains. */
+    {
+        nj_ref alert = construct(vm, NJ_C_ALERT, "(Ljava/lang/String;)V",
+                                 (nj_value[]){ sref(str(vm, "Modal")) });
+        nj_ref c1 = construct(vm, NJ_C_COMMAND, "(Ljava/lang/String;II)V",
+                              (nj_value[]){ sref(str(vm, "One")), iref(4),
+                                            iref(1) });
+        nj_ref c2 = construct(vm, NJ_C_COMMAND, "(Ljava/lang/String;II)V",
+                              (nj_value[]){ sref(str(vm, "Two")), iref(1),
+                                            iref(2) });
+        nj_ref listener = nj_object_new(vm, "test/AlertListener");
+
+        OK(alert != NULL && c1 != NULL && c2 != NULL && listener != NULL);
+        if (alert && c1 && c2 && listener) {
+            a[0] = sref(c1);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            a[0] = iref(300);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "setTimeout", "(I)V", a,
+                       NULL) == NJ_OK);
+            a[0] = sref(c2);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "addCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            OK_MSG(call_int(vm, alert, NJ_C_ALERT, "getTimeout", "()I", NULL,
+                            &ok) == -2 && ok,
+                   "a second game command did not make the Alert modal");
+            a[0] = sref(listener);
+            OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "setCommandListener",
+                       "(L" NJ_C_COMMANDLISTENER ";)V", a, NULL) == NJ_OK);
+            a[0] = sref(alert);
+            a[1] = sref(prev);
+            OK(nj_call(vm, display, NJ_C_DISPLAY, "setCurrent",
+                       "(L" NJ_C_ALERT ";L" NJ_C_DISPLAYABLE ";)V", a,
+                       NULL) == NJ_OK);
+            al_fake_ms += 1000u;
+            OK(nj_midp_paint(vm) == NJ_OK);
+            OK_MSG(nj_midp_current(vm) == alert,
+                   "a modal Alert was dismissed by its old timeout");
+            OK_MSG(al_dispatch_calls == 0,
+                   "a modal Alert delivered a stale timeout command");
+
+            /* Removing the second game command re-enables the stored
+             * timeout for the remaining command. */
+            a[0] = sref(c2);
+            OK(nj_call(vm, alert, NJ_C_ALERT, "removeCommand",
+                       "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+            OK_MSG(call_int(vm, alert, NJ_C_ALERT, "getTimeout", "()I", NULL,
+                            &ok) == 300 && ok,
+                   "removing the modal command lost the stored timeout");
+            al_dispatch_calls = 0;
+            al_dispatch_command = NULL;
+            al_fake_ms += 301u;
+            OK(nj_midp_paint(vm) == NJ_OK);
+            OK_MSG(al_dispatch_calls == 1 && al_dispatch_command == c1,
+                   "stored timeout did not resume after leaving modal state");
+            OK(nj_midp_current(vm) == alert);
         }
     }
 

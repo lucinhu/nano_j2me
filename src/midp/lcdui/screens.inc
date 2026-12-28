@@ -1998,6 +1998,42 @@ NJFN(tb_getCaretPosition)
 /* ------------------------------------------------------------------ */
 /* Alert and AlertType                                                 */
 /* ------------------------------------------------------------------ */
+static nj_ref alert_dismiss_command(nj_vm *vm)
+{
+    return rgets(vm, NJ_C_ALERT, "DISMISS_COMMAND", D_CMD);
+}
+
+static nj_status alert_cmd_push(nj_vm *vm, nj_ref alert, nj_ref command)
+{
+    nj_ref v = cmd_vector_for(vm, alert);
+    nj_value a[1];
+
+    if (!v) {
+        return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+    }
+    a[0].r = command;
+    (void)nj_call(vm, v, "java/util/Vector", "addElement",
+                  "(Ljava/lang/Object;)V", a, NULL);
+    return vm->exception ? NJ_ERR : NJ_OK;
+}
+
+/* 1 when removed, 0 when absent, -1 on a Java exception. */
+static int alert_cmd_erase(nj_vm *vm, nj_ref alert, nj_ref command)
+{
+    nj_ref v = cmd_vector(vm, alert);
+    nj_value a[1];
+    nj_value r;
+
+    if (!v) {
+        return 0;
+    }
+    a[0].r = command;
+    r.i = 0;
+    (void)nj_call(vm, v, "java/util/Vector", "removeElement",
+                  "(Ljava/lang/Object;)Z", a, &r);
+    return vm->exception ? -1 : (r.i ? 1 : 0);
+}
+
 static nj_status alert_init_on(nj_vm *vm, nj_ref self, nj_value *args)
 {
     nj_ref title = NJ_ARG_REF(args, 0);
@@ -2015,6 +2051,14 @@ static nj_status alert_init_on(nj_vm *vm, nj_ref self, nj_value *args)
     fput(vm, self, NJ_C_ALERT, F_AL_INDEF, D_BOOL, 1);
     fput(vm, self, NJ_C_ALERT, AL_F_DEADLINE, D_INT, 0);
     rput(vm, self, NJ_C_ALERT, "alBuffer", D_IMAGE, NULL);
+    {
+        /* Alert always starts with the implicit DISMISS_COMMAND. */
+        nj_ref dismiss = alert_dismiss_command(vm);
+
+        if (dismiss && alert_cmd_push(vm, self, dismiss) != NJ_OK) {
+            return NJ_ERR;
+        }
+    }
     return vm->exception ? NJ_ERR : NJ_OK;
 }
 
@@ -2081,7 +2125,15 @@ NJFN(alert_setImage)
 
 NJFN(alert_getTimeout)
 {
-    ret->i = fget(vm, NJ_THIS(args), NJ_C_ALERT, F_AL_TIMEOUT, D_INT);
+    nj_ref self = NJ_THIS(args);
+
+    /* Two or more game Commands make the timeout FOREVER, even when a
+     * shorter timeout was set before the second command was added. */
+    if (cmd_count(vm, self) >= 2) {
+        ret->i = -2;
+    } else {
+        ret->i = fget(vm, self, NJ_C_ALERT, F_AL_TIMEOUT, D_INT);
+    }
     return NJ_OK;
 }
 
@@ -2104,6 +2156,76 @@ NJFN(alert_setTimeout)
     fput(vm, self, NJ_C_ALERT, F_AL_TIMEOUT, D_INT, t);
     fput(vm, self, NJ_C_ALERT, F_AL_INDEF, D_BOOL, (t < 0) ? 1 : 0);
     alert_timer_arm(vm, self, t);
+    return NJ_OK;
+}
+
+NJFN(alert_addCommand)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_ref c = NJ_ARG_REF(args, 0);
+    nj_ref dismiss = alert_dismiss_command(vm);
+    int erased;
+
+    if (!c) {
+        return nj_throw(vm, "java/lang/NullPointerException", "command is null");
+    }
+    /* A game cannot add another DISMISS_COMMAND; the implicit one already
+     * exists and is managed below. */
+    if (dismiss && c == dismiss) {
+        return NJ_OK;
+    }
+    if (cmd_has(vm, self, c)) {
+        return NJ_OK;
+    }
+    if (dismiss) {
+        erased = alert_cmd_erase(vm, self, dismiss);
+        if (erased < 0) {
+            return NJ_ERR;
+        }
+    }
+    if (alert_cmd_push(vm, self, c) != NJ_OK) {
+        return NJ_ERR;
+    }
+    if (cmd_count(vm, self) >= 2) {
+        fput(vm, self, NJ_C_ALERT, AL_F_DEADLINE, D_INT, 0);
+    }
+    return NJ_OK;
+}
+
+NJFN(alert_removeCommand)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_ref c = NJ_ARG_REF(args, 0);
+    nj_ref dismiss = alert_dismiss_command(vm);
+    int erased;
+
+    /* MIDP permits null and absent commands here. */
+    if (!c) {
+        return NJ_OK;
+    }
+    /* Removing the implicit DISMISS_COMMAND is always a no-op. */
+    if (dismiss && c == dismiss) {
+        return NJ_OK;
+    }
+    erased = alert_cmd_erase(vm, self, c);
+    if (erased < 0) {
+        return NJ_ERR;
+    }
+    if (!erased) {
+        return NJ_OK;
+    }
+    if (cmd_count(vm, self) == 0 && dismiss) {
+        if (alert_cmd_push(vm, self, dismiss) != NJ_OK) {
+            return NJ_ERR;
+        }
+    }
+    if (cmd_count(vm, self) == 1) {
+        nj_s4 t = fget(vm, self, NJ_C_ALERT, F_AL_TIMEOUT, D_INT);
+
+        if (t > 0) {
+            alert_timer_arm(vm, self, t);
+        }
+    }
     return NJ_OK;
 }
 

@@ -234,13 +234,9 @@ static int screen_activate(nj_vm *vm, nj_ref d)
         }
     }
     if (isa(vm, d, NJ_C_ALERT)) {
-        /* Dismissing an Alert returns to the screen that raised it. */
-        nj_ref sel = rgets(vm, NJ_C_ALERT, "DISMISS_COMMAND", D_CMD);
-        nj_ref listener = rget(vm, d, NJ_C_DISPLAYABLE, F_D_LISTENER, D_CL);
-        if (sel && listener) {
-            return command_dispatch(vm, d, sel);
-        }
-        return 0;
+        /* FIRE activates whichever command the Alert currently presents:
+         * DISMISS while it is implicit, or the game's own command. */
+        return screen_command_activate(vm, d, 0);
     }
     return screen_command_activate(vm, d, 0);
 }

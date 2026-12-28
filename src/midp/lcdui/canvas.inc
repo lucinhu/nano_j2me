@@ -82,6 +82,10 @@ NJFN(d_addCommand)
     if (!c) {
         return nj_throw(vm, "java/lang/NullPointerException", "command is null");
     }
+    /* MIDP compares commands by object identity: a duplicate is a no-op. */
+    if (cmd_has(vm, self, c)) {
+        return NJ_OK;
+    }
     v = cmd_vector_for(vm, self);
     if (!v) {
         return vm->exception ? NJ_ERR : nj_throw_oom(vm);

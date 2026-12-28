@@ -29,6 +29,28 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Alert command and default-listener semantics
+
+- **VERIFIED** `test_lcdui` runs **13,677 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_alert_timeout` covers the
+  implicit `DISMISS_COMMAND`, explicit add/remove no-ops, replacing and
+  restoring DISMISS through a game command, duplicate-add suppression for
+  Alert, modal timeout cancellation with `getTimeout() == FOREVER`, restoring
+  the stored timeout after leaving modal state, and the built-in listener
+  advancing to the saved next screen while an application listener disables
+  that advance.
+- Implementation: Alerts initialize with DISMISS, override
+  `addCommand`/`removeCommand`, report `FOREVER` while modal, cancel and
+  re-arm the timeout as command count crosses the modal boundary, route
+  FIRE through the current command list, and use the built-in listener when
+  the listener is null. `Displayable.addCommand` and `Alert.addCommand`
+  ignore duplicate commands by object identity.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,677 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Alert command semantics](notes/2026-12-29-alert-command-semantics.md).
+
 ## 2026-12-29 Command command-type validation
 
 - **VERIFIED** `test_lcdui` runs **13,542 assertions per round, 0 failures**
