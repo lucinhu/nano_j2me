@@ -362,6 +362,13 @@ static int m2g_trait_float_rec(m2g_node *n, const m2g_trait_info *ti,
     if (v && !m2g_ceq(v, "inherit")) {
         int lr = m2g_parse_length(v, out);
         if (lr > 0 && isfinite(*out)) return 1;
+        if (lr == 0 && m2g_ceq(ti->name, "stroke-width") &&
+            isfinite(*out)) {
+            float w = n->doc ? (float)n->doc->width : 0.0f;
+            float h = n->doc ? (float)n->doc->height : 0.0f;
+            *out = *out * sqrtf((w * w + h * h) * 0.5f) / 100.0f;
+            return isfinite(*out) && *out >= 0.0f;
+        }
         if (lr == 0 && m2g_ceq(ti->name, "font-size") &&
             isfinite(*out) && *out > 0.0f) {
             float base = ti->deffloat;

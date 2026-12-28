@@ -1192,6 +1192,8 @@ static void test_m2g_resources_events(nj_vm *vm)
         "<rect id=\"peall\" x=\"190\" y=\"2\" width=\"10\" height=\"10\" "
         "fill=\"red\" pointer-events=\"all\"/>"
         "</g>"
+        "<line id=\"pstroke\" x1=\"5\" y1=\"24\" x2=\"35\" y2=\"24\" "
+        "stroke=\"red\" stroke-width=\"10%\" pointer-events=\"stroke\"/>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
     nj_class *hc;
@@ -1630,6 +1632,41 @@ static void test_m2g_resources_events(nj_vm *vm)
                            "all pointer-events hits hidden painted shape");
                     }
                 }
+                {
+                    nj_ref pstroke = doc_by_id(vm, doc, "pstroke");
+                    OK(pstroke != NULL, "percentage stroke element found");
+                    if (pstroke) {
+                        nj_value gv;
+                        a[0].r = nj_string_new(vm, "stroke-width");
+                        gv.f = -1;
+                        call_val(vm, pstroke, "org/w3c/dom/svg/SVGElement",
+                                 "getFloatTrait", "(Ljava/lang/String;)F",
+                                 a, &gv);
+                        OK(gv.f > 17.0f && gv.f < 17.2f,
+                           "percentage stroke-width resolves for trait getter");
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        call_val(vm, pstroke,
+                                 "org/w3c/dom/events/EventTarget",
+                                 "addEventListener",
+                                 "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                 a, NULL);
+                        g_event_calls = 0;
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].i = 20; a[2].i = 18;
+                        call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                 "dispatchMouseEvent", "(Ljava/lang/String;II)V", a, NULL);
+                        OK(g_event_calls == 1,
+                           "percentage stroke-width widens hit band");
+                        g_event_calls = 0;
+                        a[1].i = 20; a[2].i = 12;
+                        call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                 "dispatchMouseEvent", "(Ljava/lang/String;II)V", a, NULL);
+                        OK(g_event_calls == 0,
+                           "click outside percentage stroke band misses");
+                    }
+                }
             }
         }
     }
@@ -1806,6 +1843,31 @@ static void test_m2g_image_render(nj_vm *vm)
                 }
             }
         }
+    }
+
+    /* A percentage stroke-width resolves against the viewport diagonal. */
+    {
+        static const char *pct_stroke_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+            "<line x1=\"2\" y1=\"10\" x2=\"18\" y2=\"10\" stroke=\"#ff0000\" "
+            "stroke-width=\"50%\"/></svg>";
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref pimg = NULL, plc = NULL;
+        if (render_small_svg(vm, pct_stroke_xml, 20, &pimg, &plc)) {
+            nj_u4 *ppx = nj_midp_image_pixels(vm, plc);
+            if (ppx) {
+                int yy, rows = 0;
+                for (yy = 0; yy < 20; yy++) {
+                    nj_u4 p = ppx[yy * 20 + 10];
+                    if ((p & 0x00ff0000u) > 0x00800000u &&
+                        (p & 0x0000ff00u) < 0x00008000u)
+                        rows++;
+                }
+                OK(rows >= 6,
+                   "percentage stroke-width renders a wide stroke");
+            }
+        }
+        nj_root_release(vm, m);
     }
 
     /* Compound paths must honor fill-rule: the small square is a hole with

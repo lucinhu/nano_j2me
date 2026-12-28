@@ -149,7 +149,8 @@ static void style_init(m2g_style *s)
     s->font_size = 12.0f;
 }
 
-static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out)
+static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out,
+                        float vw, float vh)
 {
     char v[256];
     float f;
@@ -216,9 +217,14 @@ static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out
         if (f > 1.0f) f = 1.0f;
         out->stroke_op = f;
     }
-    if (style_prop(n, "stroke-width", v, sizeof(v)) &&
-        m2g_parse_length(v, &f) > 0) {
-        out->stroke_w = f > 0.0f ? f : 0.0f;
+    if (style_prop(n, "stroke-width", v, sizeof(v))) {
+        int lr = m2g_parse_length(v, &f);
+        if (lr == 0) {
+            float diag = sqrtf((vw * vw + vh * vh) * 0.5f);
+            f = f * diag / 100.0f;
+        }
+        if (lr >= 0)
+            out->stroke_w = f > 0.0f ? f : 0.0f;
     }
     if (style_prop(n, "font-size", v, sizeof(v))) {
         int r = m2g_parse_length(v, &f);
@@ -1263,7 +1269,7 @@ static int draw_node(nj_vm *vm, nj_ref g, const m2g_image *img,
         xeq(name, "linearGradient") || xeq(name, "radialGradient") ||
         xeq(name, "stop") || xeq(name, "filter"))
         return 1;
-    style_apply(n, parent_style, &st);
+    style_apply(n, parent_style, &st, vw, vh);
     if (st.display_none) return 1;
     tr = m2g_node_attr(n, "transform");
     if (tr && *tr) {

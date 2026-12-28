@@ -854,12 +854,15 @@ static int m2g_hpaint(m2g_node *n, int *fill, int *stroke)
     return 0;
 }
 
-static float m2g_hstroke_width(m2g_node *n)
+static float m2g_hstroke_width(m2g_node *n, float vw, float vh)
 {
     char v[64];
     float f;
-    if (m2g_hget(n, "stroke-width", v, (int)sizeof(v)) &&
-        m2g_parse_length(v, &f) > 0) {
+    if (m2g_hget(n, "stroke-width", v, (int)sizeof(v))) {
+        int lr = m2g_parse_length(v, &f);
+        if (lr == 0)
+            f = f * sqrtf((vw * vw + vh * vh) * 0.5f) / 100.0f;
+        if (lr < 0) return 1.0f;
         if (!isfinite(f) || f < 0.0f) return 0.0f;
         return f;
     }
@@ -1144,7 +1147,7 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y,
     m2g_hpaint(n, &fill, &stroke);
     if (pe_fill >= 0) fill = pe_fill;
     if (pe_stroke >= 0) stroke = pe_stroke;
-    sw = m2g_hstroke_width(n);
+    sw = m2g_hstroke_width(n, vw, vh);
     if (m2g_ceq(name, "rect")) {
         float x0 = m2g_hlen(n, "x", vw, 0.0f), y0 = m2g_hlen(n, "y", vh, 0.0f);
         float w = m2g_hlen(n, "width", vw, 0.0f), h = m2g_hlen(n, "height", vh, 0.0f);
