@@ -1178,6 +1178,8 @@ static void test_m2g_resources_events(nj_vm *vm)
         "<use id=\"u\" xlink:href=\"#hit\" x=\"50\"/>"
         "<path id=\"ring\" d=\"M72 2H96V28H72Z M78 8H90V22H78Z\" "
         "fill=\"#00ff00\" fill-rule=\"evenodd\"/>"
+        "<rect id=\"pct\" x=\"50%\" y=\"50%\" width=\"10%\" height=\"20%\" "
+        "fill=\"blue\"/>"
         "<text id=\"anchored\" x=\"220\" y=\"20\" font-size=\"200%\" "
         "text-anchor=\"end\">ABCDEFGHIJ</text>"
         "</svg>";
@@ -1519,6 +1521,38 @@ static void test_m2g_resources_events(nj_vm *vm)
                            "text-anchor=end is not hit right of anchor");
                     }
                 }
+                {
+                    nj_ref pct = doc_by_id(vm, doc, "pct");
+                    OK(pct != NULL, "percentage rect found");
+                    if (pct) {
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        st = call_val(vm, pct,
+                                      "org/w3c/dom/events/EventTarget",
+                                      "addEventListener",
+                                      "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                      a, NULL);
+                        OK(st == NJ_OK, "percentage rect click listener added");
+                        g_event_calls = 0;
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].i = 130;
+                        a[2].i = 18;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 1,
+                           "percentage rect is hit at its resolved position");
+                        g_event_calls = 0;
+                        a[1].i = 100;
+                        a[2].i = 18;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 0,
+                           "percentage rect is not hit outside its resolved bounds");
+                    }
+                }
             }
         }
     }
@@ -1844,6 +1878,23 @@ static void test_m2g_image_render(nj_vm *vm)
             if (p) for (i = 0; i < 20 * 20; i++) if (p[i] != p[0]) ink++;
         }
         OK(ink > 0, "px-unit rect produces visible pixels");
+        nj_root_release(vm, m);
+    }
+
+    /* Percentage coordinates and sizes resolve against the viewport. */
+    {
+        static const char *pct_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">"
+            "<rect x=\"50%\" y=\"50%\" width=\"25%\" height=\"25%\" "
+            "fill=\"#000000\"/></svg>";
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref simg = NULL, slc = NULL;
+        int ok = render_small_svg(vm, pct_xml, 40, &simg, &slc);
+        nj_u4 *p = NULL;
+        OK(ok, "percentage rect parses and renders");
+        if (ok) p = nj_midp_image_pixels(vm, slc);
+        OK(ok && p && p[20 * 40 + 20] != p[0],
+           "percentage rect renders at resolved viewport position");
         nj_root_release(vm, m);
     }
 

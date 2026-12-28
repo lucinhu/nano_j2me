@@ -239,14 +239,6 @@ static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out
     }
 }
 
-static float attr_float(const m2g_node *n, const char *name, float def)
-{
-    const char *s = m2g_node_attr((m2g_node *)n, name);
-    float v;
-    if (s && m2g_parse_length(s, &v) > 0) return v;
-    return def;
-}
-
 /* Parse an SVG length; percentages resolve against ref. */
 static float attr_len(const m2g_node *n, const char *name, float ref,
                       float def)
@@ -257,6 +249,19 @@ static float attr_len(const m2g_node *n, const char *name, float ref,
     if (!s) return def;
     r = m2g_parse_length(s, &v);
     if (r < 0 || v < 0.0f) return def;
+    return r == 0 ? ref * v / 100.0f : v;
+}
+
+/* Coordinate length: accepts negative values and percentages. */
+static float attr_coord(const m2g_node *n, const char *name, float ref,
+                        float def)
+{
+    const char *s = m2g_node_attr((m2g_node *)n, name);
+    float v;
+    int r;
+    if (!s) return def;
+    r = m2g_parse_length(s, &v);
+    if (r < 0 || !isfinite(v)) return def;
     return r == 0 ? ref * v / 100.0f : v;
 }
 
@@ -827,14 +832,15 @@ static int draw_path_str(nj_vm *vm, nj_ref g, const char *d, const m2g_matrix *m
 }
 
 static int draw_rect_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
-                           const m2g_matrix *m, const m2g_style *st, float alpha)
+                           const m2g_matrix *m, const m2g_style *st, float alpha,
+                           float vw, float vh)
 {
-    float x = attr_float(n, "x", 0.0f);
-    float y = attr_float(n, "y", 0.0f);
-    float w = attr_float(n, "width", 0.0f);
-    float h = attr_float(n, "height", 0.0f);
-    float rx = attr_float(n, "rx", 0.0f);
-    float ry = attr_float(n, "ry", 0.0f);
+    float x = attr_coord(n, "x", vw, 0.0f);
+    float y = attr_coord(n, "y", vh, 0.0f);
+    float w = attr_len(n, "width", vw, 0.0f);
+    float h = attr_len(n, "height", vh, 0.0f);
+    float rx = attr_len(n, "rx", vw, 0.0f);
+    float ry = attr_len(n, "ry", vh, 0.0f);
     m2g_path p;
     int ok = 1;
     if (!(w > 0.0f) || !(h > 0.0f)) return 1;
@@ -870,13 +876,14 @@ static int draw_rect_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
 
 static int draw_ellipse_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
                               int circle, const m2g_matrix *m,
-                              const m2g_style *st, float alpha)
+                              const m2g_style *st, float alpha,
+                              float vw, float vh)
 {
-    float cx = attr_float(n, "cx", 0.0f);
-    float cy = attr_float(n, "cy", 0.0f);
-    float rx = circle ? attr_float(n, "r", 0.0f)
-                      : attr_float(n, "rx", 0.0f);
-    float ry = circle ? rx : attr_float(n, "ry", 0.0f);
+    float cx = attr_coord(n, "cx", vw, 0.0f);
+    float cy = attr_coord(n, "cy", vh, 0.0f);
+    float rx = circle ? attr_len(n, "r", vw, 0.0f)
+                      : attr_len(n, "rx", vw, 0.0f);
+    float ry = circle ? rx : attr_len(n, "ry", vh, 0.0f);
     float k = 0.5522847498f;
     m2g_path p;
     int ok;
@@ -919,10 +926,11 @@ static int draw_points_shape(nj_vm *vm, nj_ref g, const m2g_node *n, int close,
 }
 
 static int draw_line_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
-                           const m2g_matrix *m, const m2g_style *st, float alpha)
+                           const m2g_matrix *m, const m2g_style *st, float alpha,
+                           float vw, float vh)
 {
-    float x1 = attr_float(n, "x1", 0.0f), y1 = attr_float(n, "y1", 0.0f);
-    float x2 = attr_float(n, "x2", 0.0f), y2 = attr_float(n, "y2", 0.0f);
+    float x1 = attr_coord(n, "x1", vw, 0.0f), y1 = attr_coord(n, "y1", vh, 0.0f);
+    float x2 = attr_coord(n, "x2", vw, 0.0f), y2 = attr_coord(n, "y2", vh, 0.0f);
     m2g_path p;
     int ok;
     memset(&p, 0, sizeof(p));
@@ -1069,8 +1077,8 @@ static int draw_image_shape(nj_vm *vm, nj_ref g, const m2g_image *img,
     if (!href || !*href || href[0] == '#') return 1;
     r = m2g_image_lookup_res(vm, (m2g_image *)img, href);
     if (!r || !image_decode_pixels(vm, r)) return 1;
-    x = attr_float(n, "x", 0.0f);
-    y = attr_float(n, "y", 0.0f);
+    x = attr_coord(n, "x", vw, 0.0f);
+    y = attr_coord(n, "y", vh, 0.0f);
     w = attr_len(n, "width", vw, 0.0f);
     h = attr_len(n, "height", vh, 0.0f);
     if (!(w > 0.0f) || !(h > 0.0f)) return 1;
@@ -1155,7 +1163,8 @@ static int draw_image_shape(nj_vm *vm, nj_ref g, const m2g_image *img,
 }
 
 static int draw_text_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
-                           const m2g_matrix *m, const m2g_style *st, float alpha)
+                           const m2g_matrix *m, const m2g_style *st, float alpha,
+                           float vw, float vh)
 {
     const char *txt = n->text;
     float x, y, ox, oy, width = 0.0f, scale;
@@ -1167,8 +1176,8 @@ static int draw_text_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
     if (!txt || !*txt || !st->fill_on || st->invisible) return 1;
     a = style_alpha_byte(st, alpha, st->fill_op);
     if (a <= 0) return 1;
-    x = attr_float(n, "x", 0.0f);
-    y = attr_float(n, "y", 0.0f);
+    x = attr_coord(n, "x", vw, 0.0f);
+    y = attr_coord(n, "y", vh, 0.0f);
     if (!g_set_color_alpha(vm, g, st->fr, st->fg, st->fb, a)) return 0;
     js = nj_string_new(vm, txt);
     if (!js) return 0;
@@ -1264,7 +1273,8 @@ static int draw_node(nj_vm *vm, nj_ref g, const m2g_image *img,
     if (xeq(name, "svg") || xeq(name, "g") || xeq(name, "a") ||
         xeq(name, "switch")) {
         if (xeq(name, "svg") && n != m2g_doc_root(img->doc)) {
-            float x = attr_float(n, "x", 0.0f), y = attr_float(n, "y", 0.0f);
+            float x = attr_coord(n, "x", vw, 0.0f);
+            float y = attr_coord(n, "y", vh, 0.0f);
             float nvw, nvh;
             const char *vbs = m2g_node_attr(n, "viewBox");
             m2g_mat_translate(&m, x, y);
@@ -1289,7 +1299,8 @@ static int draw_node(nj_vm *vm, nj_ref g, const m2g_image *img,
     }
     if (xeq(name, "use")) {
         const char *href = m2g_node_attr(n, "xlink:href");
-        float x = attr_float(n, "x", 0.0f), y = attr_float(n, "y", 0.0f);
+        float x = attr_coord(n, "x", vw, 0.0f);
+        float y = attr_coord(n, "y", vh, 0.0f);
         m2g_node *tgt;
         m2g_matrix um = m;
         if (!href) href = m2g_node_attr(n, "href");
@@ -1308,13 +1319,13 @@ static int draw_node(nj_vm *vm, nj_ref g, const m2g_image *img,
         return draw_children(vm, g, img, n, &m, &st, alpha, depth, vw, vh);
     }
     if (xeq(name, "rect")) {
-        ok = draw_rect_shape(vm, g, n, &m, &st, alpha);
+        ok = draw_rect_shape(vm, g, n, &m, &st, alpha, vw, vh);
     } else if (xeq(name, "circle")) {
-        ok = draw_ellipse_shape(vm, g, n, 1, &m, &st, alpha);
+        ok = draw_ellipse_shape(vm, g, n, 1, &m, &st, alpha, vw, vh);
     } else if (xeq(name, "ellipse")) {
-        ok = draw_ellipse_shape(vm, g, n, 0, &m, &st, alpha);
+        ok = draw_ellipse_shape(vm, g, n, 0, &m, &st, alpha, vw, vh);
     } else if (xeq(name, "line")) {
-        ok = draw_line_shape(vm, g, n, &m, &st, alpha);
+        ok = draw_line_shape(vm, g, n, &m, &st, alpha, vw, vh);
     } else if (xeq(name, "polyline")) {
         ok = draw_points_shape(vm, g, n, 0, &m, &st, alpha);
     } else if (xeq(name, "polygon")) {
@@ -1323,7 +1334,7 @@ static int draw_node(nj_vm *vm, nj_ref g, const m2g_image *img,
         const char *d = m2g_node_attr(n, "d");
         ok = draw_path_str(vm, g, d, &m, &st, alpha);
     } else if (xeq(name, "text")) {
-        ok = draw_text_shape(vm, g, n, &m, &st, alpha);
+        ok = draw_text_shape(vm, g, n, &m, &st, alpha, vw, vh);
         if (ok) ok = draw_children(vm, g, img, n, &m, &st, alpha, depth,
                                    vw, vh);
     } else if (xeq(name, "image")) {

@@ -866,12 +866,16 @@ static float m2g_hstroke_width(m2g_node *n)
     return 1.0f;
 }
 
-static float m2g_hgeom(m2g_node *n, const char *name, float def)
+/* Coordinate/geometry length with percentage resolution for hit testing. */
+static float m2g_hlen(m2g_node *n, const char *name, float ref, float def)
 {
     const char *s = m2g_node_attr(n, name);
     float f;
-    if (s && m2g_parse_length(s, &f) > 0 && isfinite(f)) return f;
-    return def;
+    int r;
+    if (!s) return def;
+    r = m2g_parse_length(s, &f);
+    if (r < 0 || !isfinite(f)) return def;
+    return r == 0 ? ref * f / 100.0f : f;
 }
 
 static float m2g_hseg_d2(float x, float y, float x1, float y1,
@@ -1106,7 +1110,8 @@ path_done:
 static int m2g_hinv(const m2g_matrix *m, float x, float y,
                     float *ox, float *oy);
 
-static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
+static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y,
+                            float vw, float vh)
 {
     const char *name = n->name ? n->name : "";
     int fill = 1, stroke = 0, pe_any = 0;
@@ -1126,8 +1131,8 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
     if (pe_any) { fill = 1; stroke = 1; }
     sw = m2g_hstroke_width(n);
     if (m2g_ceq(name, "rect")) {
-        float x0 = m2g_hgeom(n, "x", 0.0f), y0 = m2g_hgeom(n, "y", 0.0f);
-        float w = m2g_hgeom(n, "width", 0.0f), h = m2g_hgeom(n, "height", 0.0f);
+        float x0 = m2g_hlen(n, "x", vw, 0.0f), y0 = m2g_hlen(n, "y", vh, 0.0f);
+        float w = m2g_hlen(n, "width", vw, 0.0f), h = m2g_hlen(n, "height", vh, 0.0f);
         float dx, dy;
         if (!(w > 0.0f) || !(h > 0.0f)) return 0;
         if (fill && x >= x0 && x <= x0 + w && y >= y0 && y <= y0 + h)
@@ -1140,13 +1145,13 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
         return 0;
     }
     if (m2g_ceq(name, "circle") || m2g_ceq(name, "ellipse")) {
-        float cx = m2g_hgeom(n, "cx", 0.0f), cy = m2g_hgeom(n, "cy", 0.0f);
+        float cx = m2g_hlen(n, "cx", vw, 0.0f), cy = m2g_hlen(n, "cy", vh, 0.0f);
         float rx, ry;
         if (m2g_ceq(name, "circle")) {
-            rx = ry = m2g_hgeom(n, "r", 0.0f);
+            rx = ry = m2g_hlen(n, "r", vw, 0.0f);
         } else {
-            rx = m2g_hgeom(n, "rx", 0.0f);
-            ry = m2g_hgeom(n, "ry", 0.0f);
+            rx = m2g_hlen(n, "rx", vw, 0.0f);
+            ry = m2g_hlen(n, "ry", vh, 0.0f);
         }
         if (!(rx > 0.0f) || !(ry > 0.0f)) return 0;
         f = ((x - cx) * (x - cx)) / (rx * rx) +
@@ -1161,10 +1166,10 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
     }
     if (m2g_ceq(name, "line")) {
         if (!stroke || !(sw > 0.0f)) return 0;
-        return m2g_hseg_d2(x, y, m2g_hgeom(n, "x1", 0.0f),
-                           m2g_hgeom(n, "y1", 0.0f),
-                           m2g_hgeom(n, "x2", 0.0f),
-                           m2g_hgeom(n, "y2", 0.0f)) <=
+        return m2g_hseg_d2(x, y, m2g_hlen(n, "x1", vw, 0.0f),
+                           m2g_hlen(n, "y1", vh, 0.0f),
+                           m2g_hlen(n, "x2", vw, 0.0f),
+                           m2g_hlen(n, "y2", vh, 0.0f)) <=
                (sw * 0.5f) * (sw * 0.5f);
     }
     if (m2g_ceq(name, "polyline") || m2g_ceq(name, "polygon")) {
@@ -1184,14 +1189,14 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
     if (m2g_ceq(name, "path"))
         return m2g_hpath_test(vm, n, x, y, fill, stroke, sw);
     if (m2g_ceq(name, "image")) {
-        float x0 = m2g_hgeom(n, "x", 0.0f), y0 = m2g_hgeom(n, "y", 0.0f);
-        float w = m2g_hgeom(n, "width", 0.0f), h = m2g_hgeom(n, "height", 0.0f);
+        float x0 = m2g_hlen(n, "x", vw, 0.0f), y0 = m2g_hlen(n, "y", vh, 0.0f);
+        float w = m2g_hlen(n, "width", vw, 0.0f), h = m2g_hlen(n, "height", vh, 0.0f);
         return w > 0.0f && h > 0.0f &&
                x >= x0 && x <= x0 + w && y >= y0 && y <= y0 + h;
     }
     if (m2g_ceq(name, "text")) {
         const char *q = n->text;
-        float x0 = m2g_hgeom(n, "x", 0.0f), y0 = m2g_hgeom(n, "y", 0.0f);
+        float x0 = m2g_hlen(n, "x", vw, 0.0f), y0 = m2g_hlen(n, "y", vh, 0.0f);
         float sz = 12.0f;
         float adv = 0.0f;
         char tmp[64];
@@ -1229,8 +1234,8 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
         /* The renderer applies the use x/y translation and then the
          * referenced element's own transform. Reverse those here so the
          * point is in the same target-local space as its bounding box. */
-        xoff = m2g_hgeom(n, "x", 0.0f);
-        yoff = m2g_hgeom(n, "y", 0.0f);
+        xoff = m2g_hlen(n, "x", vw, 0.0f);
+        yoff = m2g_hlen(n, "y", vh, 0.0f);
         m2g_mat_ident(&tm);
         tr = m2g_node_attr(t, "transform");
         if (tr && *tr) m2g_mat_parse(tr, &tm);
@@ -1279,7 +1284,7 @@ static m2g_node *m2g_hit_walk(nj_vm *vm, m2g_node *n, float sx, float sy,
         float lx, ly;
         if (m2g_node_screen_ctm(n->doc, n, vw, vh, &m) &&
             m2g_hinv(&m, sx, sy, &lx, &ly) &&
-            m2g_hshape_local(vm, n, lx, ly))
+            m2g_hshape_local(vm, n, lx, ly, vw, vh))
             self = 1;
         if (self) best = n;
     }
