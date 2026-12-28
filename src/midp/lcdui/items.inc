@@ -812,6 +812,26 @@ NJFN(spacer_njHeight)
 /* ------------------------------------------------------------------ */
 /* ImageItem                                                           */
 /* ------------------------------------------------------------------ */
+/* The ImageItem displays a snapshot of the image supplied to the
+ * constructor or setImage; getImage() still returns the original object. */
+static nj_ref ii_snapshot(nj_vm *vm, nj_thread *th, nj_ref img)
+{
+    nj_value a[1];
+    nj_value ret;
+
+    if (!img) {
+        return NULL;
+    }
+    a[0].bits = 0u;
+    a[0].r = img;
+    ret.bits = 0u;
+    ret.r = NULL;
+    if (img_createImage_copy(vm, th, a, &ret) != NJ_OK || !ret.r) {
+        return NULL;
+    }
+    return ret.r;
+}
+
 /* ImageItem(String label, Image img, int layout, String altText) */
 NJFN(ii_init)
 {
@@ -820,10 +840,15 @@ NJFN(ii_init)
     nj_ref img = NJ_ARG_REF(args, 1);
     nj_s4 layout = NJ_ARG_INT(args, 2);
     nj_ref alt = NJ_ARG_REF(args, 3);
+    nj_ref snap;
 
     (void)item_init(vm, th, args, ret);
     if (!item_layout_valid(layout)) {
         return nj_throw(vm, "java/lang/IllegalArgumentException", "unknown layout directives");
+    }
+    snap = ii_snapshot(vm, th, img);
+    if (img && !snap) {
+        return vm->exception ? NJ_ERR : nj_throw_oom(vm);
     }
     rput(vm, self, NJ_C_ITEM, "itLabel", D_STR, label);
     rput(vm, self, NJ_C_IMAGEITEM, "iiImage", D_IMAGE, img);
@@ -834,7 +859,7 @@ NJFN(ii_init)
     /* The four-argument constructor is equivalent to the five-argument
      * constructor with appearanceMode = PLAIN. */
     fput(vm, self, NJ_C_IMAGEITEM, "iiAppearance", D_INT, 0);
-    rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, img);
+    rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, snap);
     return vm->exception ? NJ_ERR : NJ_OK;
 }
 
@@ -852,6 +877,7 @@ NJFN(ii_init_app)
     nj_s4 layout = NJ_ARG_INT(args, 2);
     nj_ref alt = NJ_ARG_REF(args, 3);
     nj_s4 mode = NJ_ARG_INT(args, 4);
+    nj_ref snap;
 
     (void)item_init(vm, th, args, ret);
     if (!item_layout_valid(layout)) {
@@ -861,6 +887,10 @@ NJFN(ii_init_app)
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "unknown appearance mode");
     }
+    snap = ii_snapshot(vm, th, img);
+    if (img && !snap) {
+        return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+    }
     rput(vm, self, NJ_C_ITEM, "itLabel", D_STR, label);
     rput(vm, self, NJ_C_IMAGEITEM, "iiImage", D_IMAGE, img);
     rput(vm, self, NJ_C_IMAGEITEM, "iiAlt", D_STR, alt);
@@ -868,7 +898,7 @@ NJFN(ii_init_app)
     fput(vm, self, NJ_C_ITEM, "itLayout", D_INT, layout);
     rput(vm, self, NJ_C_IMAGEITEM, "iiAlt2", D_STR, NULL);
     fput(vm, self, NJ_C_IMAGEITEM, "iiAppearance", D_INT, mode);
-    rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, img);
+    rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, snap);
     return vm->exception ? NJ_ERR : NJ_OK;
 }
 
@@ -882,8 +912,14 @@ NJFN(ii_setImage)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref img = NJ_ARG_REF(args, 0);
+    nj_ref snap = ii_snapshot(vm, th, img);
+
+    if (img && !snap) {
+        return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+    }
     rput(vm, self, NJ_C_IMAGEITEM, "iiImage", D_IMAGE, img);
-    rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, img);
+    rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, snap);
+    nj_midp_repaint(vm);
     return NJ_OK;
 }
 
@@ -940,7 +976,7 @@ NJFN(ii_njText)
 NJFN(ii_njHeight)
 {
     nj_ref self = NJ_THIS(args);
-    nj_ref img = rget(vm, self, NJ_C_IMAGEITEM, "iiImage", D_IMAGE);
+    nj_ref img = rget(vm, self, NJ_C_ITEM, "itImage", D_IMAGE);
     int h = 0;
     const nj_font *f = nj_midp_font_for(vm, NULL);
 

@@ -4716,6 +4716,129 @@ static void test_imageitem_spacer(nj_vm *vm)
     OK(exc_is(vm, "java/lang/IllegalArgumentException"));
 }
 
+/* ImageItem displays a snapshot taken at construction/setImage time, while
+ * getImage() returns the original Image object. */
+static void test_imageitem_snapshot(nj_vm *vm)
+{
+    nj_ref img;
+    nj_ref g;
+    nj_ref ii;
+    nj_ref snap;
+    nj_ref snap2;
+    nj_ref got;
+    nj_ref px;
+    nj_value a[8];
+    nj_field *f;
+    int ok = 0;
+    nj_u4 pixel;
+
+    img = image_new(vm, 2, 2);
+    OK(img != NULL);
+    if (!img) {
+        return;
+    }
+    g = call_ref(vm, img, NJ_C_IMAGE, "getGraphics",
+                 "()L" NJ_C_GRAPHICS ";", NULL, &ok);
+    OK(g != NULL && ok);
+    if (!g) {
+        return;
+    }
+    a[0] = iref((nj_s4)0xFFFF0000u);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setColor", "(I)V", a, NULL) == NJ_OK);
+    a[0] = iref(0);
+    a[1] = iref(0);
+    a[2] = iref(2);
+    a[3] = iref(2);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "fillRect", "(IIII)V", a, NULL) == NJ_OK);
+
+    ii = construct(vm, NJ_C_IMAGEITEM,
+                   "(Ljava/lang/String;L" NJ_C_IMAGE ";ILjava/lang/String;)V",
+                   (nj_value[]){ sref(str(vm, "pic")), sref(img), iref(0),
+                                 sref(str(vm, "alt")) });
+    OK(ii != NULL);
+    if (!ii) {
+        return;
+    }
+    got = call_ref(vm, ii, NJ_C_IMAGEITEM, "getImage",
+                   "()L" NJ_C_IMAGE ";", NULL, &ok);
+    OK_MSG(got == img && ok, "ImageItem.getImage returns the supplied image");
+    f = nj_field_lookup(vm, NJ_C_ITEM, "itImage",
+                        "L" NJ_C_IMAGE ";", 0);
+    OK(f != NULL);
+    if (!f) {
+        return;
+    }
+    snap = nj_field_read_ref(vm, ii, f);
+    OK_MSG(snap != NULL && snap != img,
+           "ImageItem stores a distinct snapshot");
+
+    px = nj_int_array_new(vm, 1u);
+    OK(px != NULL);
+    a[0] = sref(px);
+    a[1] = iref(0);
+    a[2] = iref(1);
+    a[3] = iref(0);
+    a[4] = iref(0);
+    a[5] = iref(1);
+    a[6] = iref(1);
+    OK(nj_call(vm, snap, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    pixel = (nj_u4)nj_array_get_int(px, 0u);
+    OK_MSG(pixel == 0xFFFF0000u, "initial snapshot = 0x%08X", pixel);
+
+    /* Mutate the original image; the snapshot must not follow it. */
+    a[0] = iref((nj_s4)0xFF0000FFu);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setColor", "(I)V", a, NULL) == NJ_OK);
+    a[0] = iref(0);
+    a[1] = iref(0);
+    a[2] = iref(2);
+    a[3] = iref(2);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "fillRect", "(IIII)V", a, NULL) == NJ_OK);
+    a[0] = sref(px);
+    a[1] = iref(0);
+    a[2] = iref(1);
+    a[3] = iref(0);
+    a[4] = iref(0);
+    a[5] = iref(1);
+    a[6] = iref(1);
+    OK(nj_call(vm, img, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    OK((nj_u4)nj_array_get_int(px, 0u) == 0xFF0000FFu);
+    OK(nj_call(vm, snap, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    pixel = (nj_u4)nj_array_get_int(px, 0u);
+    OK_MSG(pixel == 0xFFFF0000u,
+           "mutable image must not alter the ImageItem snapshot: 0x%08X",
+           pixel);
+
+    /* setImage takes a fresh snapshot and getImage() becomes the new object. */
+    a[0] = sref(img);
+    OK(nj_call(vm, ii, NJ_C_IMAGEITEM, "setImage",
+               "(L" NJ_C_IMAGE ";)V", a, NULL) == NJ_OK);
+    got = call_ref(vm, ii, NJ_C_IMAGEITEM, "getImage",
+                   "()L" NJ_C_IMAGE ";", NULL, &ok);
+    OK(got == img && ok);
+    snap2 = nj_field_read_ref(vm, ii, f);
+    OK_MSG(snap2 != NULL && snap2 != img && snap2 != snap,
+           "setImage refreshes the snapshot");
+    a[0] = sref(px);
+    a[1] = iref(0);
+    a[2] = iref(1);
+    a[3] = iref(0);
+    a[4] = iref(0);
+    a[5] = iref(1);
+    a[6] = iref(1);
+    OK(nj_call(vm, snap2, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    pixel = (nj_u4)nj_array_get_int(px, 0u);
+    OK_MSG(pixel == 0xFF0000FFu, "refreshed snapshot = 0x%08X", pixel);
+
+    /* setImage(null) clears the image and the snapshot. */
+    a[0] = sref(NULL);
+    OK(nj_call(vm, ii, NJ_C_IMAGEITEM, "setImage",
+               "(L" NJ_C_IMAGE ";)V", a, NULL) == NJ_OK);
+    got = call_ref(vm, ii, NJ_C_IMAGEITEM, "getImage",
+                   "()L" NJ_C_IMAGE ";", NULL, &ok);
+    OK(got == NULL && ok);
+    OK(nj_field_read_ref(vm, ii, f) == NULL);
+}
+
 static void test_alert_timeout(nj_vm *vm, nj_port *port)
 {
     static const nj_builtin_method methods[] = {
@@ -5217,6 +5340,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_customitem(vm);
     test_stringitem_font(vm);
     test_imageitem_spacer(vm);
+    test_imageitem_snapshot(vm);
     /* Last: it swaps the port clock for a fake one, and the restore leaves the
      * modular clock one wrap ahead - harmless for everything above, so keep
      * this the final test of the round. */

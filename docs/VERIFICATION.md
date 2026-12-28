@@ -29,6 +29,23 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 ImageItem mutable-image snapshot
+
+- **VERIFIED** `test_lcdui` runs **13,263 assertions per round, 0 failures**
+  in all three create/run/destroy rounds. The new snapshot test constructs
+  an `ImageItem` from a mutable image, paints the mutable image again, and
+  verifies through the stored snapshot pixels that the item still shows the
+  construction-time red image while `getImage()` remains the live original.
+  A fresh `setImage` refreshes the snapshot; `setImage(null)` clears it.
+- Implementation: constructors and `setImage` store an immutable copy in
+  `Item.itImage` (used by painting and measurement) and keep the original
+  object in `ImageItem.iiImage` for `getImage()`.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,263 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [ImageItem snapshot](notes/2026-12-29-imageitem-snapshot.md).
+
 ## 2026-12-29 ImageItem appearance mode and Spacer restrictions
 
 - **VERIFIED** `test_lcdui` runs **13,188 assertions per round, 0 failures**
