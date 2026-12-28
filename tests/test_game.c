@@ -1861,11 +1861,11 @@ static void test_gamecanvas(nj_vm *vm)
         CHECK(cs != NULL, "GameCanvas(true)");
         iput(vm, cs, NJ_C_CANVAS, NJ_F_C_KEYS, D_INT,
              NJ_GAME_UP | NJ_GAME_FIRE);
-        CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0x0102,
-              "a suppressed canvas reports UP|FIRE");
         CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0,
-              "suppressed canvas also consumes its latch");
+              "a hidden GameCanvas reports no key states");
         CHECK(nj_midp_set_current(vm, cs) == NJ_OK, "show suppressed canvas");
+        CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0,
+              "a newly shown GameCanvas starts with all keys unpressed");
         nj_midp_key(vm, NJ_KEY_DOWN, 1);
         CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0x0040,
               "suppressed canvas polls held keys");
@@ -1874,6 +1874,18 @@ static void test_gamecanvas(nj_vm *vm)
         nj_midp_key(vm, NJ_KEY_DOWN, 0);
         CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0,
               "suppressed canvas stops on release");
+        nj_midp_key(vm, NJ_KEY_FIRE, 1);
+        CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0x0100,
+              "suppressed canvas polls a held fire key");
+        CHECK(nj_midp_set_current(vm, c) == NJ_OK,
+              "switch away from suppressed canvas");
+        CHECK(nj_midp_set_current(vm, cs) == NJ_OK,
+              "show suppressed canvas again");
+        CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0,
+              "returning GameCanvas starts with no held or latched keys");
+        nj_midp_key(vm, NJ_KEY_FIRE, 0);
+        CHECK(i0(vm, cs, NJ_C_GAMECANVAS, "getKeyStates", "()I") == 0,
+              "a key held across the switch is not reported until released");
     }
 }
 

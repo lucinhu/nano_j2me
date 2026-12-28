@@ -326,6 +326,16 @@ nj_status nj_midp_set_current(nj_vm *vm, nj_ref d)
             vm->app_paint_period = 0u;
             /* A pending repaint of the outgoing screen belongs to it. */
             if (gamecanvas) vm->repaint_pending = 0u;
+            /*
+             * MIDP: on becoming visible a GameCanvas initially reports all
+             * keys unpressed.  A key held across the switch must be released
+             * and pressed again; stale latches or holds from a previous
+             * showing must not leak into the new one.
+             */
+            if (d != NULL && isa(vm, d, NJ_C_CANVAS)) {
+                fput(vm, d, NJ_C_CANVAS, F_C_KEYS, D_INT, 0);
+                fput(vm, d, NJ_C_CANVAS, NJ_F_C_HELD, D_INT, 0);
+            }
         }
     }
     rput(vm, disp, NJ_C_DISPLAY, F_DISP_CUR, D_DISPLAY, d);

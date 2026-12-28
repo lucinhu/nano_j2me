@@ -2432,10 +2432,32 @@ static int gc_midp_bits(int raw)
     return out;
 }
 
+/*
+ * MIDP: getKeyStates() returns 0 unless the GameCanvas is currently shown.
+ * The engine's own isShown() rule applies: the GameCanvas must be the current
+ * Displayable, and with asynchronous show events it must have delivered its
+ * showNotify() before polling reports keys.
+ */
+static int gc_shown(nj_vm *vm, nj_ref self)
+{
+    if (nj_midp_current(vm) != self) {
+        return 0;
+    }
+    if (vm->port != NULL && vm->port->async_show) {
+        return fgi(vm, self, NJ_C_CANVAS, NJ_F_C_VISIBLE, D_BOOL) != 0;
+    }
+    return 1;
+}
+
 NJFN(gc_getKeyStates)
 {
     nj_ref self = NJ_THIS(args);
     int raw = (int)fgi(vm, self, NJ_C_CANVAS, NJ_F_C_KEYS, D_INT);
+
+    if (!gc_shown(vm, self)) {
+        ret->i = 0;
+        return NJ_OK;
+    }
     raw |= (int)fgi(vm, self, NJ_C_CANVAS, NJ_F_C_HELD, D_INT);
     fsi(vm, self, NJ_C_CANVAS, NJ_F_C_KEYS, D_INT, 0);
     ret->i = gc_midp_bits(raw);

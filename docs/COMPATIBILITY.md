@@ -457,8 +457,14 @@ latched since the previous poll, clearing only the latch. Previously the first
 poll consumed a held direction, so games such as `3D版田园物语_6744` moved once
 and then stopped until another press event arrived. SDL keyboard, SDL touch pad,
 and Android touch controls share this input state. Callback suppression does
-not change the polling behavior. `test_game` covers repeated polls, simultaneous
-directions, release, quick taps, and suppressed callbacks.
+not change the polling behavior. `getKeyStates()` also follows MIDP's visibility
+rule: it returns 0 while the GameCanvas is not the current displayed Canvas
+(including the pending-show window of the asynchronous show protocol), and a
+Canvas that becomes visible again starts with all keys unpressed. A key still
+held across a screen switch is therefore not reported until it is released and
+pressed again. `test_game` covers repeated polls, simultaneous directions,
+release, quick taps, suppressed callbacks, hidden polling, and the initial state
+after showing or re-showing a Canvas.
 
 Fresh SDL2 runs of the original farm JAR reached the yard. Holding the keyboard
 Down key moved the character continuously, and releasing it stopped movement.

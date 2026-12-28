@@ -26,8 +26,25 @@ repeated unless the code changed the path the verification used.
 * **SUPERSEDED** rows stay, with a pointer to the newer row. Verification that
   quietly disappears is how a stale claim gets re-checked a month later.
 * Evidence under `.local-tools/debug-runs/` is deliberately not committed
-  (frames, logs and stitched screenshots are bulk); the row names the
-  directory, and the commit carries the text that quotes it.
+(frames, logs and stitched screenshots are bulk); the row names the
+directory, and the commit carries the text that quotes it.
+
+## 2026-12-29 GameCanvas key states follow visibility
+
+- **VERIFIED** `test_game` runs **795 assertions x 3 rounds (2,385), 0
+  failures**, including hidden `getKeyStates()` returning 0, a newly shown
+  GameCanvas starting with no latched or held keys, and a key held across a
+  screen switch not being reported until released and pressed again. The tests
+  call the public `Display.setCurrent`/GameCanvas methods with the headless
+  port; the engine rules are shared with the real ports.
+- Implementation: `gc_getKeyStates` in `src/midp/nj_lib_game.c` now checks
+  `Displayable.isShown()` semantics (current Displayable, plus delivered
+  `showNotify` when the port uses asynchronous shows). `nj_midp_set_current` in
+  `src/midp/lcdui/display.inc` clears a newly shown Canvas's `cKeys` and
+  `cHeld` so state from a previous showing cannot leak into the next one.
+- **No regression** in `test_text_input` (1,061 checks, 0 failures),
+  `test_lcdui` (11,880 checks, 0 failures), or `test_gamecanvas_flush` (16,922
+  checks, 0 failures).
 
 ## 2026-12-27 JSR-226 M2G and SVG support
 
