@@ -1146,6 +1146,12 @@ bytes that round-trip, re-save, shrink, and survive a file truncated inside the
 long payload (only that record is lost; the ones after its placeholder still
 load).
 
+`openRecordStore` validates the documented 1–32 character store name and the
+`AUTHMODE_PRIVATE`/`AUTHMODE_ANY` authmode; an empty or 33-character name and
+any other authmode raise `IllegalArgumentException` before touching storage.
+`tests/test_lib.c` covers these boundaries (32 characters opens, 33 does not)
+alongside the existing RMS suite.
+
 **The runner derives that directory per game**, because the old default - the
 working directory - had two problems. It littered: a repository accumulated 45
 `.rms` files in its root, named after whatever each title called its store

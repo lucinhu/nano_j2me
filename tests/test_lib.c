@@ -2207,6 +2207,94 @@ static void test_rms_overloads(nj_vm *vm)
 }
 
 /*
+ * RecordStore names are one to 32 Unicode characters and the four-argument
+ * open validates its authmode even when the store already exists.  Earlier
+ * versions accepted empty/overlong names and quietly ignored a bad authmode.
+ */
+static void test_rms_name_validation(nj_vm *vm)
+{
+    static const char *RS = "javax/microedition/rms/RecordStore";
+    static const char *OPEN = "(Ljava/lang/String;Z)"
+                              "Ljavax/microedition/rms/RecordStore;";
+    static const char *OPEN4 = "(Ljava/lang/String;ZIZ)"
+                               "Ljavax/microedition/rms/RecordStore;";
+    char name32[33], name33[34];
+    nj_value a[4], ret;
+    nj_ref nm, rs;
+
+    memset(name32, 'n', 32);
+    name32[32] = 0;
+    memset(name33, 'n', 33);
+    name33[33] = 0;
+
+    a[0] = vref(nj_string_new(vm, ""));
+    a[1] = vint(1);
+    ret.bits = 0u;
+    if (nj_call_static(vm, RS, "openRecordStore", OPEN, a, &ret) == NJ_OK) {
+        g_fail++;
+        fprintf(stderr, "FAIL %s: an empty record-store name opened\n",
+                __FILE__);
+    } else {
+        const char *d = nj_exception_describe(vm);
+        OK_MSG(d != NULL && strstr(d, "IllegalArgumentException") != NULL,
+               "an empty record-store name throws IllegalArgumentException");
+        nj_clear_exception(vm);
+    }
+
+    a[0] = vref(nj_string_new(vm, name33));
+    a[1] = vint(1);
+    ret.bits = 0u;
+    if (nj_call_static(vm, RS, "openRecordStore", OPEN, a, &ret) == NJ_OK) {
+        if (ret.r) {
+            (void)nj_call(vm, ret.r, RS, "closeRecordStore", "()V", NULL, NULL);
+        }
+        g_fail++;
+        fprintf(stderr, "FAIL %s: a 33-character record-store name opened\n",
+                __FILE__);
+    } else {
+        const char *d = nj_exception_describe(vm);
+        OK_MSG(d != NULL && strstr(d, "IllegalArgumentException") != NULL,
+               "a 33-character record-store name throws IllegalArgumentException");
+        nj_clear_exception(vm);
+    }
+
+    a[0] = vref(nj_string_new(vm, name32));
+    a[1] = vint(1);
+    ret.bits = 0u;
+    if (nj_call_static(vm, RS, "openRecordStore", OPEN, a, &ret) == NJ_OK) {
+        rs = ret.r;
+        OK_MSG(rs != NULL, "a 32-character record-store name is valid");
+        (void)nj_call(vm, rs, RS, "closeRecordStore", "()V", NULL, NULL);
+        clean(vm, "closing the 32-character record store");
+    } else {
+        const char *d = nj_exception_describe(vm);
+        g_fail++;
+        fprintf(stderr, "FAIL %s: a 32-character record-store name failed: %s\n",
+                __FILE__, d ? d : "(no description)");
+        nj_clear_exception(vm);
+    }
+
+    nm = nj_string_new(vm, "njlib_bad_authmode");
+    a[0] = vref(nm);
+    a[1] = vint(1);
+    a[2] = vint(2);
+    a[3] = vint(0);
+    ret.bits = 0u;
+    if (nj_call_static(vm, RS, "openRecordStore", OPEN4, a, &ret) == NJ_OK) {
+        if (ret.r) {
+            (void)nj_call(vm, ret.r, RS, "closeRecordStore", "()V", NULL, NULL);
+        }
+        g_fail++;
+        fprintf(stderr, "FAIL %s: authmode 2 was accepted\n", __FILE__);
+    } else {
+        const char *d = nj_exception_describe(vm);
+        OK_MSG(d != NULL && strstr(d, "IllegalArgumentException") != NULL,
+               "authmode 2 throws IllegalArgumentException");
+        nj_clear_exception(vm);
+    }
+}
+
+/*
  * A native reads the caller's operand stack when it reads an argument it does
  * not have.  ByteArrayOutputStream() takes no arguments, so its `args`
  * window points at the word ABOVE the frame - and in `f(x) + new BAOS()`,
@@ -5957,6 +6045,7 @@ int main(void)
     test_random(vm);
     test_static_field_init(vm);
     test_rms_overloads(vm);
+    test_rms_name_validation(vm);
     test_rms_listing(&port, 0);
     test_rms_listing(&port, 1);
     test_constructor_arg_window(vm);

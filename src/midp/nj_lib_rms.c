@@ -1239,7 +1239,9 @@ static nj_ref rs_open_common_body(nj_vm *vm, nj_ref name, int create_if_missing)
     char path[320];
     int exists;
 
-    if (!name) {
+    if (nj_string_len(name) < 1u || nj_string_len(name) > 32u) {
+        (void)nj_throw(vm, "java/lang/IllegalArgumentException",
+                       "invalid record store name");
         return NULL;
     }
     if (nj_string_to_utf8(name, nbuf, (int)sizeof(nbuf)) <= 0) {
@@ -1363,15 +1365,19 @@ NJFN(rs_open_auth)
      * AUTHMODE_PRIVATE both mean "this one process" here; `writable` decides
      * whether an existing store may be written, which is enforced per record
      * write by the store itself. */
-    nj_status st = NJ_CALL(rs_open, vm, th, args, ret);
+    nj_s4 mode = NJ_ARG_INT(args, 2);
+    nj_status st;
+
+    if (mode != 0 && mode != 1) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid authmode");
+    }
+    st = NJ_CALL(rs_open, vm, th, args, ret);
 
     if (st == NJ_OK && ret->r) {
         /* Remember which authmode the store was opened with, so getMode() can
          * answer it.  Only the two documented constants are meaningful here. */
-        nj_s4 mode = NJ_ARG_INT(args, 2);
-        if (mode == 0 || mode == 1) {
-            rs_seti(vm, ret->r, "rsMode", mode);
-        }
+        rs_seti(vm, ret->r, "rsMode", mode);
     }
     return st;
 }
