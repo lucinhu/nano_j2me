@@ -2361,6 +2361,26 @@ int main(void)
         OK(st == NJ_OK && ret.i == 30, "parsed SVG viewport height 30");
     }
 
+    /* Root viewport dimensions accept CSS units. */
+    {
+        static const char *unit_root =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90px\" "
+            "height=\"180px\" viewBox=\"0 0 90 180\"><rect width=\"10\" "
+            "height=\"10\"/></svg>";
+        img = new_svg_image(vm, unit_root);
+        OK(img != NULL, "root with px width/height parses");
+        if (img) {
+            ret.i = 0;
+            st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                         "getViewportWidth", "()I", NULL, &ret);
+            OK(st == NJ_OK && ret.i == 90, "px root width sets viewport width");
+            ret.i = 0;
+            st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                         "getViewportHeight", "()I", NULL, &ret);
+            OK(st == NJ_OK && ret.i == 180, "px root height sets viewport height");
+        }
+    }
+
     /* Bad XML must surface as IOException. */
     img = new_svg_image(vm, "<svg><broken");
     OK(img == NULL && has_exc(vm, "java/io/IOException"),

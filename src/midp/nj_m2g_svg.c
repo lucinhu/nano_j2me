@@ -573,14 +573,13 @@ static float xsvg_len(const m2g_node *n, const char *name, float ref,
                       float def)
 {
     const char *s = m2g_node_attr((m2g_node *)n, name);
-    const char *p = s;
     float v = 0.0f;
+    int r;
     if (!s || !*s) return def;
-    if (!parse_f_advance(&p, &v, 0) || !isfinite(v) || v < 0.0f)
+    r = m2g_parse_length(s, &v);
+    if (r < 0 || !isfinite(v) || v < 0.0f)
         return def;
-    while (xspace(*p)) p++;
-    if (*p == '%') return ref * v / 100.0f;
-    return v;
+    return r == 0 ? ref * v / 100.0f : v;
 }
 
 static int xnode_display_none(const m2g_node *n)
@@ -2257,10 +2256,16 @@ m2g_doc *m2g_doc_parse(nj_vm *vm, const unsigned char *data, size_t len,
     /* root viewport */
     wv = m2g_node_attr(root_el, "width");
     hv = m2g_node_attr(root_el, "height");
-    if (wv && (!m2g_parse_float(wv, &w) || !isfinite(w) || !(w > 0.0f)))
-        w = 100.0f;
-    if (hv && (!m2g_parse_float(hv, &h) || !isfinite(h) || !(h > 0.0f)))
-        h = 100.0f;
+    if (wv) {
+        int wr = m2g_parse_length(wv, &w);
+        if (wr < 0 || !isfinite(w) || !(w > 0.0f)) w = 100.0f;
+        else if (wr == 0) w = 100.0f * w / 100.0f;
+    }
+    if (hv) {
+        int hr = m2g_parse_length(hv, &h);
+        if (hr < 0 || !isfinite(h) || !(h > 0.0f)) h = 100.0f;
+        else if (hr == 0) h = 100.0f * h / 100.0f;
+    }
     if (w > 1000000.0f) w = 1000000.0f;
     if (h > 1000000.0f) h = 1000000.0f;
     d->width = (int)(w + 0.5f);
