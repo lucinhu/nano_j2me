@@ -901,18 +901,129 @@ static int m2g_hsub_hit(const m2g_hpt *pts, int n, int closed,
     return 0;
 }
 
+static int m2g_hpath_fill_hit(nj_vm *vm, const m2g_path *p, float x,
+                              float y, int evenodd)
+{
+    int cap = p->count * 20 + 8;
+    int maxsub = p->count + 1;
+    m2g_hpt *pts = (m2g_hpt *)nj_host_alloc(vm,
+                        (nj_size)((size_t)cap * sizeof(*pts)));
+    int *starts = (int *)nj_host_alloc(vm,
+                        (nj_size)((size_t)maxsub * sizeof(int)));
+    int *lens = (int *)nj_host_alloc(vm,
+                        (nj_size)((size_t)maxsub * sizeof(int)));
+    int alln = 0, nsp = 0, subn = 0, start = 0;
+    int i;
+    float cx = 0.0f, cy = 0.0f, sx = 0.0f, sy = 0.0f;
+    int result = 0;
+    if (!pts || !starts || !lens) goto done;
+    for (i = 0; i < p->count; i++) {
+        const m2g_path_cmd *c = &p->cmd[i];
+        int k;
+        if (c->cmd == 'M') {
+            if (subn >= 2 && nsp < maxsub) {
+                starts[nsp] = start; lens[nsp] = subn; nsp++;
+            }
+            subn = 0;
+            cx = sx = c->p[0]; cy = sy = c->p[1];
+            start = alln;
+            if (alln < cap) {
+                pts[alln].x = cx; pts[alln].y = cy; alln++; subn++;
+            }
+        } else if (c->cmd == 'L') {
+            cx = c->p[0]; cy = c->p[1];
+            if (alln < cap) {
+                pts[alln].x = cx; pts[alln].y = cy; alln++; subn++;
+            }
+        } else if (c->cmd == 'Q' && c->nparam >= 4) {
+            float ox = cx, oy = cy;
+            for (k = 1; k <= 12; k++) {
+                float t = (float)k / 12.0f, mt = 1.0f - t;
+                float px = mt * mt * ox + 2.0f * mt * t * c->p[0] +
+                           t * t * c->p[2];
+                float py = mt * mt * oy + 2.0f * mt * t * c->p[1] +
+                           t * t * c->p[3];
+                if (alln < cap) {
+                    pts[alln].x = px; pts[alln].y = py; alln++; subn++;
+                }
+            }
+            cx = c->p[2]; cy = c->p[3];
+        } else if (c->cmd == 'C' && c->nparam >= 6) {
+            float ox = cx, oy = cy;
+            for (k = 1; k <= 16; k++) {
+                float t = (float)k / 16.0f, mt = 1.0f - t;
+                float px = mt * mt * mt * ox + 3.0f * mt * mt * t * c->p[0] +
+                           3.0f * mt * t * t * c->p[2] + t * t * t * c->p[4];
+                float py = mt * mt * mt * oy + 3.0f * mt * mt * t * c->p[1] +
+                           3.0f * mt * t * t * c->p[3] + t * t * t * c->p[5];
+                if (alln < cap) {
+                    pts[alln].x = px; pts[alln].y = py; alln++; subn++;
+                }
+            }
+            cx = c->p[4]; cy = c->p[5];
+        } else if (c->cmd == 'Z') {
+            if (subn >= 2 && nsp < maxsub) {
+                starts[nsp] = start; lens[nsp] = subn; nsp++;
+            }
+            subn = 0;
+            cx = sx; cy = sy;
+        }
+    }
+    if (subn >= 2 && nsp < maxsub) {
+        starts[nsp] = start; lens[nsp] = subn; nsp++;
+    }
+    {
+        int s, winding = 0, crossings = 0;
+        for (s = 0; s < nsp; s++) {
+            int m = lens[s], k;
+            const m2g_hpt *sub = pts + starts[s];
+            for (k = 0; k < m; k++) {
+                int j = (k + 1) % m;
+                float x1 = sub[k].x, y1 = sub[k].y;
+                float x2 = sub[j].x, y2 = sub[j].y;
+                float xi;
+                if ((y1 > y) == (y2 > y)) continue;
+                xi = x1 + (y - y1) * (x2 - x1) / (y2 - y1);
+                if (xi > x) {
+                    crossings++;
+                    winding += (y2 > y1) ? 1 : -1;
+                }
+            }
+        }
+        result = evenodd ? (crossings & 1) : (winding != 0);
+    }
+done:
+    if (pts) nj_host_free(vm, pts);
+    if (starts) nj_host_free(vm, starts);
+    if (lens) nj_host_free(vm, lens);
+    return result;
+}
+
 static int m2g_hpath_test(nj_vm *vm, m2g_node *n, float x, float y,
                           int fill, int stroke, float sw)
 {
     const char *d = m2g_node_attr(n, "d");
     m2g_path *p;
     m2g_hpt *pts = NULL;
-    int cap, np = 0, hit = 0, i;
+    int cap, np = 0, hit = 0, i, fillhit = 0;
     float cx = 0.0f, cy = 0.0f, sx = 0.0f, sy = 0.0f;
     if (!d) return 0;
     p = m2g_path_new_from_d(vm, d);
     if (!p) return 0;
     if (p->bad || p->count <= 0) goto path_done;
+    if (fill) {
+        char fr[32];
+        int evenodd = 0, nsub = 0;
+        if (m2g_hget(n, "fill-rule", fr, (int)sizeof(fr)) &&
+            m2g_ceq(fr, "evenodd"))
+            evenodd = 1;
+        for (i = 0; i < p->count; i++)
+            if (p->cmd[i].cmd == 'M') nsub++;
+        if (evenodd || nsub > 1) {
+            fillhit = m2g_hpath_fill_hit(vm, p, x, y, evenodd);
+            fill = 0;
+        }
+    }
     cap = p->count * 20 + 8;
     pts = (m2g_hpt *)nj_host_alloc(vm, (nj_size)((size_t)cap * sizeof(*pts)));
     if (!pts) goto path_done;
@@ -968,7 +1079,7 @@ path_done:
         if (p->cmd) nj_host_free(vm, p->cmd);
         nj_host_free(vm, p);
     }
-    return hit;
+    return hit || fillhit;
 }
 
 static int m2g_hinv(const m2g_matrix *m, float x, float y,

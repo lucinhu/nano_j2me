@@ -36,6 +36,10 @@ typedef struct m2g_style {
     int display_none;
     int invisible;
     float font_size;
+    int fill_evenodd;
+    int font_bold;
+    int font_italic;
+    int text_anchor;
 } m2g_style;
 
 typedef struct m2g_pbuf {
@@ -43,6 +47,12 @@ typedef struct m2g_pbuf {
     int n;
     int cap;
 } m2g_pbuf;
+
+typedef struct m2g_subpath {
+    int start;
+    int len;
+    unsigned char closed;
+} m2g_subpath;
 
 static int xeq(const char *a, const char *b)
 {
@@ -183,6 +193,10 @@ static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out
         if (f > 1.0f) f = 1.0f;
         out->fill_op = f;
     }
+    if (style_prop(n, "fill-rule", v, sizeof(v))) {
+        if (xeq(v, "evenodd")) out->fill_evenodd = 1;
+        else if (xeq(v, "nonzero")) out->fill_evenodd = 0;
+    }
     if (style_prop(n, "stroke", v, sizeof(v))) {
         int r, g, b;
         if (xeq(v, "inherit")) {
@@ -207,6 +221,17 @@ static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out
     }
     if (style_prop(n, "font-size", v, sizeof(v)) && m2g_parse_float(v, &f)) {
         if (f > 0.0f) out->font_size = f;
+    }
+    if (style_prop(n, "font-weight", v, sizeof(v))) {
+        out->font_bold = xeq(v, "bold") || xeq(v, "bolder");
+    }
+    if (style_prop(n, "font-style", v, sizeof(v))) {
+        out->font_italic = xeq(v, "italic") || xeq(v, "oblique");
+    }
+    if (style_prop(n, "text-anchor", v, sizeof(v))) {
+        if (xeq(v, "middle")) out->text_anchor = 1;
+        else if (xeq(v, "end")) out->text_anchor = 2;
+        else if (xeq(v, "start")) out->text_anchor = 0;
     }
 }
 
@@ -380,7 +405,6 @@ static int pbuf_point(nj_vm *vm, m2g_pbuf *b, const m2g_matrix *m,
 static int flush_subpath(nj_vm *vm, nj_ref g, m2g_pbuf *sp, int closed,
                          const m2g_style *st, float global_alpha)
 {
-    int i;
     int ok = 1;
 
     if (sp->n >= 3 && st->fill_on) {
@@ -394,6 +418,7 @@ static int flush_subpath(nj_vm *vm, nj_ref g, m2g_pbuf *sp, int closed,
         }
     }
     if (ok && sp->n >= 2 && st->stroke_on && st->stroke_w > 0.0f) {
+        int i;
         int a = style_alpha_byte(st, global_alpha, st->stroke_op);
         if (a > 0) {
             nj_u4 argb = ((nj_u4)a << 24) |
@@ -422,12 +447,214 @@ static int flush_subpath(nj_vm *vm, nj_ref g, m2g_pbuf *sp, int closed,
     return ok;
 }
 
+static int stroke_points(nj_vm *vm, nj_ref g, const float *xy, int n,
+                         int closed, const m2g_style *st, float global_alpha)
+{
+    int i;
+    int ok = 1;
+    if (n < 2 || !st->stroke_on || st->stroke_w <= 0.0f) return 1;
+    {
+        int a = style_alpha_byte(st, global_alpha, st->stroke_op);
+        if (a <= 0) return 1;
+        {
+            nj_u4 argb = ((nj_u4)a << 24) |
+                         ((nj_u4)st->sr << 16) |
+                         ((nj_u4)st->sg << 8) |
+                         (nj_u4)st->sb;
+            if (!g_set_color_alpha(vm, g, st->sr, st->sg, st->sb, a)) return 0;
+            for (i = 1; i < n && ok; i++) {
+                ok = stroke_segment(vm, g, xy[(i - 1) * 2],
+                                    xy[(i - 1) * 2 + 1],
+                                    xy[i * 2], xy[i * 2 + 1],
+                                    st->stroke_w, argb);
+            }
+            if (ok && closed && n > 2) {
+                ok = stroke_segment(vm, g, xy[(n - 1) * 2],
+                                    xy[(n - 1) * 2 + 1],
+                                    xy[0], xy[1], st->stroke_w, argb);
+            }
+        }
+    }
+    return ok;
+}
+
+static int g_get_int_prop(nj_vm *vm, nj_ref g, const char *name, int *out)
+{
+    nj_value r;
+    nj_status st;
+    memset(&r, 0, sizeof(r));
+    st = nj_call(vm, g, M2G_GCLASS, name, "()I", NULL, &r);
+    if (st != NJ_OK || nj_has_exception(vm)) return 0;
+    *out = r.i;
+    return 1;
+}
+
+static int g_clip_box(nj_vm *vm, nj_ref g,
+                      int *x, int *y, int *w, int *h)
+{
+    if (!g_get_int_prop(vm, g, "getClipX", x)) return 0;
+    if (!g_get_int_prop(vm, g, "getClipY", y)) return 0;
+    if (!g_get_int_prop(vm, g, "getClipWidth", w)) return 0;
+    if (!g_get_int_prop(vm, g, "getClipHeight", h)) return 0;
+    return 1;
+}
+
+static int scanline_fill(nj_vm *vm, nj_ref g, const float *xy,
+                         const m2g_subpath *subs, int nsub, int evenodd,
+                         nj_u4 argb, int total)
+{
+    int cx, cy, cw, ch;
+    float minx, miny, maxx, maxy;
+    int bx0, by0, bx1, by1, bw, bh, row;
+    int maxc;
+    float *xs = NULL;
+    int *dirs = NULL;
+    nj_ref arr = 0;
+    nj_u4 mark = 0;
+    nj_u4 *rowbuf;
+    int i, s, ok = 1;
+
+    if (nsub <= 0 || total < 3) return 1;
+    if (!g_clip_box(vm, g, &cx, &cy, &cw, &ch)) return 0;
+    if (cw <= 0 || ch <= 0) return 1;
+    minx = maxx = xy[0];
+    miny = maxy = xy[1];
+    for (i = 1; i < total; i++) {
+        float x = xy[i * 2], y = xy[i * 2 + 1];
+        if (x < minx) minx = x;
+        if (x > maxx) maxx = x;
+        if (y < miny) miny = y;
+        if (y > maxy) maxy = y;
+    }
+    if (!isfinite(minx) || !isfinite(miny) ||
+        !isfinite(maxx) || !isfinite(maxy)) return 1;
+    if (maxx < (float)cx || maxy < (float)cy ||
+        minx > (float)(cx + cw) || miny > (float)(cy + ch)) return 1;
+    if (minx < (float)cx) minx = (float)cx;
+    if (miny < (float)cy) miny = (float)cy;
+    if (maxx > (float)(cx + cw)) maxx = (float)(cx + cw);
+    if (maxy > (float)(cy + ch)) maxy = (float)(cy + ch);
+    bx0 = (int)floorf(minx);
+    by0 = (int)floorf(miny);
+    bx1 = (int)ceilf(maxx);
+    by1 = (int)ceilf(maxy);
+    if (bx0 < cx) bx0 = cx;
+    if (by0 < cy) by0 = cy;
+    if (bx1 > cx + cw) bx1 = cx + cw;
+    if (by1 > cy + ch) by1 = cy + ch;
+    bw = bx1 - bx0;
+    bh = by1 - by0;
+    if (bw <= 0 || bh <= 0) return 1;
+    maxc = total;
+    xs = (float *)nj_host_alloc(vm, (nj_size)((size_t)maxc * sizeof(float)));
+    dirs = (int *)nj_host_alloc(vm, (nj_size)((size_t)maxc * sizeof(int)));
+    if (!xs || !dirs) {
+        if (xs) nj_host_free(vm, xs);
+        if (dirs) nj_host_free(vm, dirs);
+        return 0;
+    }
+    mark = nj_root_mark(vm);
+    arr = nj_int_array_new(vm, (nj_u4)bw);
+    if (!arr) {
+        nj_root_release(vm, mark);
+        nj_host_free(vm, xs);
+        nj_host_free(vm, dirs);
+        return 0;
+    }
+    arr = nj_root(vm, arr);
+    rowbuf = (nj_u4 *)nj_array_data(arr);
+    for (row = 0; row < bh && ok; row++) {
+        float yc = (float)(by0 + row) + 0.5f;
+        int nc = 0, k;
+        memset(rowbuf, 0, (size_t)bw * sizeof(nj_u4));
+        for (s = 0; s < nsub; s++) {
+            int n = subs[s].len;
+            const float *p = xy + subs[s].start * 2;
+            if (n < 2) continue;
+            for (i = 0; i < n; i++) {
+                int j = (i + 1) % n;
+                float x1 = p[i * 2], y1 = p[i * 2 + 1];
+                float x2 = p[j * 2], y2 = p[j * 2 + 1];
+                if ((y1 > yc) != (y2 > yc)) {
+                    float x = x1 + (yc - y1) * (x2 - x1) / (y2 - y1);
+                    int q;
+                    for (q = nc; q > 0 && xs[q - 1] > x; q--) {
+                        xs[q] = xs[q - 1];
+                        dirs[q] = dirs[q - 1];
+                    }
+                    xs[q] = x;
+                    dirs[q] = (y2 > y1) ? 1 : -1;
+                    if (nc < maxc) nc++;
+                }
+            }
+        }
+        {
+            int winding = 0, inside = 0;
+            for (k = 0; k < nc; k++) {
+                int ix0, ix1, xx;
+                if (evenodd) {
+                    inside = !inside;
+                } else {
+                    winding += dirs[k];
+                    inside = winding != 0;
+                }
+                if (!inside || k + 1 >= nc) continue;
+                ix0 = (int)ceilf(xs[k] - 0.5f);
+                ix1 = (int)ceilf(xs[k + 1] - 0.5f);
+                if (ix0 < bx0) ix0 = bx0;
+                if (ix1 > bx1) ix1 = bx1;
+                for (xx = ix0; xx < ix1; xx++) {
+                    rowbuf[xx - bx0] = argb;
+                }
+            }
+        }
+        {
+            nj_value av[8];
+            nj_status status;
+            av[0].r = arr;
+            av[1].i = 0;
+            av[2].i = bw;
+            av[3].i = bx0;
+            av[4].i = by0 + row;
+            av[5].i = bw;
+            av[6].i = 1;
+            av[7].i = 1;
+            status = nj_call(vm, g, M2G_GCLASS, "drawRGB",
+                             "([IIIIIIIZ)V", av, NULL);
+            if (status != NJ_OK || nj_has_exception(vm)) ok = 0;
+        }
+    }
+    nj_root_release(vm, mark);
+    nj_host_free(vm, xs);
+    nj_host_free(vm, dirs);
+    return ok;
+}
+
+static int append_subpath(float *all, int *alln, int cap, m2g_pbuf *sp,
+                          m2g_subpath *subs, int *nsub, int maxsub, int closed)
+{
+    if (sp->n <= 0) return 1;
+    if (*nsub >= maxsub || *alln + sp->n > cap) return 0;
+    memcpy(&all[*alln * 2], sp->xy, (size_t)sp->n * 2u * sizeof(float));
+    subs[*nsub].start = *alln;
+    subs[*nsub].len = sp->n;
+    subs[*nsub].closed = (unsigned char)(closed ? 1 : 0);
+    *alln += sp->n;
+    (*nsub)++;
+    return 1;
+}
+
 static int draw_path(nj_vm *vm, nj_ref g, const m2g_path *p,
                      const m2g_matrix *m, const m2g_style *st,
                      float global_alpha)
 {
     m2g_pbuf sp;
     m2g_style scaled;
+    m2g_style draw_style;
+    const m2g_style *dst;
+    m2g_subpath *subs = NULL;
+    float *all = NULL;
+    int alln = 0, nsub = 0, maxsub = 0, usescan = 0;
     int i;
     float cx = 0.0f, cy = 0.0f, sx = 0.0f, sy = 0.0f;
     int have = 0;
@@ -441,13 +668,47 @@ static int draw_path(nj_vm *vm, nj_ref g, const m2g_path *p,
         float s = sqrtf(det < 0.0f ? -det : det);
         if (isfinite(s) && s > 0.0f) scaled.stroke_w = st->stroke_w * s;
     }
+    dst = &scaled;
+    if (st->fill_on) {
+        int multi = 0;
+        for (i = 0; i < p->count; i++) {
+            if (p->cmd[i].cmd == 'M' || p->cmd[i].cmd == 'm') {
+                multi++;
+                if (multi > 1) break;
+            }
+        }
+        if (multi > 1 || (multi == 1 && st->fill_evenodd)) {
+            int maxpts = p->count * 20 + 16;
+            maxsub = p->count + 1;
+            all = (float *)nj_host_alloc(vm,
+                (nj_size)((size_t)maxpts * 2u * sizeof(float)));
+            subs = (m2g_subpath *)nj_host_alloc(vm,
+                (nj_size)((size_t)maxsub * sizeof(m2g_subpath)));
+            if (all && subs) {
+                usescan = 1;
+                draw_style = scaled;
+                draw_style.fill_on = 0;
+                draw_style.stroke_on = 0;
+                dst = &draw_style;
+            } else {
+                if (all) { nj_host_free(vm, all); all = NULL; }
+                if (subs) { nj_host_free(vm, subs); subs = NULL; }
+            }
+        }
+    }
     st = &scaled;
     for (i = 0; i < p->count; i++) {
         const m2g_path_cmd *c = &p->cmd[i];
         switch (c->cmd) {
         case 'M':
             if (sp.n > 0) {
-                if (!flush_subpath(vm, g, &sp, 0, st, global_alpha)) {
+                if (usescan &&
+                    !append_subpath(all, &alln, p->count * 20 + 16, &sp,
+                                    subs, &nsub, maxsub, 0)) {
+                    ok = 0;
+                    break;
+                }
+                if (!flush_subpath(vm, g, &sp, 0, dst, global_alpha)) {
                     ok = 0;
                     break;
                 }
@@ -504,7 +765,13 @@ static int draw_path(nj_vm *vm, nj_ref g, const m2g_path *p,
         case 'Z':
             if (!have) break;
             if (sp.n > 0) {
-                if (!flush_subpath(vm, g, &sp, 1, st, global_alpha)) ok = 0;
+                if (usescan &&
+                    !append_subpath(all, &alln, p->count * 20 + 16, &sp,
+                                    subs, &nsub, maxsub, 1)) {
+                    ok = 0;
+                    break;
+                }
+                if (!flush_subpath(vm, g, &sp, 1, dst, global_alpha)) ok = 0;
             }
             cx = sx; cy = sy;
             break;
@@ -514,9 +781,36 @@ static int draw_path(nj_vm *vm, nj_ref g, const m2g_path *p,
         if (!ok) break;
     }
     if (ok && sp.n > 0) {
-        if (!flush_subpath(vm, g, &sp, 0, st, global_alpha)) ok = 0;
+        if (usescan &&
+            !append_subpath(all, &alln, p->count * 20 + 16, &sp,
+                            subs, &nsub, maxsub, 0)) {
+            ok = 0;
+        }
+        if (ok && !flush_subpath(vm, g, &sp, 0, dst, global_alpha)) ok = 0;
+    }
+    if (usescan && ok && nsub > 0) {
+        int a = style_alpha_byte(st, global_alpha, st->fill_op);
+        if (a > 0) {
+            nj_u4 argb = ((nj_u4)a << 24) |
+                         ((nj_u4)st->fr << 16) |
+                         ((nj_u4)st->fg << 8) |
+                         (nj_u4)st->fb;
+            if (!scanline_fill(vm, g, all, subs, nsub, st->fill_evenodd,
+                               argb, alln)) {
+                ok = 0;
+            }
+        }
+        for (i = 0; i < nsub && ok; i++) {
+            if (!stroke_points(vm, g, all + subs[i].start * 2,
+                               subs[i].len, subs[i].closed, st,
+                               global_alpha)) {
+                ok = 0;
+            }
+        }
     }
     if (sp.xy) nj_host_free(vm, sp.xy);
+    if (all) nj_host_free(vm, all);
+    if (subs) nj_host_free(vm, subs);
     return ok;
 }
 
@@ -875,23 +1169,54 @@ static int draw_text_shape(nj_vm *vm, nj_ref g, const m2g_node *n,
                            const m2g_matrix *m, const m2g_style *st, float alpha)
 {
     const char *txt = n->text;
-    float x, y, ox, oy;
+    float x, y, ox, oy, width = 0.0f, scale;
     int a;
-    nj_ref js;
+    nj_ref js, font = 0;
     nj_u4 mark;
-    nj_value args[3];
+    nj_value args[3], rv;
     nj_status status;
     if (!txt || !*txt || !st->fill_on || st->invisible) return 1;
     a = style_alpha_byte(st, alpha, st->fill_op);
     if (a <= 0) return 1;
     x = attr_float(n, "x", 0.0f);
     y = attr_float(n, "y", 0.0f);
-    m2g_mat_apply(m, x, y, &ox, &oy);
     if (!g_set_color_alpha(vm, g, st->fr, st->fg, st->fb, a)) return 0;
     js = nj_string_new(vm, txt);
     if (!js) return 0;
     mark = nj_root_mark(vm);
     js = nj_root(vm, js);
+    {
+        int size = st->font_size > 15.0f ? 16 :
+                   (st->font_size > 10.0f ? 0 : 8);
+        int style = (st->font_bold ? 1 : 0) | (st->font_italic ? 2 : 0);
+        nj_value fa[3];
+        memset(&rv, 0, sizeof(rv));
+        fa[0].i = 0; fa[1].i = style; fa[2].i = size;
+        if (nj_call_static(vm, "javax/microedition/lcdui/Font", "getFont",
+                           "(III)Ljavax/microedition/lcdui/Font;",
+                           fa, &rv) == NJ_OK && rv.r &&
+            !nj_has_exception(vm)) {
+            font = nj_root(vm, rv.r);
+            args[0].r = font;
+            if (nj_call(vm, g, M2G_GCLASS, "setFont",
+                        "(Ljavax/microedition/lcdui/Font;)V", args, NULL) == NJ_OK &&
+                !nj_has_exception(vm)) {
+                memset(&rv, 0, sizeof(rv));
+                args[0].r = js;
+                if (nj_call(vm, font, "javax/microedition/lcdui/Font",
+                            "stringWidth", "(Ljava/lang/String;)I",
+                            args, &rv) == NJ_OK && !nj_has_exception(vm)) {
+                    width = (float)rv.i;
+                }
+            }
+        }
+    }
+    scale = sqrtf(m->a * m->a + m->b * m->b);
+    if (font && width > 0.0f && scale > 1.0e-6f) {
+        if (st->text_anchor == 1) x -= width / (2.0f * scale);
+        else if (st->text_anchor == 2) x -= width / scale;
+    }
+    m2g_mat_apply(m, x, y, &ox, &oy);
     args[0].r = js;
     args[1].i = coord_int(ox);
     args[2].i = coord_int(oy);

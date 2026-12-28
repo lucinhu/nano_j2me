@@ -1174,6 +1174,8 @@ static void test_m2g_resources_events(nj_vm *vm)
         "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"100\" height=\"30\">"
         "<rect id=\"hit\" x=\"1\" y=\"2\" width=\"10\" height=\"12\" fill=\"red\"/>"
         "<use id=\"u\" xlink:href=\"#hit\" x=\"50\"/>"
+        "<path id=\"ring\" d=\"M72 2H96V28H72Z M78 8H90V22H78Z\" "
+        "fill=\"#00ff00\" fill-rule=\"evenodd\"/>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
     nj_class *hc;
@@ -1435,12 +1437,94 @@ static void test_m2g_resources_events(nj_vm *vm)
                            "use is not hit at the target's original position");
                     }
                 }
+                {
+                    nj_ref ring = doc_by_id(vm, doc, "ring");
+                    OK(ring != NULL, "evenodd ring path found");
+                    if (ring) {
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        st = call_val(vm, ring,
+                                      "org/w3c/dom/events/EventTarget",
+                                      "addEventListener",
+                                      "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                      a, NULL);
+                        OK(st == NJ_OK, "ring click listener added");
+                        g_event_calls = 0;
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].i = 74;
+                        a[2].i = 15;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 1,
+                           "evenodd path filled between outer and inner rings");
+                        g_event_calls = 0;
+                        a[1].i = 84;
+                        a[2].i = 15;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 0,
+                           "evenodd hole is not hit");
+                        g_event_calls = 0;
+                        a[1].i = 84;
+                        a[2].i = 5;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 1,
+                           "evenodd outer band above hole is hit");
+                    }
+                }
             }
         }
     }
     nj_root_release(vm, mark);
     (void)listener;
     (void)rv;
+}
+
+/* The caller must hold a root mark until it has finished reading the
+ * returned LCDUI image; this helper leaves its object references rooted. */
+static int render_small_svg(nj_vm *vm, const char *xml, int size,
+                            nj_ref *out_img, nj_ref *out_lc)
+{
+    nj_ref img, lc, gfx, sg;
+    nj_value a[3], ret;
+    img = new_svg_image(vm, xml);
+    if (!img) return 0;
+    img = nj_root(vm, img);
+    memset(&ret, 0, sizeof(ret));
+    a[0].i = size; a[1].i = size;
+    if (nj_call_static(vm, "javax/microedition/lcdui/Image", "createImage",
+                       "(II)Ljavax/microedition/lcdui/Image;", a, &ret) != NJ_OK ||
+        !ret.r)
+        return 0;
+    lc = nj_root(vm, ret.r);
+    memset(&ret, 0, sizeof(ret));
+    if (nj_call(vm, lc, "javax/microedition/lcdui/Image", "getGraphics",
+                "()" D_GRFX, NULL, &ret) != NJ_OK || !ret.r)
+        return 0;
+    gfx = nj_root(vm, ret.r);
+    memset(&ret, 0, sizeof(ret));
+    if (nj_call_static(vm, "javax/microedition/m2g/ScalableGraphics",
+                       "createInstance",
+                       "()Ljavax/microedition/m2g/ScalableGraphics;",
+                       NULL, &ret) != NJ_OK || !ret.r)
+        return 0;
+    sg = nj_root(vm, ret.r);
+    a[0].r = gfx; a[1].i = 0;
+    if (nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics", "bindTarget",
+                "(Ljava/lang/Object;)V", a, NULL) != NJ_OK)
+        return 0;
+    a[0].i = 0; a[1].i = 0; a[2].r = img;
+    if (nj_call(vm, sg, "javax/microedition/m2g/ScalableGraphics", "render",
+                "(IILjavax/microedition/m2g/ScalableImage;)V", a, NULL) != NJ_OK)
+        return 0;
+    *out_img = img;
+    *out_lc = lc;
+    return 1;
 }
 
 static void test_m2g_image_render(nj_vm *vm)
@@ -1569,6 +1653,84 @@ static void test_m2g_image_render(nj_vm *vm)
                 }
             }
         }
+    }
+
+    /* Compound paths must honor fill-rule: the small square is a hole with
+     * evenodd but is filled with the default nonzero rule. */
+    {
+        static const char *path_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+            "<path fill=\"#00ff00\" fill-rule=\"evenodd\" "
+            "d=\"M2 2 H18 V18 H2 Z M6 6 H14 V14 H6 Z\"/></svg>";
+        static const char *path_nz_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+            "<path fill=\"#00ff00\" "
+            "d=\"M2 2 H18 V18 H2 Z M6 6 H14 V14 H6 Z\"/></svg>";
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref simg = NULL, slc = NULL;
+        if (render_small_svg(vm, path_xml, 20, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            OK(p != NULL, "evenodd path pixels readable");
+            if (p) {
+                nj_u4 bgp = p[0];
+                nj_u4 ring = p[10 * 20 + 4];
+                OK(((ring >> 8) & 0xffu) > 0x80u &&
+                   ((ring >> 16) & 0xffu) < 0x80u,
+                   "evenodd outer ring is filled green");
+                OK(p[10 * 20 + 10] == bgp,
+                   "evenodd inner square is a hole");
+            }
+        }
+        nj_root_release(vm, m);
+        m = nj_root_mark(vm);
+        if (render_small_svg(vm, path_nz_xml, 20, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            OK(p != NULL, "nonzero path pixels readable");
+            if (p) {
+                nj_u4 center = p[10 * 20 + 10];
+                OK(((center >> 8) & 0xffu) > 0x80u &&
+                   ((center >> 16) & 0xffu) < 0x80u,
+                   "nonzero inner square stays filled");
+            }
+        }
+        nj_root_release(vm, m);
+    }
+
+    /* font-size must select a larger LCDUI font and produce more ink. */
+    {
+        static const char *small_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
+            "<text x=\"4\" y=\"20\" fill=\"#000000\">MMMM</text></svg>";
+        static const char *large_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
+            "<text x=\"4\" y=\"20\" fill=\"#000000\" font-size=\"24\">MMMM</text>"
+            "</svg>";
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref simg = NULL, slc = NULL;
+        int ink_small = -1, ink_large = -1;
+        if (render_small_svg(vm, small_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                int i, n = 40 * 40;
+                ink_small = 0;
+                for (i = 0; i < n; i++)
+                    if (p[i] != p[0]) ink_small++;
+            }
+        }
+        nj_root_release(vm, m);
+        m = nj_root_mark(vm);
+        if (render_small_svg(vm, large_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                int i, n = 40 * 40;
+                ink_large = 0;
+                for (i = 0; i < n; i++)
+                    if (p[i] != p[0]) ink_large++;
+            }
+        }
+        nj_root_release(vm, m);
+        OK(ink_small > 0, "text renders visible glyphs");
+        OK(ink_large > ink_small, "font-size=24 increases rendered ink");
     }
 }
 
