@@ -665,6 +665,8 @@ static void xnode_matrix(m2g_node *n, m2g_matrix *m)
     if (tr && *tr && m2g_mat_parse(tr, &t)) m2g_mat_mul(m, &t);
 }
 
+static float xnode_coord(m2g_node *n, const char *name, float ref, float def);
+
 static int xnode_in_tree(const m2g_doc *d, const m2g_node *n)
 {
     const m2g_node *p;
@@ -698,11 +700,8 @@ int m2g_node_screen_ctm(const m2g_doc *d, const m2g_node *n,
             const char *vbs = m2g_node_attr(c, "viewBox");
             float nw = xsvg_len(c, "width", vw, vw);
             float nh = xsvg_len(c, "height", vh, vh);
-            float xx = 0.0f, yy = 0.0f;
-            const char *xs = m2g_node_attr(c, "x");
-            const char *ys = m2g_node_attr(c, "y");
-            if (xs) (void)m2g_parse_float(xs, &xx);
-            if (ys) (void)m2g_parse_float(ys, &yy);
+            float xx = xnode_coord(c, "x", vw, 0.0f);
+            float yy = xnode_coord(c, "y", vh, 0.0f);
             m2g_mat_translate(&m, xx, yy);
             if (!vbs) vbs = m2g_node_attr(c, "viewbox");
             if (vbs) {

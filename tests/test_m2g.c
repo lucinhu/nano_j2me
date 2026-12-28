@@ -937,6 +937,13 @@ static void test_m2g_geometry(nj_vm *vm)
         "viewBox=\"0 0 25 25\">"
         "<rect id=\"r2\" x=\"1\" y=\"2\" width=\"4\" height=\"6\"/>"
         "</svg></svg>";
+    const char *nested_units =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\" "
+        "viewBox=\"0 0 200 200\">"
+        "<svg id=\"su\" x=\"10%\" y=\"50px\" width=\"50\" height=\"50\" "
+        "viewBox=\"0 0 50 50\">"
+        "<rect id=\"ru\" x=\"1\" y=\"2\" width=\"4\" height=\"6\"/>"
+        "</svg></svg>";
     const char *par =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" "
         "viewBox=\"0 0 50 50\" preserveAspectRatio=\"xMaxYMax meet\">"
@@ -1052,6 +1059,22 @@ static void test_m2g_geometry(nj_vm *vm)
         rect_is(vm, geom_rect(vm, g, "org/w3c/dom/svg/SVGLocatableElement",
                               "getBBox"), 1, 2, 4, 6,
                 "nested svg getBBox is in its user space");
+    }
+
+    img = new_svg_image(vm, nested_units);
+    OK(img != NULL, "nested unit-length svg fixture parses");
+    if (img) {
+        doc = get_doc(vm, img);
+        r = doc_by_id(vm, doc, "ru");
+        g = doc_by_id(vm, doc, "su");
+        OK(r && g, "nested unit-length elements found");
+        mat_is(vm, geom_ctm(vm, g), 1, 0, 0, 1, 20, 50,
+               "nested svg CTM resolves percentage and px x/y");
+        mat_is(vm, geom_ctm(vm, r), 1, 0, 0, 1, 20, 50,
+               "rect inside unit-positioned nested svg CTM");
+        rect_is(vm, geom_rect(vm, r, "org/w3c/dom/svg/SVGLocatableElement",
+                              "getScreenBBox"), 21, 52, 4, 6,
+                "screen bbox inside unit-positioned nested svg");
     }
 
     img = new_svg_image(vm, par);
