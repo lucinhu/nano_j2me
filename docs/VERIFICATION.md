@@ -29,9 +29,33 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 List selection, flags and per-element fonts
+
+- **VERIFIED** `test_lcdui` runs **12,765 assertions in each of three
+  create/run/destroy rounds, 0 failures**. A new List block exercises
+  MULTIPLE independent selection flags, `getSelectedIndex` returning -1 for
+  MULTIPLE, `isSelected`/`setSelectedIndex(index, boolean)` per element,
+  `getSelectedFlags`/`setSelectedFlags` with short/extra arrays, default
+  selection at construction, selection/font shifts across insert/delete,
+  `deleteAll`, `setSelectedIndex` validation for every list type,
+  `setFitPolicy` range validation, and per-element `setFont`/`getFont`
+  including null reset and index validation.
+- Implementation: `List` now stores `lsSelected` (boolean[]), `lsFonts`
+  (Font[]) and keeps `lsIndex` only as the single-choice cursor/cache.
+  Selection and font arrays are allocated/resized with the element list;
+  single-choice types keep exactly one selection, while MULTIPLE uses
+  independent flags. `getFont` returns the per-element font or
+  `Font.getDefaultFont()`. `setFitPolicy` rejects values outside 0..2.
+- Full build (136 targets) succeeds. `ctest --test-dir build` reports
+  **235/238**; the three failures are the pre-existing unprovisioned
+  `check_reference_frame*` tests. The ASan build of `test_lcdui` passes
+  (12,765 assertions, 0 failures), and the 119.jar headless 5-frame smoke
+  run completes (Doom.Doom, 1156 host blocks released).
+- Details: [List selection and fonts](notes/2026-12-29-list-api.md).
+
 ## 2026-12-29 Form item ownership
 
-- **VERIFIED** `test_lcdui` runs **12,483 assertions in each of three
+- **VERIFIED** `test_lcdui` runs **12,765 assertions in each of three
   create/run/destroy rounds, 0 failures**. A new ownership block proves:
   appending, inserting or setting an item already owned by the same or another
   Form throws `IllegalStateException` without changing the destination;

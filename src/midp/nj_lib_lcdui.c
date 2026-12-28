@@ -56,6 +56,7 @@
 #define D_OBJ     "Ljava/lang/Object;"
 #define D_IMAGE   "Ljavax/microedition/lcdui/Image;"
 #define D_FONT    "Ljavax/microedition/lcdui/Font;"
+#define D_FONTARR "[Ljavax/microedition/lcdui/Font;"
 #define D_GFX     "Ljavax/microedition/lcdui/Graphics;"
 #define D_CMD     "Ljavax/microedition/lcdui/Command;"
 #define D_TICKER  "Ljavax/microedition/lcdui/Ticker;"
@@ -1070,6 +1071,8 @@ static const nj_builtin_field list_fields[] = {
     FLD("lsImages",  D_IMGARR, 0),
     FLD("lsCount",   D_INT,    0),
     FLD("lsIndex",   D_INT,    0),
+    FLD("lsSelected", "[Z",    0),
+    FLD("lsFonts",   D_FONTARR, 0),
     FLD("lsFit",     D_INT,    0),
     FLD("lsFont",    D_FONT,   0),
     FLD("lsSelect",  D_CMD,    0),

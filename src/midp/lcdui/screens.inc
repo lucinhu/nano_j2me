@@ -395,6 +395,250 @@ static nj_ref list_wrap(nj_vm *vm, nj_ref s, nj_ref img)
     return item;
 }
 
+/* Replace one of List's per-element arrays with one of exactly n slots. */
+static nj_status list_alloc_array(nj_vm *vm, nj_ref self, const char *name,
+                                  const char *desc, int booleans, nj_s4 n)
+{
+    nj_ref arr = NULL;
+
+    if (n > 0) {
+        if (booleans) {
+            arr = nj_array_new_of(vm, "[Z", (nj_u4)n);
+            if (arr) {
+                memset(arr->u.bytes, 0, (size_t)n);
+            }
+        } else {
+            arr = nj_object_array_new(vm, "javax/microedition/lcdui/Font",
+                                      (nj_u4)n);
+        }
+        if (!arr) {
+            return nj_throw_oom(vm);
+        }
+    }
+    rput(vm, self, NJ_C_LIST, name, desc, arr);
+    return NJ_OK;
+}
+
+/* Grow the selection and font arrays after inserting at index `at`. */
+static nj_status list_state_insert(nj_vm *vm, nj_ref self, nj_s4 at)
+{
+    nj_s4 oldn = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_s4 n = oldn + 1;
+    nj_s4 type = fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+    nj_s4 idx = fget(vm, self, NJ_C_LIST, "lsIndex", D_INT);
+    nj_ref oldsel = rget(vm, self, NJ_C_LIST, "lsSelected", "[Z");
+    nj_ref oldfonts = rget(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR);
+    nj_ref nsel;
+    nj_ref nfonts;
+    nj_s4 i;
+
+    nsel = nj_array_new_of(vm, "[Z", (nj_u4)n);
+    nfonts = nj_object_array_new(vm, "javax/microedition/lcdui/Font",
+                                 (nj_u4)n);
+    if (!nsel || !nfonts) {
+        return nj_throw_oom(vm);
+    }
+    memset(nsel->u.bytes, 0, (size_t)n);
+    if (oldsel) {
+        nj_u4 lim = oldsel->length < (nj_u4)oldn ? oldsel->length
+                                                 : (nj_u4)oldn;
+        for (i = 0; (nj_u4)i < lim; i++) {
+            if (oldsel->u.bytes[i]) {
+                nsel->u.bytes[i < at ? i : (i + 1)] = 1;
+            }
+        }
+    }
+    if (oldfonts) {
+        nj_u4 lim = oldfonts->length < (nj_u4)oldn ? oldfonts->length
+                                                   : (nj_u4)oldn;
+        for (i = 0; (nj_u4)i < lim; i++) {
+            nj_array_set_ref(nfonts, (nj_u4)(i < at ? i : (i + 1)),
+                             nj_array_get_ref(oldfonts, (nj_u4)i));
+        }
+    }
+    if (type == NJ_CHOICE_MULTIPLE) {
+        if (idx < 0) {
+            idx = 0;
+        } else if (at <= idx) {
+            idx++;
+        }
+        if (idx >= n) {
+            idx = n - 1;
+        }
+    } else {
+        if (oldn == 0) {
+            idx = 0;
+        } else if (idx < 0 || idx >= oldn) {
+            idx = 0;
+        } else if (at <= idx) {
+            idx++;
+        }
+        memset(nsel->u.bytes, 0, (size_t)n);
+        nsel->u.bytes[idx] = 1;
+    }
+    rput(vm, self, NJ_C_LIST, "lsSelected", "[Z", nsel);
+    rput(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR, nfonts);
+    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, idx);
+    return NJ_OK;
+}
+
+/* Shrink the selection and font arrays after deleting index `at`. */
+static nj_status list_state_delete(nj_vm *vm, nj_ref self, nj_s4 oldn,
+                                   nj_s4 at)
+{
+    nj_s4 n = oldn - 1;
+    nj_s4 type = fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+    nj_s4 idx = fget(vm, self, NJ_C_LIST, "lsIndex", D_INT);
+    nj_ref oldsel = rget(vm, self, NJ_C_LIST, "lsSelected", "[Z");
+    nj_ref oldfonts = rget(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR);
+    nj_ref nsel = NULL;
+    nj_ref nfonts = NULL;
+    nj_u4 i;
+
+    if (n > 0) {
+        nsel = nj_array_new_of(vm, "[Z", (nj_u4)n);
+        nfonts = nj_object_array_new(vm, "javax/microedition/lcdui/Font",
+                                     (nj_u4)n);
+        if (!nsel || !nfonts) {
+            return nj_throw_oom(vm);
+        }
+        memset(nsel->u.bytes, 0, (size_t)n);
+        if (oldsel) {
+            nj_u4 lim = oldsel->length < (nj_u4)oldn ? oldsel->length
+                                                     : (nj_u4)oldn;
+            for (i = 0; (nj_u4)i < lim; i++) {
+                if ((nj_s4)i == at) {
+                    continue;
+                }
+                if (oldsel->u.bytes[i]) {
+                    nsel->u.bytes[i < (nj_u4)at ? i : (i - 1)] = 1;
+                }
+            }
+        }
+        if (oldfonts) {
+            nj_u4 lim = oldfonts->length < (nj_u4)oldn ? oldfonts->length
+                                                       : (nj_u4)oldn;
+            for (i = 0; (nj_u4)i < lim; i++) {
+                if ((nj_s4)i == at) {
+                    continue;
+                }
+                nj_array_set_ref(nfonts, i < (nj_u4)at ? i : (i - 1),
+                                 nj_array_get_ref(oldfonts, i));
+            }
+        }
+    }
+    if (n <= 0) {
+        idx = -1;
+    } else if (type == NJ_CHOICE_MULTIPLE) {
+        if (idx < 0) {
+            idx = 0;
+        } else if (at < idx) {
+            idx--;
+        } else if (at == idx) {
+            idx = at < n ? at : (n - 1);
+        }
+    } else {
+        if (idx < 0 || idx >= oldn) {
+            idx = 0;
+        } else if (at < idx) {
+            idx--;
+        } else if (at == idx && at >= n) {
+            idx = n - 1;
+        }
+        memset(nsel->u.bytes, 0, (size_t)n);
+        nsel->u.bytes[idx] = 1;
+    }
+    rput(vm, self, NJ_C_LIST, "lsSelected", "[Z", nsel);
+    rput(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR, nfonts);
+    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, idx);
+    return NJ_OK;
+}
+
+/* The flag array of a List that has n elements. */
+static nj_ref list_selected_array(nj_vm *vm, nj_ref self, nj_s4 n)
+{
+    nj_ref a = rget(vm, self, NJ_C_LIST, "lsSelected", "[Z");
+
+    if (n <= 0) {
+        return NULL;
+    }
+    if (!a || a->length < (nj_u4)n) {
+        if (list_alloc_array(vm, self, "lsSelected", "[Z", 1, n) != NJ_OK) {
+            return NULL;
+        }
+        a = rget(vm, self, NJ_C_LIST, "lsSelected", "[Z");
+    }
+    return a;
+}
+
+/* The per-element font array of a List (slots may be null). */
+static nj_ref list_fonts_array(nj_vm *vm, nj_ref self, nj_s4 n)
+{
+    nj_ref old = rget(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR);
+    nj_ref a;
+    nj_u4 i, lim;
+
+    if (n <= 0 || (old && old->length >= (nj_u4)n)) {
+        return old;
+    }
+    a = nj_object_array_new(vm, "javax/microedition/lcdui/Font", (nj_u4)n);
+    if (!a) {
+        return NULL;
+    }
+    if (old) {
+        lim = old->length < (nj_u4)n ? old->length : (nj_u4)n;
+        for (i = 0u; i < lim; i++) {
+            nj_array_set_ref(a, i, nj_array_get_ref(old, i));
+        }
+    }
+    rput(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR, a);
+    return a;
+}
+
+/* Apply one List selection change, validating the index for every type. */
+static nj_status list_select_one(nj_vm *vm, nj_ref self, nj_s4 at, int on)
+{
+    nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_s4 type = fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+    nj_ref sel;
+    nj_s4 i;
+
+    if (at < 0 || at >= n) {
+        return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
+    }
+    if (type == NJ_CHOICE_MULTIPLE) {
+        sel = list_selected_array(vm, self, n);
+        if (!sel) {
+            return NJ_ERR;
+        }
+        sel->u.bytes[at] = on ? 1u : 0u;
+        if (on) {
+            fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, at);
+        } else if (fget(vm, self, NJ_C_LIST, "lsIndex", D_INT) == at) {
+            nj_s4 first = -1;
+            for (i = 0; i < n; i++) {
+                if (sel->u.bytes[i]) {
+                    first = i;
+                    break;
+                }
+            }
+            fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, first);
+        }
+        return NJ_OK;
+    }
+    if (!on) {
+        return NJ_OK;
+    }
+    sel = list_selected_array(vm, self, n);
+    if (!sel) {
+        return NJ_ERR;
+    }
+    memset(sel->u.bytes, 0, (size_t)n);
+    sel->u.bytes[at] = 1u;
+    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, at);
+    return NJ_OK;
+}
+
 NJFN(list_init)
 {
     nj_ref self = NJ_THIS(args);
@@ -416,7 +660,9 @@ NJFN(list_init)
     rput(vm, self, NJ_C_LIST, "lsStrings", D_STRARR, NULL);
     rput(vm, self, NJ_C_LIST, "lsImages", D_IMGARR, NULL);
     fput(vm, self, NJ_C_LIST, "lsCount", D_INT, 0);
-    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, 0);
+    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, -1);
+    rput(vm, self, NJ_C_LIST, "lsSelected", "[Z", NULL);
+    rput(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR, NULL);
     fput(vm, self, NJ_C_LIST, "lsFit", D_INT, 0);
     rput(vm, self, NJ_C_LIST, "lsFont", D_FONT, NULL);
     if (type == NJ_CHOICE_IMPLICIT) {
@@ -432,6 +678,7 @@ NJFN(list_init_arrays)
     nj_ref strs = NJ_ARG_REF(args, 2);
     nj_ref imgs = NJ_ARG_REF(args, 3);
     nj_u4 i;
+    int type;
 
     if (list_init(vm, th, args, ret) != NJ_OK) {
         return NJ_ERR;
@@ -460,10 +707,23 @@ NJFN(list_init_arrays)
             return NJ_ERR;
         }
     }
+    type = (int)fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+    fput(vm, self, NJ_C_LIST, "lsCount", D_INT, (nj_s4)strs->length);
+    if (list_alloc_array(vm, self, "lsSelected", "[Z", 1,
+                         (nj_s4)strs->length) != NJ_OK ||
+        list_alloc_array(vm, self, "lsFonts", D_FONTARR, 0,
+                         (nj_s4)strs->length) != NJ_OK) {
+        return NJ_ERR;
+    }
+    if (strs->length > 0u && type != NJ_CHOICE_MULTIPLE) {
+        nj_ref sel = rget(vm, self, NJ_C_LIST, "lsSelected", "[Z");
+        sel->u.bytes[0] = 1;
+        fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, 0);
+    } else {
+        fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, -1);
+    }
     rput(vm, self, NJ_C_LIST, "lsStrings", D_STRARR, strs);
     rput(vm, self, NJ_C_LIST, "lsImages", D_IMGARR, imgs);
-    fput(vm, self, NJ_C_LIST, "lsCount", D_INT, (nj_s4)strs->length);
-    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, 0);
     return NJ_OK;
 }
 
@@ -478,6 +738,7 @@ static nj_status list_add(nj_vm *vm, nj_ref self, nj_ref s, nj_ref img,
                           nj_s4 at)
 {
     nj_ref item;
+    nj_status st;
 
     if (!s) {
         return nj_throw(vm, "java/lang/NullPointerException", "text is null");
@@ -486,7 +747,16 @@ static nj_status list_add(nj_vm *vm, nj_ref self, nj_ref s, nj_ref img,
     if (!item) {
         return vm->exception ? NJ_ERR : nj_throw_oom(vm);
     }
-    return form_add_item(vm, self, item, at);
+    st = form_add_item(vm, self, item, at);
+    if (st != NJ_OK) {
+        return st;
+    }
+    st = list_state_insert(vm, self, at);
+    if (st != NJ_OK) {
+        return st;
+    }
+    list_sync(vm, self);
+    return NJ_OK;
 }
 
 /* List.append(String) returns the index of the new element (MIDP 2.0). */
@@ -498,7 +768,6 @@ NJFN(list_append_str)
     if (st != NJ_OK) {
         return st;
     }
-    list_sync(vm, self);
     ret->i = fget(vm, self, NJ_C_LIST, "lsCount", D_INT) - 1;
     return NJ_OK;
 }
@@ -512,7 +781,6 @@ NJFN(list_append_img)
     if (st != NJ_OK) {
         return st;
     }
-    list_sync(vm, self);
     ret->i = fget(vm, self, NJ_C_LIST, "lsCount", D_INT) - 1;
     return NJ_OK;
 }
@@ -525,7 +793,6 @@ NJFN(list_insert_str)
     if (st != NJ_OK) {
         return st;
     }
-    list_sync(vm, self);
     return NJ_OK;
 }
 
@@ -537,7 +804,6 @@ NJFN(list_insert_img)
     if (st != NJ_OK) {
         return st;
     }
-    list_sync(vm, self);
     return NJ_OK;
 }
 
@@ -580,11 +846,17 @@ static void list_sync(nj_vm *vm, nj_ref self)
 
 NJFN(list_delete)
 {
+    nj_ref self = NJ_THIS(args);
+    nj_s4 at = NJ_ARG_INT(args, 0);
+    nj_s4 oldn = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
     nj_status st = form_delete(vm, th, args, ret);
     if (st != NJ_OK) {
         return st;
     }
-    list_sync(vm, NJ_THIS(args));
+    if (list_state_delete(vm, self, oldn, at) != NJ_OK) {
+        return NJ_ERR;
+    }
+    list_sync(vm, self);
     return NJ_OK;
 }
 
@@ -595,7 +867,9 @@ NJFN(list_deleteAll)
         return st;
     }
     list_sync(vm, NJ_THIS(args));
-    fput(vm, NJ_THIS(args), NJ_C_LIST, "lsIndex", D_INT, 0);
+    rput(vm, NJ_THIS(args), NJ_C_LIST, "lsSelected", "[Z", NULL);
+    rput(vm, NJ_THIS(args), NJ_C_LIST, "lsFonts", D_FONTARR, NULL);
+    fput(vm, NJ_THIS(args), NJ_C_LIST, "lsIndex", D_INT, -1);
     return NJ_OK;
 }
 
@@ -685,21 +959,22 @@ NJFN(list_setImage)
 
 NJFN(list_getSelectedIndex)
 {
-    ret->i = fget(vm, NJ_THIS(args), NJ_C_LIST, "lsIndex", D_INT);
+    nj_ref self = NJ_THIS(args);
+    nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_s4 idx = fget(vm, self, NJ_C_LIST, "lsIndex", D_INT);
+    nj_s4 type = fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+
+    if (type == NJ_CHOICE_MULTIPLE || n <= 0 || idx < 0 || idx >= n) {
+        ret->i = -1;
+    } else {
+        ret->i = idx;
+    }
     return NJ_OK;
 }
 
 NJFN(list_setSelectedIndex)
 {
-    nj_ref self = NJ_THIS(args);
-    nj_s4 at = NJ_ARG_INT(args, 0);
-    nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
-
-    if (at < 0 || at >= n) {
-        return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
-    }
-    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, at);
-    return NJ_OK;
+    return list_select_one(vm, NJ_THIS(args), NJ_ARG_INT(args, 0), 1);
 }
 
 NJFN(list_isSelected)
@@ -707,52 +982,76 @@ NJFN(list_isSelected)
     nj_ref self = NJ_THIS(args);
     nj_s4 at = NJ_ARG_INT(args, 0);
     nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_s4 type = fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+    nj_ref sel;
 
     if (at < 0 || at >= n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
-    /* List items carry no per-element flag of their own; the cursor is the
-     * selection (MIDP keeps this consistent for all three list types). */
-    ret->i = (at == fget(vm, self, NJ_C_LIST, "lsIndex", D_INT)) ? 1 : 0;
+    if (type == NJ_CHOICE_MULTIPLE) {
+        sel = rget(vm, self, NJ_C_LIST, "lsSelected", "[Z");
+        ret->i = (sel && (nj_u4)at < sel->length &&
+                 sel->u.bytes[at]) ? 1 : 0;
+    } else {
+        ret->i = (at == fget(vm, self, NJ_C_LIST, "lsIndex", D_INT)) ? 1 : 0;
+    }
     return NJ_OK;
 }
 
-/* List.setSelectedFlags(boolean[]) is void in MIDP; a List has one cursor. */
 NJFN(list_setSelectedFlags)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref flags = NJ_ARG_REF(args, 0);
     nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_s4 type = fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+    nj_ref sel;
     nj_s4 i;
+    nj_s4 first = -1;
 
     if (!flags) {
         return nj_throw(vm, "java/lang/NullPointerException", "flags is null");
     }
-    for (i = 0; i < n && (nj_u4)i < flags->length; i++) {
-        if (flags->u.bytes[i]) {
-            fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, i);
-            return NJ_OK;
+    if (flags->length < (nj_u4)n) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException", NULL);
+    }
+    sel = list_selected_array(vm, self, n);
+    if (n > 0 && !sel) {
+        return NJ_ERR;
+    }
+    if (n <= 0) {
+        fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, -1);
+        return NJ_OK;
+    }
+    if (type == NJ_CHOICE_MULTIPLE) {
+        for (i = 0; i < n; i++) {
+            int on = flags->u.bytes[i] ? 1 : 0;
+            sel->u.bytes[i] = (nj_u1)on;
+            if (on && first < 0) {
+                first = i;
+            }
         }
+        fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, first);
+    } else {
+        for (i = 0; i < n; i++) {
+            if (flags->u.bytes[i]) {
+                first = i;
+                break;
+            }
+        }
+        if (first < 0) {
+            first = 0;
+        }
+        memset(sel->u.bytes, 0, (size_t)n);
+        sel->u.bytes[first] = 1u;
+        fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, first);
     }
     return NJ_OK;
 }
 
-/* setSelectedIndex(int index, boolean selected): a List cursor cannot be
- * deselected, so `false` on the current row is a legal no-op. */
 NJFN(list_setSelectedIndex2)
 {
-    nj_ref self = NJ_THIS(args);
-    nj_s4 at = NJ_ARG_INT(args, 0);
-    nj_s4 on = NJ_ARG_INT(args, 1);
-
-    if (!on) {
-        return NJ_OK;
-    }
-    if (at < 0 || at >= fget(vm, self, NJ_C_LIST, "lsCount", D_INT)) {
-        return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
-    }
-    fput(vm, self, NJ_C_LIST, "lsIndex", D_INT, at);
-    return NJ_OK;
+    return list_select_one(vm, NJ_THIS(args), NJ_ARG_INT(args, 0),
+                           NJ_ARG_INT(args, 1) ? 1 : 0);
 }
 
 /* set(int index, String text, Image image) */
@@ -811,15 +1110,29 @@ NJFN(list_getSelectedFlags)
     nj_ref self = NJ_THIS(args);
     nj_ref flags = NJ_ARG_REF(args, 0);
     nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_s4 type = fget(vm, self, NJ_C_LIST, "lsType", D_INT);
+    nj_s4 idx = fget(vm, self, NJ_C_LIST, "lsIndex", D_INT);
+    nj_ref sel = rget(vm, self, NJ_C_LIST, "lsSelected", "[Z");
     nj_s4 i, count = 0;
 
     if (!flags) {
         return nj_throw(vm, "java/lang/NullPointerException", "flags is null");
     }
-    for (i = 0; i < n && (nj_u4)i < flags->length; i++) {
-        int on = (i == fget(vm, self, NJ_C_LIST, "lsIndex", D_INT)) ? 1 : 0;
+    if (flags->length < (nj_u4)n) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException", NULL);
+    }
+    for (i = 0; i < n; i++) {
+        int on;
+        if (type == NJ_CHOICE_MULTIPLE) {
+            on = (sel && (nj_u4)i < sel->length && sel->u.bytes[i]) ? 1 : 0;
+        } else {
+            on = (i == idx) ? 1 : 0;
+        }
         flags->u.bytes[i] = (nj_u1)on;
         count += on;
+    }
+    for (i = n; (nj_u4)i < flags->length; i++) {
+        flags->u.bytes[i] = 0u;
     }
     ret->i = count;
     return NJ_OK;
@@ -827,8 +1140,12 @@ NJFN(list_getSelectedFlags)
 
 NJFN(list_setFitPolicy)
 {
-    fput(vm, NJ_THIS(args), NJ_C_LIST, "lsFit", D_INT,
-         NJ_ARG_INT(args, 0) ? 1 : 0);
+    nj_s4 fit = NJ_ARG_INT(args, 0);
+
+    if (fit < 0 || fit > 2) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException", NULL);
+    }
+    fput(vm, NJ_THIS(args), NJ_C_LIST, "lsFit", D_INT, fit);
     return NJ_OK;
 }
 
@@ -844,14 +1161,16 @@ NJFN(list_setFont)
     nj_s4 at = NJ_ARG_INT(args, 0);
     nj_ref f = NJ_ARG_REF(args, 1);
     nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_ref fonts;
 
-    if (!f) {
-        return nj_throw(vm, "java/lang/NullPointerException", "font is null");
-    }
-    if (at < -1 || at >= n) {
+    if (at < 0 || at >= n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
-    rput(vm, self, NJ_C_LIST, "lsFont", D_FONT, f);
+    fonts = list_fonts_array(vm, self, n);
+    if (!fonts) {
+        return NJ_ERR;
+    }
+    nj_array_set_ref(fonts, (nj_u4)at, f);
     return NJ_OK;
 }
 
@@ -860,11 +1179,26 @@ NJFN(list_getFont)
     nj_ref self = NJ_THIS(args);
     nj_s4 at = NJ_ARG_INT(args, 0);
     nj_s4 n = fget(vm, self, NJ_C_LIST, "lsCount", D_INT);
+    nj_ref fonts;
+    nj_ref f;
 
-    if (at < -1 || at >= n) {
+    if (at < 0 || at >= n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
-    ret->r = rget(vm, self, NJ_C_LIST, "lsFont", D_FONT);
+    fonts = rget(vm, self, NJ_C_LIST, "lsFonts", D_FONTARR);
+    f = (fonts && (nj_u4)at < fonts->length)
+            ? nj_array_get_ref(fonts, (nj_u4)at) : NULL;
+    if (!f) {
+        f = rgets(vm, NJ_C_FONT, "sDefault", D_FONT);
+        if (!f) {
+            f = font_intern(vm, 0, 0, 0);
+            if (!f) {
+                return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+            }
+            rputs(vm, NJ_C_FONT, "sDefault", D_FONT, f);
+        }
+    }
+    ret->r = f;
     return NJ_OK;
 }
 
