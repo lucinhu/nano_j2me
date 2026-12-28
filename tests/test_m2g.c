@@ -20,6 +20,10 @@ static int g_fail;
 static int g_resource_calls;
 static char g_resource_uri[512];
 static int g_event_calls;
+static int g_remove_calls;
+static int g_victim_calls;
+static nj_ref g_remove_target;
+static nj_ref g_remove_victim;
 
 static nj_ref make_elem(nj_vm *vm, nj_ref doc, const char *qname);
 static nj_status set_trait_str(nj_vm *vm, nj_ref el, const char *name,
@@ -55,6 +59,30 @@ static nj_status test_handler_event(nj_vm *vm, nj_thread *th,
 {
     (void)vm; (void)th; (void)args; (void)ret;
     g_event_calls++;
+    return NJ_OK;
+}
+
+static nj_status test_remover_event(nj_vm *vm, nj_thread *th,
+                                    nj_value *args, nj_value *ret)
+{
+    nj_value a[3];
+    (void)th; (void)args; (void)ret;
+    g_remove_calls++;
+    if (!g_remove_target || !g_remove_victim) return NJ_OK;
+    a[0].r = nj_string_new(vm, "click");
+    a[1].r = g_remove_victim;
+    a[2].i = 0;
+    return nj_call(vm, g_remove_target, "org/w3c/dom/events/EventTarget",
+                   "removeEventListener",
+                   "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                   a, NULL);
+}
+
+static nj_status test_victim_event(nj_vm *vm, nj_thread *th,
+                                   nj_value *args, nj_value *ret)
+{
+    (void)vm; (void)th; (void)args; (void)ret;
+    g_victim_calls++;
     return NJ_OK;
 }
 
@@ -1521,6 +1549,17 @@ static void test_m2g_resources_events(nj_vm *vm)
         "test/M2GHandler", "java/lang/Object", NJ_ACC_PUBLIC, NULL, 0,
         hm, 3
     };
+    static const nj_builtin_method lm[] = {
+        {"handleEvent", "(Lorg/w3c/dom/events/Event;)V", NJ_ACC_PUBLIC}
+    };
+    static const nj_builtin_class rclass = {
+        "test/M2GRemover", "java/lang/Object", NJ_ACC_PUBLIC, NULL, 0,
+        lm, 1
+    };
+    static const nj_builtin_class vclass = {
+        "test/M2GVictim", "java/lang/Object", NJ_ACC_PUBLIC, NULL, 0,
+        lm, 1
+    };
     static const char *resxml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" "
         "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">"
@@ -1556,8 +1595,8 @@ static void test_m2g_resources_events(nj_vm *vm)
         "stroke=\"red\" stroke-width=\"10%\" pointer-events=\"stroke\"/>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
-    nj_class *hc;
-    nj_ref handler, img, doc, rect, listener;
+    nj_class *hc, *rkc, *vkc;
+    nj_ref handler, img, doc, rect, listener, remover = NULL, victim = NULL;
     nj_value a[4], rv;
     nj_status st;
 
@@ -1570,6 +1609,11 @@ static void test_m2g_resources_events(nj_vm *vm)
     handler = nj_root(vm, nj_object_new(vm, hclass.name));
     OK(handler != NULL, "test handler instance created");
     if (!handler) return;
+    rkc = nj_class_create_builtin(vm, &rclass);
+    vkc = nj_class_create_builtin(vm, &vclass);
+    OK(rkc != NULL && vkc != NULL, "remover/victim classes created");
+    if (rkc) rkc->methods[0].native = test_remover_event;
+    if (vkc) vkc->methods[0].native = test_victim_event;
 
     g_resource_calls = 0;
     g_resource_uri[0] = 0;
@@ -1669,6 +1713,51 @@ static void test_m2g_resources_events(nj_vm *vm)
                           a, NULL);
             OK(st == NJ_OK && g_event_calls == 1,
                "removed listener no longer runs");
+
+            remover = nj_root(vm, nj_object_new(vm, rclass.name));
+            victim = nj_root(vm, nj_object_new(vm, vclass.name));
+            OK(remover != NULL && victim != NULL,
+               "remover and victim listeners created");
+            if (remover && victim) {
+                a[0].r = nj_string_new(vm, "click");
+                a[1].r = remover;
+                a[2].i = 0;
+                st = call_val(vm, rect,
+                              "org/w3c/dom/events/EventTarget",
+                              "addEventListener",
+                              "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                              a, NULL);
+                OK(st == NJ_OK, "remover listener registered");
+                a[1].r = victim;
+                st = call_val(vm, rect,
+                              "org/w3c/dom/events/EventTarget",
+                              "addEventListener",
+                              "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                              a, NULL);
+                OK(st == NJ_OK, "victim listener registered");
+                g_remove_target = rect;
+                g_remove_victim = victim;
+                g_remove_calls = 0;
+                g_victim_calls = 0;
+                a[1].i = 5;
+                a[2].i = 6;
+                st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                              "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                              a, NULL);
+                OK(st == NJ_OK && g_remove_calls == 1,
+                   "earlier listener ran before listener removal");
+                OK(g_victim_calls == 0,
+                   "listener removed during dispatch is not invoked");
+                g_remove_target = NULL;
+                g_remove_victim = NULL;
+                a[0].r = nj_string_new(vm, "click");
+                a[1].r = remover;
+                a[2].i = 0;
+                call_val(vm, rect, "org/w3c/dom/events/EventTarget",
+                         "removeEventListener",
+                         "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                         a, NULL);
+            }
 
             /* Focus events and error codes. */
             {
@@ -3154,9 +3243,13 @@ static void test_m2g_anim_timing_lists(nj_vm *vm)
         "<animate attributeName=\"fill\" begin=\"0s\" dur=\"10s\" "
         "end=\"5s;1s\" fill=\"remove\" from=\"#ff0000\" to=\"#00ff00\"/>"
         "</rect>"
+        "<rect id=\"d\" x=\"7\" y=\"0\" width=\"1\" height=\"1\">"
+        "<animate attributeName=\"x\" from=\"0\" to=\"10\" dur=\"10s\" "
+        "begin=\"3s\" end=\"1s\" fill=\"freeze\"/>"
+        "</rect>"
         "</svg>";
     nj_ref img = new_svg_image(vm, xml);
-    nj_ref doc, root, a, b, c;
+    nj_ref doc, root, a, b, c, d;
     nj_value t[1];
     int r, g, bl;
 
@@ -3167,8 +3260,9 @@ static void test_m2g_anim_timing_lists(nj_vm *vm)
     a = doc_by_id(vm, doc, "a");
     b = doc_by_id(vm, doc, "b");
     c = doc_by_id(vm, doc, "c");
-    OK(root && a && b && c, "timing-list elements found");
-    if (!root || !a || !b || !c) return;
+    d = doc_by_id(vm, doc, "d");
+    OK(root && a && b && c && d, "timing-list elements found");
+    if (!root || !a || !b || !c || !d) return;
 
     t[0].f = 0.5f;
     call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
@@ -3213,6 +3307,14 @@ static void test_m2g_anim_timing_lists(nj_vm *vm)
     OK(anim_rgb(vm, b, "fill", &r, &g, &bl) &&
        !(r == 0 && g == 0 && bl == 255),
        "second begin in the reordered list starts at 2s");
+    OK(anim_f(vm, d, "x") > 6.99f && anim_f(vm, d, "x") < 7.01f,
+       "end before begin leaves the animation inactive");
+
+    t[0].f = 4.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", t, NULL);
+    OK(anim_f(vm, d, "x") > 6.99f && anim_f(vm, d, "x") < 7.01f,
+       "end before begin stays inactive past its begin");
 }
 
 

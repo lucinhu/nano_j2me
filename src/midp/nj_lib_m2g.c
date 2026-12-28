@@ -701,6 +701,26 @@ static int m2g_fire_listeners(nj_vm *vm, nj_ref self, nj_ref event,
         nj_value a[1];
         nj_status st;
         if (!ll || !nj_string_equals_utf8(lt, type_c)) continue;
+        /* A listener removed by an earlier listener in this dispatch is
+         * no longer registered and must not be invoked for the current
+         * event. */
+        {
+            nj_field *na = m2g_ofld(vm, self, "listeners", D_OBJARR);
+            nj_field *nc = m2g_ofld(vm, self, "listenerCount", "I");
+            nj_ref cur = na ? nj_rget(vm, self, na) : NULL;
+            nj_s4 n = nc ? nj_iget(vm, self, nc) : 0;
+            nj_s4 j;
+            int alive = 0;
+            for (j = 0; j < n && cur; j++) {
+                nj_ref cl = nj_array_get_ref(cur, (nj_u4)(j * 2 + 1));
+                nj_ref ct = nj_array_get_ref(cur, (nj_u4)(j * 2));
+                if (cl == ll && nj_string_equals_utf8(ct, type_c)) {
+                    alive = 1;
+                    break;
+                }
+            }
+            if (!alive) continue;
+        }
         a[0].r = event;
         st = nj_call(vm, ll, CN_EVENTLISTENER, "handleEvent",
                      "(L" CN_EVENT ";)V", a, NULL);

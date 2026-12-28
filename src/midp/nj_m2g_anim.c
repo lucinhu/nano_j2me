@@ -1014,7 +1014,7 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
 {
     float start, end = 0.0f, elapsed, frac = 0.0f;
     float active_end = 1e30f;
-    int has_start = 0, has_end = 0, ended = 0, i;
+    int has_start = 0, has_end = 0, have_end_event = 0, ended = 0, i;
     char l[256], r[256], out[512];
     int active = 1;
     float local_t = 0.0f;
@@ -1030,11 +1030,18 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
         }
     }
     if (!has_start) return;
-    if (a->has_end && a->end_time >= start) { end = a->end_time; has_end = 1; }
+    if (a->has_end) {
+        have_end_event = 1;
+        if (a->end_time >= start) { end = a->end_time; has_end = 1; }
+    }
     for (i = 0; i < a->nmanual_end; i++) {
         float te = a->manual_ends[i];
+        have_end_event = 1;
         if (te >= start && (!has_end || te < end)) { end = te; has_end = 1; }
     }
+    /* SMIL's getFirstInterval fails when every end precedes the begin;
+     * such an animation has no interval and must not affect the target. */
+    if (have_end_event && !has_end) return;
     elapsed = now - start;
     if (a->kind == M2G_ANIM_SET) {
         float set_end = 1e30f;
