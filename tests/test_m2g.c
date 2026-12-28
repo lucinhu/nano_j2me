@@ -3678,6 +3678,132 @@ static void test_m2g_url_trait_resolve(nj_vm *vm, nj_port *port)
     nj_root_release(vm, mark);
 }
 
+static void test_m2g_connector_streams(nj_vm *vm, nj_port *port)
+{
+    static const unsigned char inbytes[8] = {
+        0x41, 0x42, 0x43, 0x44, 0x12, 0x34, 0x56, 0x78
+    };
+    const char *inpath = "/tmp/nj2me_conn_in.txt";
+    const char *outpath = "/tmp/nj2me_conn_out.txt";
+    const char *old_fs = port ? port->fs_dir : NULL;
+    nj_u4 mark;
+    nj_value a[2], r;
+    nj_ref s;
+    nj_status st;
+    FILE *fp;
+    unsigned char buf[8];
+
+    fp = fopen(inpath, "wb");
+    OK(fp != NULL, "create Connector stream input fixture");
+    if (!fp) return;
+    fwrite(inbytes, 1u, sizeof(inbytes), fp);
+    fclose(fp);
+    remove(outpath);
+    if (port) port->fs_dir = "/";
+
+    mark = nj_root_mark(vm);
+    a[0].r = nj_root(vm, nj_string_new(vm,
+                      "file:///root/tmp/nj2me_conn_in.txt"));
+    s = NULL;
+    st = call_static_ref(vm, "javax/microedition/io/Connector",
+                         "openInputStream",
+                         "(Ljava/lang/String;)Ljava/io/InputStream;",
+                         a, &s);
+    OK(st == NJ_OK && s != NULL,
+       "Connector.openInputStream returns an InputStream");
+    if (s) {
+        r.i = -1;
+        call_val(vm, s, "java/io/InputStream", "read", "()I", NULL, &r);
+        OK(r.i == 0x41, "Connector.openInputStream reads file bytes");
+        call_ref(vm, s, "java/io/InputStream", "close", "()V", NULL, NULL);
+    }
+    nj_root_release(vm, mark);
+    if (s) clear_exc(vm);
+
+    mark = nj_root_mark(vm);
+    a[0].r = nj_root(vm, nj_string_new(vm,
+                      "file:///root/tmp/nj2me_conn_in.txt"));
+    s = NULL;
+    st = call_static_ref(vm, "javax/microedition/io/Connector",
+                         "openDataInputStream",
+                         "(Ljava/lang/String;)Ljava/io/DataInputStream;",
+                         a, &s);
+    OK(st == NJ_OK && s != NULL,
+       "Connector.openDataInputStream returns a DataInputStream");
+    if (s) {
+        r.i = 0;
+        call_val(vm, s, "java/io/DataInputStream", "readInt", "()I",
+                 NULL, &r);
+        OK(r.i == 0x41424344,
+           "Connector.openDataInputStream wraps the connection stream");
+        call_ref(vm, s, "java/io/DataInputStream", "close", "()V",
+                 NULL, NULL);
+    }
+    nj_root_release(vm, mark);
+    clear_exc(vm);
+
+    fp = fopen(outpath, "wb");
+    if (fp) fclose(fp);
+    mark = nj_root_mark(vm);
+    a[0].r = nj_root(vm, nj_string_new(vm,
+                      "file:///root/tmp/nj2me_conn_out.txt"));
+    a[1].i = 0;
+    s = NULL;
+    st = call_static_ref(vm, "javax/microedition/io/Connector",
+                         "openOutputStream",
+                         "(Ljava/lang/String;)Ljava/io/OutputStream;",
+                         a, &s);
+    OK(st == NJ_OK && s != NULL,
+       "Connector.openOutputStream returns an OutputStream");
+    if (s) {
+        a[0].i = 'Z';
+        call_ref(vm, s, "java/io/OutputStream", "write", "(I)V",
+                 a, NULL);
+        call_ref(vm, s, "java/io/OutputStream", "close", "()V",
+                 NULL, NULL);
+    }
+    nj_root_release(vm, mark);
+    clear_exc(vm);
+    fp = fopen(outpath, "rb");
+    OK(fp != NULL && fread(buf, 1u, 1u, fp) == 1u && buf[0] == 'Z',
+       "Connector.openOutputStream writes file bytes");
+    if (fp) fclose(fp);
+    remove(outpath);
+
+    fp = fopen(outpath, "wb");
+    if (fp) fclose(fp);
+    mark = nj_root_mark(vm);
+    a[0].r = nj_root(vm, nj_string_new(vm,
+                      "file:///root/tmp/nj2me_conn_out.txt"));
+    a[1].i = 0;
+    s = NULL;
+    st = call_static_ref(vm, "javax/microedition/io/Connector",
+                         "openDataOutputStream",
+                         "(Ljava/lang/String;)Ljava/io/DataOutputStream;",
+                         a, &s);
+    OK(st == NJ_OK && s != NULL,
+       "Connector.openDataOutputStream returns a DataOutputStream");
+    if (s) {
+        a[0].i = 0x12345678;
+        call_ref(vm, s, "java/io/DataOutputStream", "writeInt", "(I)V",
+                 a, NULL);
+        call_ref(vm, s, "java/io/DataOutputStream", "close", "()V",
+                 NULL, NULL);
+    }
+    nj_root_release(vm, mark);
+    clear_exc(vm);
+    fp = fopen(outpath, "rb");
+    OK(fp != NULL && fread(buf, 1u, 4u, fp) == 4u &&
+       buf[0] == 0x12 && buf[1] == 0x34 &&
+       buf[2] == 0x56 && buf[3] == 0x78,
+       "Connector.openDataOutputStream wraps the output stream");
+    if (fp) fclose(fp);
+
+    if (port) port->fs_dir = old_fs;
+    remove(inpath);
+    remove(outpath);
+}
+
 static void test_m2g_xml_markup(nj_vm *vm)
 {
     static const char *valid =
@@ -4108,6 +4234,7 @@ int main(void)
     test_m2g_inline_style(vm);
     test_m2g_file_loader(vm);
     test_m2g_url_trait_resolve(vm, &port);
+    test_m2g_connector_streams(vm, &port);
     test_m2g_xml_markup(vm);
     test_m2g_dom_validation(vm);
     test_m2g_animator_timer(vm, &port);

@@ -1638,11 +1638,6 @@ static nj_status connector_open_common(nj_vm *vm, nj_ref url, nj_value *ret,
     return nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException", u);
 }
 
-NJFN(connector_open)
-{
-    return connector_open_common(vm, NJ_ARG_REF(args, 0), ret, 0);
-}
-
 NJFN(connector_open_url)
 {
     return connector_open_common(vm, NJ_ARG_REF(args, 0), ret, 1);
@@ -1670,6 +1665,99 @@ NJFN(connector_open_stream)
         if (field) {
             nj_field_write_int(vm, ret->r, field, mode);
         }
+    }
+    return NJ_OK;
+}
+
+/*
+ * The stream-opening entry points of Connector do not return the Connection
+ * itself: they open the connection in the requested direction and return a
+ * stream from that connection.  FileConnection, HttpConnection and
+ * SocketConnection each provide openInputStream()/openOutputStream(); the
+ * "data" forms wrap that stream in a DataInputStream/DataOutputStream.
+ *
+ * Keeping the connection rooted while the stream is obtained is required:
+ * FileConnection checks its READ/WRITE mode in openInputStream(), and a
+ * socket stream stores a reference to its connection.
+ */
+static nj_status connector_open_stream_io(nj_vm *vm, nj_thread *th,
+                                          nj_value *args, nj_value *ret,
+                                          int mode, int output, int as_data)
+{
+    nj_value conn_rv;
+    nj_ref conn;
+    nj_status st;
+    nj_u4 mark;
+    nj_field *mode_field;
+    const char *method = output ? "openOutputStream" : "openInputStream";
+    const char *desc = output
+        ? "()Ljava/io/OutputStream;" : "()Ljava/io/InputStream;";
+    const char *wrapper = output ? "java/io/DataOutputStream"
+                                 : "java/io/DataInputStream";
+    const char *wrap_desc = output ? "(Ljava/io/OutputStream;)V"
+                                   : "(Ljava/io/InputStream;)V";
+
+    (void)th;
+    conn_rv.r = NULL;
+    /* Stream helpers must never open a SensorConnection. */
+    st = connector_open_common(vm, NJ_ARG_REF(args, 0), &conn_rv, 0);
+    if (st != NJ_OK) {
+        return st;
+    }
+    if (!conn_rv.r) {
+        ret->r = NULL;
+        return NJ_OK;
+    }
+    mark = nj_root_mark(vm);
+    conn = nj_root(vm, conn_rv.r);
+    if (!conn) {
+        nj_root_release(vm, mark);
+        return nj_throw_oom(vm);
+    }
+    if (strcmp(nj_ref_class_name(conn),
+               "javax/microedition/io/file/FileConnection") == 0) {
+        /* FileConnection.openInputStream()/openOutputStream() enforce the
+         * requested mode, exactly as Connector.open(name, mode) records it. */
+        mode_field = nj_field_lookup(vm,
+                                     "javax/microedition/io/file/FileConnection",
+                                     "fcMode", "I", 0);
+        if (mode_field) {
+            nj_field_write_int(vm, conn, mode_field, (nj_s4)mode);
+        }
+    }
+    ret->r = NULL;
+    st = nj_call(vm, conn, nj_ref_class_name(conn), method, desc, NULL, ret);
+    nj_root_release(vm, mark);
+    if (st != NJ_OK) {
+        return st;
+    }
+    if (!as_data || !ret->r) {
+        return NJ_OK;
+    }
+    {
+        nj_ref stream = ret->r;
+        nj_ref wrapped;
+        nj_value a[1];
+
+        mark = nj_root_mark(vm);
+        stream = nj_root(vm, stream);
+        if (!stream) {
+            nj_root_release(vm, mark);
+            return NJ_ERR;
+        }
+        wrapped = nj_root(vm, nj_object_new(vm, wrapper));
+        if (!wrapped) {
+            nj_root_release(vm, mark);
+            return NJ_ERR;
+        }
+        a[0].r = stream;
+        st = nj_call_special(vm, wrapped, wrapper, "<init>", wrap_desc,
+                             a, NULL);
+        nj_root_release(vm, mark);
+        if (st != NJ_OK) {
+            return st;
+        }
+        ret->r = wrapped;
     }
     return NJ_OK;
 }
@@ -1783,7 +1871,7 @@ NJFN(connector_open_input)
         ret->r = resource_stream_open(vm, u, 0);
         return ret->r ? NJ_OK : NJ_ERR;
     }
-    return NJ_CALL(connector_open, vm, th, args, ret);
+    return connector_open_stream_io(vm, th, args, ret, 1, 0, 0);
 }
 
 NJFN(connector_open_data_input)
@@ -1800,7 +1888,27 @@ NJFN(connector_open_data_input)
         ret->r = resource_stream_open(vm, u, 1);
         return ret->r ? NJ_OK : NJ_ERR;
     }
-    return NJ_CALL(connector_open, vm, th, args, ret);
+    return connector_open_stream_io(vm, th, args, ret, 1, 0, 1);
+}
+
+NJFN(connector_open_output)
+{
+    nj_ref url = NJ_ARG_REF(args, 0);
+
+    if (!url) {
+        return nj_throw(vm, "java/lang/NullPointerException", NULL);
+    }
+    return connector_open_stream_io(vm, th, args, ret, 2, 1, 0);
+}
+
+NJFN(connector_open_data_output)
+{
+    nj_ref url = NJ_ARG_REF(args, 0);
+
+    if (!url) {
+        return nj_throw(vm, "java/lang/NullPointerException", NULL);
+    }
+    return connector_open_stream_io(vm, th, args, ret, 2, 1, 1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -3374,9 +3482,9 @@ const nj_native_entry nj_lib_io_table[] = {
     { "javax/microedition/io/Connector", "open", "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;", connector_open_stream },
     { "javax/microedition/io/Connector", "open", "(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;", connector_open_stream },
     { "javax/microedition/io/Connector", "openInputStream", "(Ljava/lang/String;)Ljava/io/InputStream;", connector_open_input },
-    { "javax/microedition/io/Connector", "openOutputStream", "(Ljava/lang/String;)Ljava/io/OutputStream;", connector_open },
+    { "javax/microedition/io/Connector", "openOutputStream", "(Ljava/lang/String;)Ljava/io/OutputStream;", connector_open_output },
     { "javax/microedition/io/Connector", "openDataInputStream", "(Ljava/lang/String;)Ljava/io/DataInputStream;", connector_open_data_input },
-    { "javax/microedition/io/Connector", "openDataOutputStream", "(Ljava/lang/String;)Ljava/io/DataOutputStream;", connector_open },
+    { "javax/microedition/io/Connector", "openDataOutputStream", "(Ljava/lang/String;)Ljava/io/DataOutputStream;", connector_open_data_output },
 
     /*
      * PrintStream.  The class row and the eleven natives that write to the
