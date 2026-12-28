@@ -1145,6 +1145,60 @@ static void test_m2g_geometry(nj_vm *vm)
         mat_is(vm, geom_ctm(vm, r), 4, 0, 0, 4, 90, 40,
                "CTM tracks updated viewport dimensions");
     }
+
+    /* Percentage and unit lengths must resolve in getBBox exactly as they do
+     * for rendering and hit testing. */
+    {
+        const char *len_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" "
+            "height=\"100\">"
+            "<rect id=\"pct\" x=\"10%\" y=\"20%\" width=\"25%\" "
+            "height=\"30%\"/>"
+            "<rect id=\"unit\" x=\"10px\" y=\"5mm\" width=\"20px\" "
+            "height=\"10px\"/>"
+            "<circle id=\"circ\" cx=\"50%\" cy=\"25%\" r=\"10%\"/>"
+            "<image id=\"img\" xlink:href=\"data:image/png;base64,AAAA\" "
+            "x=\"5%\" y=\"10px\" width=\"10%\" height=\"20px\"/>"
+            "<use id=\"uref\" xlink:href=\"#unit\" x=\"10px\" "
+            "y=\"20px\"/>"
+            "</svg>";
+        nj_ref limg = new_svg_image(vm, len_xml);
+        OK(limg != NULL, "length bbox fixture parses");
+        if (limg) {
+            nj_ref ldoc = get_doc(vm, limg);
+            nj_ref pct = doc_by_id(vm, ldoc, "pct");
+            nj_ref un = doc_by_id(vm, ldoc, "unit");
+            nj_ref circ = doc_by_id(vm, ldoc, "circ");
+            nj_ref imgn = doc_by_id(vm, ldoc, "img");
+            nj_ref use = doc_by_id(vm, ldoc, "uref");
+            OK(pct && un && circ && imgn && use,
+               "length bbox elements found");
+            rect_is(vm, geom_rect(vm, pct,
+                                  "org/w3c/dom/svg/SVGLocatableElement",
+                                  "getBBox"),
+                    10, 20, 25, 30, "bbox resolves percentage rect lengths");
+            rect_is(vm, geom_rect(vm, un,
+                                  "org/w3c/dom/svg/SVGLocatableElement",
+                                  "getBBox"),
+                    10, 17.7165f, 20, 10,
+                    "bbox resolves absolute unit rect lengths");
+            rect_is(vm, geom_rect(vm, circ,
+                                  "org/w3c/dom/svg/SVGLocatableElement",
+                                  "getBBox"),
+                    40, 15, 20, 20,
+                    "bbox resolves percentage circle center and radius");
+            rect_is(vm, geom_rect(vm, imgn,
+                                  "org/w3c/dom/svg/SVGLocatableElement",
+                                  "getBBox"),
+                    5, 10, 10, 20,
+                    "image getBBox resolves percentage and unit lengths");
+            rect_is(vm, geom_rect(vm, use,
+                                  "org/w3c/dom/svg/SVGLocatableElement",
+                                  "getBBox"),
+                    20, 37.7165f, 20, 10,
+                    "bbox resolves use x/y lengths and units");
+        }
+    }
 }
 
 static void test_m2g_resources_events(nj_vm *vm)

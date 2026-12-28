@@ -752,8 +752,30 @@ static float xnode_f(m2g_node *n, const char *name, float def)
 {
     const char *v = m2g_node_attr(n, name);
     float f = def;
-    if (v) (void)m2g_parse_float(v, &f);
+    if (v) (void)m2g_parse_length(v, &f);
     return f;
+}
+
+static float xnode_coord(m2g_node *n, const char *name, float ref, float def)
+{
+    const char *v = m2g_node_attr(n, name);
+    float f;
+    int r;
+    if (!v) return def;
+    r = m2g_parse_length(v, &f);
+    if (r < 0 || !isfinite(f)) return def;
+    return r == 0 ? ref * f / 100.0f : f;
+}
+
+static float xnode_len(m2g_node *n, const char *name, float ref, float def)
+{
+    const char *v = m2g_node_attr(n, name);
+    float f;
+    int r;
+    if (!v) return def;
+    r = m2g_parse_length(v, &f);
+    if (r < 0 || f < 0.0f || !isfinite(f)) return def;
+    return r == 0 ? ref * f / 100.0f : f;
 }
 
 static void xbb_path(nj_vm *vm, const char *ds, float b[4], int *has)
@@ -802,31 +824,31 @@ static void xbb_node(nj_vm *vm, m2g_node *n, float b[4], int *has,
     if (!n || depth > 64) return;
     name = n->name ? n->name : "";
     if (xseq(name, "rect")) {
-        w = xnode_f(n, "width", 0.0f);
-        h = xnode_f(n, "height", 0.0f);
-        x = xnode_f(n, "x", 0.0f);
-        y = xnode_f(n, "y", 0.0f);
+        w = xnode_len(n, "width", vw, 0.0f);
+        h = xnode_len(n, "height", vh, 0.0f);
+        x = xnode_coord(n, "x", vw, 0.0f);
+        y = xnode_coord(n, "y", vh, 0.0f);
         xbb_point(b, has, x, y);
         xbb_point(b, has, x + w, y + h);
     } else if (xseq(name, "circle")) {
-        r = xnode_f(n, "r", 0.0f);
-        x = xnode_f(n, "cx", 0.0f);
-        y = xnode_f(n, "cy", 0.0f);
+        r = xnode_len(n, "r", vw, 0.0f);
+        x = xnode_coord(n, "cx", vw, 0.0f);
+        y = xnode_coord(n, "cy", vh, 0.0f);
         xbb_point(b, has, x - r, y - r);
         xbb_point(b, has, x + r, y + r);
     } else if (xseq(name, "ellipse")) {
-        float rx = xnode_f(n, "rx", 0.0f);
-        float ry = xnode_f(n, "ry", 0.0f);
-        x = xnode_f(n, "cx", 0.0f);
-        y = xnode_f(n, "cy", 0.0f);
+        float rx = xnode_len(n, "rx", vw, 0.0f);
+        float ry = xnode_len(n, "ry", vh, 0.0f);
+        x = xnode_coord(n, "cx", vw, 0.0f);
+        y = xnode_coord(n, "cy", vh, 0.0f);
         xbb_point(b, has, x - rx, y - ry);
         xbb_point(b, has, x + rx, y + ry);
     } else if (xseq(name, "line")) {
-        x = xnode_f(n, "x1", 0.0f);
-        y = xnode_f(n, "y1", 0.0f);
+        x = xnode_coord(n, "x1", vw, 0.0f);
+        y = xnode_coord(n, "y1", vh, 0.0f);
         xbb_point(b, has, x, y);
-        x = xnode_f(n, "x2", 0.0f);
-        y = xnode_f(n, "y2", 0.0f);
+        x = xnode_coord(n, "x2", vw, 0.0f);
+        y = xnode_coord(n, "y2", vh, 0.0f);
         xbb_point(b, has, x, y);
     } else if (xseq(name, "polyline") || xseq(name, "polygon")) {
         const char *pts = m2g_node_attr(n, "points");
@@ -836,9 +858,18 @@ static void xbb_node(nj_vm *vm, m2g_node *n, float b[4], int *has,
     } else if (xseq(name, "path")) {
         const char *d = m2g_node_attr(n, "d");
         if (d) xbb_path(vm, d, b, has);
+    } else if (xseq(name, "image")) {
+        x = xnode_coord(n, "x", vw, 0.0f);
+        y = xnode_coord(n, "y", vh, 0.0f);
+        w = xnode_len(n, "width", vw, 0.0f);
+        h = xnode_len(n, "height", vh, 0.0f);
+        if (w > 0.0f && h > 0.0f) {
+            xbb_point(b, has, x, y);
+            xbb_point(b, has, x + w, y + h);
+        }
     } else if (xseq(name, "text")) {
-        x = xnode_f(n, "x", 0.0f);
-        y = xnode_f(n, "y", 0.0f);
+        x = xnode_coord(n, "x", vw, 0.0f);
+        y = xnode_coord(n, "y", vh, 0.0f);
         xbb_point(b, has, x, y);
         if (n->text && n->text[0]) {
             const char *q = n->text;
@@ -862,10 +893,8 @@ static void xbb_node(nj_vm *vm, m2g_node *n, float b[4], int *has,
             int uh = 0;
             const char *tr;
             if (t && t != n) {
-                const char *xs = m2g_node_attr(n, "x");
-                const char *ys = m2g_node_attr(n, "y");
-                if (xs) (void)m2g_parse_float(xs, &ux);
-                if (ys) (void)m2g_parse_float(ys, &uy);
+                ux = xnode_coord(n, "x", vw, 0.0f);
+                uy = xnode_coord(n, "y", vh, 0.0f);
                 xbb_node(vm, t, ub, &uh, vw, vh, depth + 1);
                 if (uh) {
                     m2g_matrix um;
@@ -896,13 +925,10 @@ static void xbb_node(nj_vm *vm, m2g_node *n, float b[4], int *has,
             if (m2g_mat_parse(tr, &tm)) m2g_mat_mul(&cm, &tm);
         }
         if (xseq(cn, "svg")) {
-            float xx = 0.0f, yy = 0.0f;
-            const char *xs = m2g_node_attr(c, "x");
-            const char *ys = m2g_node_attr(c, "y");
+            float xx = xnode_coord(c, "x", vw, 0.0f);
+            float yy = xnode_coord(c, "y", vh, 0.0f);
             const char *vbs = m2g_node_attr(c, "viewBox");
             if (!vbs) vbs = m2g_node_attr(c, "viewbox");
-            if (xs) (void)m2g_parse_float(xs, &xx);
-            if (ys) (void)m2g_parse_float(ys, &yy);
             m2g_mat_translate(&cm, xx, yy);
             nvw = xsvg_len(c, "width", vw, vw);
             nvh = xsvg_len(c, "height", vh, vh);
