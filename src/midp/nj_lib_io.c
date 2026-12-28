@@ -1980,7 +1980,9 @@ static const nj_builtin_method rs_methods[] = {
 #define FIS_PATHMAX 1024
 
 static const nj_builtin_field fis_fields[] = {
-    FLD("path", "Ljava/lang/String;", 0), FLD("position", "J", 0)
+    FLD("path", "Ljava/lang/String;", 0),
+    FLD("position", "J", 0),
+    FLD("conn", "Ljavax/microedition/io/file/FileConnection;", 0)
 };
 static const nj_builtin_method fis_methods[] = {
     M("<init>", "(Ljava/lang/String;)V", NJ_ACC_PUBLIC),
@@ -2145,6 +2147,17 @@ NJFN(fis_available)
 
 NJFN(fis_close)
 {
+    nj_field *cf = fld(vm, FIS, "conn",
+                       "Ljavax/microedition/io/file/FileConnection;");
+    nj_ref conn = cf ? nj_field_read_ref(vm, NJ_THIS(args), cf) : NULL;
+    if (conn) {
+        nj_field *open = nj_field_lookup(vm,
+            "javax/microedition/io/file/FileConnection", "fcInOpen", "Z", 0);
+        if (open) {
+            nj_field_write_int(vm, conn, open, 0);
+        }
+        nj_field_write_ref(vm, NJ_THIS(args), cf, NULL);
+    }
     nj_field_write_ref(vm, NJ_THIS(args), fld(vm, FIS, "path", "Ljava/lang/String;"), NULL);
     return NJ_OK;
 }
@@ -2168,7 +2181,8 @@ NJFN(fis_close)
 #define FOS_PATHMAX 1024
 
 static const nj_builtin_field fos_fields[] = {
-    FLD("path", "Ljava/lang/String;", 0)
+    FLD("path", "Ljava/lang/String;", 0),
+    FLD("conn", "Ljavax/microedition/io/file/FileConnection;", 0)
 };
 static const nj_builtin_method fos_methods[] = {
     M("<init>", "(Ljava/lang/String;)V", NJ_ACC_PUBLIC),
@@ -2282,6 +2296,17 @@ NJFN(fos_flush)
 
 NJFN(fos_close)
 {
+    nj_field *cf = fld(vm, FOS, "conn",
+                       "Ljavax/microedition/io/file/FileConnection;");
+    nj_ref conn = cf ? nj_field_read_ref(vm, NJ_THIS(args), cf) : NULL;
+    if (conn) {
+        nj_field *open = nj_field_lookup(vm,
+            "javax/microedition/io/file/FileConnection", "fcOutOpen", "Z", 0);
+        if (open) {
+            nj_field_write_int(vm, conn, open, 0);
+        }
+        nj_field_write_ref(vm, NJ_THIS(args), cf, NULL);
+    }
     nj_field_write_ref(vm, NJ_THIS(args), fld(vm, FOS, "path", "Ljava/lang/String;"), NULL);
     return NJ_OK;
 }

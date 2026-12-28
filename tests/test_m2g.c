@@ -249,6 +249,7 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     const char *spaced = "/tmp/nj2me_fc_policy/a b.txt";
     const char *truncfile = "/tmp/nj2me_fc_policy/trunc.txt";
     const char *old_fs = port ? port->fs_dir : NULL;
+    char longname[136], longpath[192], longfilter[140];
     FILE *f;
     nj_value args[2];
     nj_ref conn = NULL, hconn = NULL;
@@ -264,6 +265,13 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     if (f) { fputs("s", f); fclose(f); }
     f = fopen(truncfile, "wb");
     if (f) { fputs("ABCDEF", f); fclose(f); }
+    memset(longname, 'a', 130);
+    memcpy(longname + 130, ".txt", 5);
+    snprintf(longpath, sizeof(longpath), "/tmp/nj2me_fc_policy/%s", longname);
+    f = fopen(longpath, "wb");
+    if (f) { fputs("l", f); fclose(f); }
+    memset(longfilter, '?', 130);
+    memcpy(longfilter + 130, ".txt", 5);
     if (port) port->fs_dir = "/";
 
     args[0].r = nj_root(vm, nj_string_new(vm, "file:///root/tmp/nj2me_fc_policy"));
@@ -279,6 +287,8 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
            "FC audit: list() excludes a dotfile");
         OK(fc_list_has(vm, conn, "*", 1, ".hidden"),
            "FC audit: list(\"*\", true) includes a dotfile");
+        OK(fc_list_has(vm, conn, longfilter, 0, longname),
+           "FC audit: list() filters names longer than 127 bytes");
         args[0].r = NULL;
         args[1].i = 0;
         st = nj_call(vm, conn, "javax/microedition/io/file/FileConnection",
@@ -287,6 +297,92 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
         OK(st != NJ_OK && has_exc(vm, "java/lang/NullPointerException"),
            "FC audit: list(null, false) raises NullPointerException");
         clear_exc(vm);
+    }
+
+    {
+        nj_ref fconn = NULL, is1 = NULL, is2 = NULL, is3 = NULL, dis1 = NULL;
+        nj_ref os1 = NULL, os2 = NULL, os3 = NULL;
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                            "file:///root/tmp/nj2me_fc_policy/visible.txt"));
+        args[1].i = 3;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &fconn);
+        OK(st == NJ_OK && fconn != NULL,
+           "FC audit: opens file fixture for stream test");
+        if (fconn) {
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openInputStream", "()Ljava/io/InputStream;",
+                          NULL, &is1);
+            OK(st == NJ_OK && is1 != NULL,
+               "FC audit: first openInputStream succeeds");
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openInputStream", "()Ljava/io/InputStream;",
+                          NULL, &is2);
+            OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+               "FC audit: second openInputStream is rejected");
+            clear_exc(vm);
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openDataInputStream", "()Ljava/io/DataInputStream;",
+                          NULL, &dis1);
+            OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+               "FC audit: openDataInputStream counts against the input slot");
+            clear_exc(vm);
+            if (is1) {
+                (void)nj_call(vm, is1, "java/io/InputStream", "close",
+                              "()V", NULL, NULL);
+            }
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openDataInputStream", "()Ljava/io/DataInputStream;",
+                          NULL, &dis1);
+            OK(st == NJ_OK && dis1 != NULL,
+               "FC audit: openDataInputStream succeeds after close");
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openInputStream", "()Ljava/io/InputStream;",
+                          NULL, &is2);
+            OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+               "FC audit: openInputStream is rejected while DataInputStream is open");
+            clear_exc(vm);
+            if (dis1) {
+                (void)nj_call(vm, dis1, "java/io/DataInputStream", "close",
+                              "()V", NULL, NULL);
+            }
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openInputStream", "()Ljava/io/InputStream;",
+                          NULL, &is3);
+            OK(st == NJ_OK && is3 != NULL,
+               "FC audit: openInputStream succeeds after close");
+            if (is3) {
+                (void)nj_call(vm, is3, "java/io/InputStream", "close",
+                              "()V", NULL, NULL);
+            }
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openOutputStream", "()Ljava/io/OutputStream;",
+                          NULL, &os1);
+            OK(st == NJ_OK && os1 != NULL,
+               "FC audit: first openOutputStream succeeds");
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openOutputStream", "()Ljava/io/OutputStream;",
+                          NULL, &os2);
+            OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+               "FC audit: second openOutputStream is rejected");
+            clear_exc(vm);
+            if (os1) {
+                (void)nj_call(vm, os1, "java/io/OutputStream", "close",
+                              "()V", NULL, NULL);
+            }
+            st = call_ref(vm, fconn, "javax/microedition/io/file/FileConnection",
+                          "openOutputStream", "()Ljava/io/OutputStream;",
+                          NULL, &os3);
+            OK(st == NJ_OK && os3 != NULL,
+               "FC audit: openOutputStream succeeds after close");
+            if (os3) {
+                (void)nj_call(vm, os3, "java/io/OutputStream", "close",
+                              "()V", NULL, NULL);
+            }
+            (void)nj_call(vm, fconn, "javax/microedition/io/Connection", "close",
+                          "()V", NULL, NULL);
+        }
     }
 
     args[0].r = nj_root(vm, nj_string_new(vm,

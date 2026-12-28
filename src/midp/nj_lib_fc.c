@@ -79,6 +79,8 @@
 #define F_CLOSED "fcClosed"
 #define F_MODE   "fcMode"     /* Connector.READ=1, WRITE=2, READ_WRITE=3 */
 #define F_ISDIR  "fcIsDir"
+#define F_INOPEN "fcInOpen"
+#define F_OUTOPEN "fcOutOpen"
 
 #define NJ_FC_PATHMAX 1024
 
@@ -117,6 +119,19 @@ static void fset_int(nj_vm *vm, nj_ref o, const char *name, const char *desc,
     nj_field *f = ffld(vm, name, desc);
     if (f) {
         nj_field_write_int(vm, o, f, v);
+    }
+}
+
+/* Remember which FileConnection owns a stream so its close can release the
+ * per-direction "one stream at a time" slot. */
+static void fc_link_stream(nj_vm *vm, nj_ref conn, nj_ref stream,
+                           const char *stream_class, const char *open_field)
+{
+    nj_field *own = nj_field_lookup(vm, stream_class, "conn",
+                                    "Ljavax/microedition/io/file/FileConnection;", 0);
+    if (own) {
+        nj_field_write_ref(vm, stream, own, conn);
+        fset_int(vm, conn, open_field, "Z", 1);
     }
 }
 
@@ -991,6 +1006,10 @@ NJFN(fc_openInputStream)
             return st;
         }
     }
+    if (fget_int(vm, NJ_THIS(args), F_INOPEN, "Z")) {
+        return nj_throw(vm, "java/io/IOException",
+                        "an input stream is already open");
+    }
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0) {
         return nj_throw(vm, "java/io/IOException", "path is not accessible");
@@ -1017,6 +1036,7 @@ NJFN(fc_openInputStream)
         nj_root_release(vm, mark);
         return NJ_ERR;
     }
+    fc_link_stream(vm, NJ_THIS(args), in, "java/io/FileInputStream", F_INOPEN);
     ret->r = in;
     nj_root_release(vm, mark);
     return NJ_OK;
@@ -1043,6 +1063,10 @@ NJFN(fc_openOutputStream)
     if (!(fget_int(vm, NJ_THIS(args), F_MODE, "I") & 2)) {
         return nj_throw(vm, NJ_C_ILLMODE, "connection is read-only");
     }
+    if (fget_int(vm, NJ_THIS(args), F_OUTOPEN, "Z")) {
+        return nj_throw(vm, "java/io/IOException",
+                        "an output stream is already open");
+    }
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0) {
         return nj_throw(vm, "java/io/IOException", "path is not accessible");
@@ -1064,6 +1088,7 @@ NJFN(fc_openOutputStream)
         nj_root_release(vm, mark);
         return NJ_ERR;
     }
+    fc_link_stream(vm, NJ_THIS(args), os, "java/io/FileOutputStream", F_OUTOPEN);
     ret->r = os;
     nj_root_release(vm, mark);
     return NJ_OK;
@@ -1300,7 +1325,7 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
     char host[NJ_FC_PATHMAX];
     nj_ref url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
     const char *pat = NULL;
-    char patbuf[128];
+    char *patbuf = NULL;
     nj_ref vec = NULL;
     int is_dir = 0;
 
@@ -1310,9 +1335,6 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
             return st;
         }
     }
-    if (filter && nj_string_to_utf8(filter, patbuf, (int)sizeof(patbuf)) > 0) {
-        pat = patbuf;
-    }
     if (nj_string_to_utf8(url, path, (int)sizeof(path)) <= 0 ||
         fc_resolve(vm, path, host, sizeof(host)) != 0 ||
         !fc_stat(vm, host, &is_dir, NULL, NULL)) {
@@ -1321,9 +1343,24 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
     if (!is_dir) {
         return nj_throw(vm, "java/io/IOException", "not a directory");
     }
+    if (filter) {
+        nj_u4 chars = nj_string_length(filter);
+        nj_size cap;
+        if (chars > 0x7fffffffu / 3u) {
+            return nj_throw_oom(vm);
+        }
+        cap = (nj_size)chars * 3u + 1u;
+        patbuf = (char *)nj_host_alloc(vm, cap);
+        if (!patbuf) {
+            return nj_throw_oom(vm);
+        }
+        (void)nj_string_to_utf8(filter, patbuf, (int)cap);
+        pat = patbuf;
+    }
 
     vec = nj_object_new(vm, "java/util/Vector");
     if (!vec) {
+        nj_host_free(vm, patbuf);
         return NJ_ERR;
     }
 
@@ -1332,6 +1369,7 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
         char name[256];
         int isd = 0;
         if (vm->port->dir_open(vm->port->ud, host, &h) != 0) {
+            nj_host_free(vm, patbuf);
             return nj_throw(vm, "java/io/IOException",
                             "the port cannot read this directory");
         }
@@ -1372,6 +1410,7 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
         }
         vm->port->dir_close(vm->port->ud, h);
     } else {
+        nj_host_free(vm, patbuf);
         return nj_throw(vm, "java/io/IOException",
                         "this port cannot list directories");
     }
@@ -1381,10 +1420,12 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
         r.r = NULL;
         if (nj_call(vm, vec, "java/util/Vector", "elements",
                     "()Ljava/util/Enumeration;", NULL, &r) != NJ_OK) {
+            nj_host_free(vm, patbuf);
             return NJ_ERR;
         }
         ret->r = r.r;
     }
+    nj_host_free(vm, patbuf);
     return NJ_OK;
 }
 
@@ -1691,7 +1732,9 @@ static const nj_builtin_field fc_fields[] = {
     FLD(F_HOST,   "Ljava/lang/String;", 0),
     FLD(F_CLOSED, "Z", 0),
     FLD(F_MODE,   "I", 0),
-    FLD(F_ISDIR,  "Z", 0)
+    FLD(F_ISDIR,  "Z", 0),
+    FLD(F_INOPEN, "Z", 0),
+    FLD(F_OUTOPEN, "Z", 0)
 };
 
 static const nj_builtin_method fc_methods[] = {
