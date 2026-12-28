@@ -3599,6 +3599,18 @@ static void test_m2g_file_loader(nj_vm *vm)
     OK(first == second, "large SVG file loader does not leak host blocks");
     nj_root_release(vm, mark);
     remove(path);
+
+    mark = nj_root_mark(vm);
+    args[0].r = nj_root(vm, nj_string_new(vm, "ftp://example.invalid/image.svg"));
+    args[1].r = NULL;
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGImage", "createImage",
+                        "(Ljava/lang/String;Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/ScalableImage;",
+                        args, &ret);
+    OK(st != NJ_OK && has_exc(vm, "java/lang/IllegalArgumentException"),
+       "unsupported createImage URL scheme raises IllegalArgumentException");
+    nj_clear_exception(vm);
+    nj_root_release(vm, mark);
 }
 
 static void test_m2g_xml_markup(nj_vm *vm)
@@ -3697,6 +3709,8 @@ static void test_m2g_dom_validation(nj_vm *vm)
         "<rect width=\"1\" height=\"1\"/></svg>",
         "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" "
         "height=\"1\" fill=\"notacolor\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+        "<text font-weight=\"150\">x</text></svg>",
         "<svg xmlns=\"http://www.w3.org/2000/svg\"/><!--",
         "<svg xmlns=\"http://www.w3.org/2000/svg\"/><?pi"
     };

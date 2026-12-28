@@ -468,6 +468,14 @@ static nj_status m2g_read_string_file(nj_vm *vm, nj_ref s,
         nj_root_release(vm, mark);
         return st;
     }
+    {
+        const char *q = path;
+        while (*q && *q != ':' && *q != '/' && *q != '\\') q++;
+        if (*q == ':' && !(q == path + 1 && (q[1] == '\\' || q[1] == '/'))) {
+            return nj_throw(vm, "java/lang/IllegalArgumentException",
+                            "unsupported URL type");
+        }
+    }
 #if NJ_USE_LIBC
     fp = fopen(path, "rb");
     if (!fp) return nj_throw(vm, "java/io/IOException", "cannot open SVG file");

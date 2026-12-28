@@ -2177,7 +2177,8 @@ static int xval_trait_ok(const char *name, const char *v, nj_vm *vm)
         if (xseq(v, "normal") || xseq(v, "bold") || xseq(v, "bolder") ||
             xseq(v, "lighter") || xseq(v, "inherit")) return 1;
         if (!m2g_parse_float(v, &f)) return 0;
-        return f >= 100.0f && f <= 900.0f;
+        return f >= 100.0f && f <= 900.0f &&
+               f == (float)(int)f && ((int)f % 100) == 0;
     }
     if (xseq(name, "fill") || xseq(name, "stroke") ||
         xseq(name, "color") || xseq(name, "stop-color")) {
