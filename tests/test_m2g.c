@@ -2664,6 +2664,83 @@ static void test_m2g_anim_instances(nj_vm *vm)
        "earlier begin instance remains in the begin instance list");
 }
 
+static void test_m2g_anim_timing_lists(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+        "<rect id=\"a\" fill=\"#0000ff\">"
+        "<animate attributeName=\"fill\" begin=\"0s;2s\" dur=\"1s\" "
+        "fill=\"remove\" from=\"#ff0000\" to=\"#00ff00\"/>"
+        "</rect>"
+        "<rect id=\"b\" fill=\"#0000ff\">"
+        "<animate attributeName=\"fill\" begin=\"2s;0s\" dur=\"1s\" "
+        "fill=\"remove\" from=\"#ff0000\" to=\"#00ff00\"/>"
+        "</rect>"
+        "<rect id=\"c\" fill=\"#0000ff\">"
+        "<animate attributeName=\"fill\" begin=\"0s\" dur=\"10s\" "
+        "end=\"5s;1s\" fill=\"remove\" from=\"#ff0000\" to=\"#00ff00\"/>"
+        "</rect>"
+        "</svg>";
+    nj_ref img = new_svg_image(vm, xml);
+    nj_ref doc, root, a, b, c;
+    nj_value t[1];
+    int r, g, bl;
+
+    OK(img != NULL, "timing-list fixture parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    root = get_root(vm, doc);
+    a = doc_by_id(vm, doc, "a");
+    b = doc_by_id(vm, doc, "b");
+    c = doc_by_id(vm, doc, "c");
+    OK(root && a && b && c, "timing-list elements found");
+    if (!root || !a || !b || !c) return;
+
+    t[0].f = 0.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", t, NULL);
+    r = g = bl = -1;
+    OK(anim_rgb(vm, a, "fill", &r, &g, &bl) &&
+       !(r == 0 && g == 0 && bl == 255),
+       "first begin instance is active (0s;2s)");
+    r = g = bl = -1;
+    OK(anim_rgb(vm, b, "fill", &r, &g, &bl) &&
+       !(r == 0 && g == 0 && bl == 255),
+       "earlier extra begin instance is active (2s;0s)");
+    r = g = bl = -1;
+    OK(anim_rgb(vm, c, "fill", &r, &g, &bl) &&
+       !(r == 0 && g == 0 && bl == 255),
+       "animation with an end list is active before its earliest end");
+
+    t[0].f = 1.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", t, NULL);
+    r = g = bl = -1;
+    OK(anim_rgb(vm, a, "fill", &r, &g, &bl) &&
+       r == 0 && g == 0 && bl == 255,
+       "first begin instance with fill=remove expires");
+    r = g = bl = -1;
+    OK(anim_rgb(vm, b, "fill", &r, &g, &bl) &&
+       r == 0 && g == 0 && bl == 255,
+       "earlier extra begin instance expires");
+    r = g = bl = -1;
+    OK(anim_rgb(vm, c, "fill", &r, &g, &bl) &&
+       r == 0 && g == 0 && bl == 255,
+       "earliest end in the end list terminates the animation");
+
+    t[0].f = 2.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", t, NULL);
+    r = g = bl = -1;
+    OK(anim_rgb(vm, a, "fill", &r, &g, &bl) &&
+       !(r == 0 && g == 0 && bl == 255),
+       "later begin instance in the list starts the animation again");
+    r = g = bl = -1;
+    OK(anim_rgb(vm, b, "fill", &r, &g, &bl) &&
+       !(r == 0 && g == 0 && bl == 255),
+       "second begin in the reordered list starts at 2s");
+}
+
 
 static void test_m2g_inline_style(nj_vm *vm)
 {
@@ -3069,6 +3146,7 @@ int main(void)
     test_m2g_animation(vm);
     test_m2g_smil_regressions(vm);
     test_m2g_anim_instances(vm);
+    test_m2g_anim_timing_lists(vm);
     test_m2g_inline_style(vm);
     test_m2g_file_loader(vm);
     test_m2g_animator_timer(vm, &port);

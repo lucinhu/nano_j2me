@@ -9,6 +9,9 @@
 #include "nj_m2g.h"
 #include <math.h>
 
+static int m2g_anim_add_time(nj_vm *vm, float **arr, int *n, int *cap,
+                             float t);
+
 static int a_ws(char c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
@@ -157,6 +160,56 @@ static float time_attr(m2g_node *n, const char *name, int *has, int *indef)
     return 0.0f;
 }
 
+/* Parse a semicolon-separated SMIL timing list.  The first numeric value is
+ * returned through has/first; later values are added to extra.  Event/indefinite
+ * tokens set special (and click for "click"), so an explicit begin list that
+ * contains only unsupported event syntax does not implicitly start at 0. */
+static void parse_time_list(nj_vm *vm, const char *s, int is_begin,
+                            int *has, float *first, int *special, int *click,
+                            float **extra, int *nextra, int *capextra)
+{
+    if (has) *has = 0;
+    if (first) *first = 0.0f;
+    if (special) *special = 0;
+    if (click) *click = 0;
+    while (s && *s) {
+        const char *e = s;
+        const char *ts, *te;
+        char buf[64];
+        size_t n, i;
+        float v;
+        while (*e && *e != ';') e++;
+        ts = s;
+        te = e;
+        while (ts < te && a_ws(*ts)) ts++;
+        while (te > ts && a_ws(te[-1])) te--;
+        n = (size_t)(te - ts);
+        if (n >= sizeof(buf)) n = sizeof(buf) - 1u;
+        for (i = 0; i < n; i++) buf[i] = ts[i];
+        buf[n] = 0;
+        if (n > 0) {
+            if (is_begin && a_eq(buf, "click")) {
+                if (click) *click = 1;
+                if (special) *special = 1;
+            } else if (a_eq(buf, "indefinite")) {
+                if (special) *special = 1;
+            } else if (a_prefix(buf, "accessKey(", 10u)) {
+                if (special) *special = 1;
+            } else if (a_parse_time(buf, &v)) {
+                if (has && !*has) {
+                    *has = 1;
+                    if (first) *first = v;
+                } else if (extra && nextra && capextra) {
+                    (void)m2g_anim_add_time(vm, extra, nextra, capextra, v);
+                }
+            } else if (special) {
+                *special = 1;
+            }
+        }
+        s = *e ? e + 1 : e;
+    }
+}
+
 static char *ndup(nj_vm *vm, m2g_node *n, const char *name)
 {
     const char *s = m2g_node_attr(n, name);
@@ -273,18 +326,14 @@ void m2g_anim_init(nj_vm *vm, m2g_doc *d)
         if (kind >= 0 && n->parent && n->parent != &d->root) {
             const char *an = m2g_node_attr(n, "attributeName");
             if (an && *an) {
-                int hasb = 0, hasd = 0, hase = 0, indef = 0;
+                int hasb = 0, hasd = 0, hase = 0;
+                int bspecial = 0, bclick = 0;
                 const char *fill = m2g_node_attr(n, "fill");
                 const char *rc = m2g_node_attr(n, "repeatCount");
                 const char *cm = m2g_node_attr(n, "calcMode");
-                float tv;
+                float tv, btime = 0.0f, etime = 0.0f;
                 a = (m2g_anim *)nj_host_alloc(vm, (nj_size)sizeof(*a));
                 if (a) {
-                    const char *bs = m2g_node_attr(n, "begin");
-                    if (bs) {
-                        while (a_ws(*bs)) bs++;
-                        if (a_eqn(bs, "click", 5)) a->begin_click = 1;
-                    }
                     a->target = n->parent;
                     a->kind = kind;
                     a->attr = m2g_strdup(vm, an);
@@ -293,17 +342,23 @@ void m2g_anim_init(nj_vm *vm, m2g_doc *d)
                     a->to = ndup(vm, n, "to");
                     a->by = ndup(vm, n, "by");
                     a->repeat = 1.0f;
-                    tv = time_attr(n, "begin", &hasb, &indef);
-                    a->has_begin = hasb;
-                    a->begin = hasb ? tv : 0.0f;
-                    if (indef) { a->has_begin = 1; a->begin = 1e30f; }
+                    parse_time_list(vm, m2g_node_attr(n, "begin"), 1,
+                                    &hasb, &btime, &bspecial, &bclick,
+                                    &a->manual_begins, &a->nmanual_begin,
+                                    &a->capmanual_begin);
+                    a->begin_click = bclick;
+                    a->has_begin = hasb || bspecial;
+                    a->begin = hasb ? btime : 1e30f;
                     tv = time_attr(n, "dur", &hasd, NULL);
                     a->has_dur = hasd;
                     a->dur = hasd ? tv : 0.0f;
                     if (a->dur < 0.0f) a->dur = 0.0f;
-                    tv = time_attr(n, "end", &hase, &indef);
+                    parse_time_list(vm, m2g_node_attr(n, "end"), 0,
+                                    &hase, &etime, NULL, NULL,
+                                    &a->manual_ends, &a->nmanual_end,
+                                    &a->capmanual_end);
                     a->has_end = hase;
-                    a->end_time = hase ? tv : 0.0f;
+                    a->end_time = hase ? etime : 0.0f;
                     if (rc) {
                         while (a_ws(*rc)) rc++;
                         if (a_eqn(rc, "indefinite", 10)) a->repeat = -1.0f;
