@@ -1409,8 +1409,11 @@ static void test_m2g_animation(nj_vm *vm)
         "<set id=\"si\" attributeName=\"y\" to=\"7\" begin=\"indefinite\" dur=\"1s\"/>"
         "<set id=\"sg\" attributeName=\"fill\" to=\"#00ff00\" begin=\"3s\" dur=\"1s\" fill=\"freeze\"/>"
         "</rect>"
+        "<rect id=\"r2\" x=\"0\" y=\"0\" fill=\"#000000\">"
+        "<animate id=\"ae\" attributeName=\"x\" from=\"0\" to=\"100\" dur=\"10s\" end=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
         "</svg>";
-    nj_ref img, doc, root, r, ax, si;
+    nj_ref img, doc, root, r, ax, si, r2;
     nj_value a[2], v;
     nj_status st;
     nj_ref js = NULL, mat = NULL;
@@ -1421,9 +1424,10 @@ static void test_m2g_animation(nj_vm *vm)
     doc = get_doc(vm, img);
     root = get_root(vm, doc);
     r = doc_by_id(vm, doc, "r");
+    r2 = doc_by_id(vm, doc, "r2");
     ax = doc_by_id(vm, doc, "ax");
     si = doc_by_id(vm, doc, "si");
-    OK(root && r && ax && si, "animation elements found");
+    OK(root && r && r2 && ax && si, "animation elements found");
     if (!root || !r) return;
 
     /* t = 0 */
@@ -1469,6 +1473,8 @@ static void test_m2g_animation(nj_vm *vm)
              "(F)V", a, NULL);
     OK(anim_f(vm, r, "x") > 9.99f && anim_f(vm, r, "x") < 10.01f,
        "animate x at t=2 is 10");
+    OK(r2 && anim_f(vm, r2, "x") > 19.99f && anim_f(vm, r2, "x") < 20.01f,
+       "animate end freezes at value at end time");
 
     /* t = 3.5: delayed set overrides fill (order in doc puts it last). */
     a[0].f = 3.5f;
@@ -1480,6 +1486,8 @@ static void test_m2g_animation(nj_vm *vm)
            cr == 0 && cg == 255 && cb == 0,
            "delayed set fill at t=3.5 is green");
     }
+    OK(r2 && anim_f(vm, r2, "x") > 19.99f && anim_f(vm, r2, "x") < 20.01f,
+       "animate end freezes at value at end time");
 
     /* beginElementAt/endElementAt on an indefinite set. */
     a[0].f = 0.0f;

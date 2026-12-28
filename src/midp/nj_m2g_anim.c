@@ -644,7 +644,8 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
 static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
 {
     float start, end = 0.0f, elapsed, frac = 0.0f;
-    int has_end = 0;
+    float active_end = 1e30f;
+    int has_end = 0, ended = 0;
     char l[256], r[256], out[512];
     int active = 1;
     if (!a || !a->target) return;
@@ -679,32 +680,37 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
     if (a->has_dur) {
         float dur = a->dur;
         if (dur <= 0.0f) return;
+        if (a->repeat >= 0.0f) active_end = start + dur * a->repeat;
+    }
+    if (has_end && end < active_end) active_end = end;
+    if (now >= active_end) {
+        if (!a->fill_freeze) return;
+        ended = 1;
+        elapsed = active_end - start;
+        if (elapsed < 0.0f) elapsed = 0.0f;
+    }
+    if (a->has_dur) {
+        float dur = a->dur;
+        float rem;
         if (a->repeat >= 0.0f) {
             float total = dur * a->repeat;
             if (elapsed >= total) {
-                if (!a->fill_freeze) return;
                 frac = (total - (float)((int)(total / dur)) * dur) / dur;
                 if (frac <= 0.0f) frac = 1.0f;
-                if (frac > 1.0f) frac = 1.0f;
             } else {
-                frac = elapsed - (float)((int)(elapsed / dur)) * dur;
-                frac /= dur;
+                rem = elapsed - (float)((int)(elapsed / dur)) * dur;
+                frac = rem / dur;
+                if (ended && frac <= 0.0f) frac = 1.0f;
             }
         } else {
-            frac = elapsed - (float)((int)(elapsed / dur)) * dur;
-            frac /= dur;
+            rem = elapsed - (float)((int)(elapsed / dur)) * dur;
+            frac = rem / dur;
+            if (ended && frac <= 0.0f) frac = 1.0f;
         }
         if (frac < 0.0f) frac = 0.0f;
         if (frac > 1.0f) frac = 1.0f;
     } else {
-        frac = 0.0f;
-        if (has_end && now >= end) {
-            if (!a->fill_freeze) return;
-        }
-    }
-    if (has_end && now >= end) {
-        if (!a->fill_freeze) return;
-        if (!a->has_dur) frac = 1.0f;
+        frac = ended ? 1.0f : 0.0f;
     }
     l[0] = 0; r[0] = 0;
     if (!build_pair(vm, a, frac, l, r, sizeof(l), &active) || !active) return;
