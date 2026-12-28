@@ -359,7 +359,10 @@ static int m2g_trait_float_rec(m2g_node *n, const m2g_trait_info *ti,
     const char *v;
     if (!n || !ti || !out) return 0;
     v = m2g_node_attr(n, ti->name);
-    if (v && !m2g_ceq(v, "inherit")) return m2g_parse_float(v, out);
+    if (v && !m2g_ceq(v, "inherit")) {
+        if (m2g_parse_length(v, out) > 0 && isfinite(*out)) return 1;
+        return m2g_parse_float(v, out);
+    }
     if ((!v && (ti->flags & M2G_TRF_INHERIT)) || (v && m2g_ceq(v, "inherit"))) {
         if (depth < 32 && n->parent &&
             (m2g_node_tagmask(n->parent) & ti->elements))

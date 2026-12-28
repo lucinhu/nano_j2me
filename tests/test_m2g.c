@@ -1177,7 +1177,7 @@ static void test_m2g_resources_events(nj_vm *vm)
         "<use id=\"u\" xlink:href=\"#hit\" x=\"50\"/>"
         "<path id=\"ring\" d=\"M72 2H96V28H72Z M78 8H90V22H78Z\" "
         "fill=\"#00ff00\" fill-rule=\"evenodd\"/>"
-        "<text id=\"anchored\" x=\"220\" y=\"20\" font-size=\"4\" "
+        "<text id=\"anchored\" x=\"220\" y=\"20\" font-size=\"4px\" "
         "text-anchor=\"end\">ABCDEFGHIJ</text>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
@@ -1484,6 +1484,12 @@ static void test_m2g_resources_events(nj_vm *vm)
                     nj_ref txt = doc_by_id(vm, doc, "anchored");
                     OK(txt != NULL, "anchored text element found");
                     if (txt) {
+                        a[0].r = nj_string_new(vm, "font-size");
+                        st = call_val(vm, txt, "org/w3c/dom/svg/SVGElement",
+                                      "getFloatTrait", "(Ljava/lang/String;)F",
+                                      a, &rv);
+                        OK(st == NJ_OK && rv.f == 4.0f,
+                           "getFloatTrait parses px font-size");
                         a[0].r = nj_string_new(vm, "click");
                         a[1].r = handler;
                         a[2].i = 0;
