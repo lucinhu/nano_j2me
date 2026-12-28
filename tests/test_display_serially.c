@@ -733,6 +733,59 @@ static void test_period255_and_form(void)
     end(&f);
 }
 
+static void test_repaint_rectangle(void)
+{
+    fixture f;
+    nj_ref c;
+    nj_value a[4], ret;
+    int w, h, paints;
+
+    if (!begin(&f, "repaint rectangle outside the visible canvas")) { return; }
+    c = canvas(0);
+    frame();
+    /* The inherited sizeChanged() requests one more repaint during the first
+     * paint; settle both before measuring explicit repaint requests. */
+    frame();
+
+    ret.i = 0;
+    (void)call(c, NJ_C_CANVAS, "getWidth", "()I", NULL, &ret);
+    w = ret.i;
+    (void)call(c, NJ_C_CANVAS, "getHeight", "()I", NULL, &ret);
+    h = ret.i;
+    CHECK(w > 0 && h > 0);
+    paints = f.paints;
+
+    /* Empty rectangles never request a repaint. */
+    a[0].i = 0; a[1].i = 0; a[2].i = 0; a[3].i = 10;
+    (void)call(c, NJ_C_CANVAS, "repaint", "(IIII)V", a, NULL);
+    CHECK(f.vm->repaint_pending == 0u && f.paints == paints);
+    a[0].i = 0; a[1].i = 0; a[2].i = 10; a[3].i = -1;
+    (void)call(c, NJ_C_CANVAS, "repaint", "(IIII)V", a, NULL);
+    CHECK(f.vm->repaint_pending == 0u && f.paints == paints);
+
+    /* Rectangles wholly outside any edge specify no visible region. */
+    a[0].i = w; a[1].i = 0; a[2].i = 10; a[3].i = 10;
+    (void)call(c, NJ_C_CANVAS, "repaint", "(IIII)V", a, NULL);
+    CHECK(f.vm->repaint_pending == 0u && f.paints == paints);
+    a[0].i = 0; a[1].i = h; a[2].i = 10; a[3].i = 10;
+    (void)call(c, NJ_C_CANVAS, "repaint", "(IIII)V", a, NULL);
+    CHECK(f.vm->repaint_pending == 0u && f.paints == paints);
+    a[0].i = -10; a[1].i = 0; a[2].i = 10; a[3].i = 10;
+    (void)call(c, NJ_C_CANVAS, "repaint", "(IIII)V", a, NULL);
+    CHECK(f.vm->repaint_pending == 0u && f.paints == paints);
+    a[0].i = 0; a[1].i = -10; a[2].i = 10; a[3].i = 10;
+    (void)call(c, NJ_C_CANVAS, "repaint", "(IIII)V", a, NULL);
+    CHECK(f.vm->repaint_pending == 0u && f.paints == paints);
+
+    /* A rectangle that overlaps the canvas still requests one repaint. */
+    a[0].i = -5; a[1].i = -5; a[2].i = 10; a[3].i = 10;
+    (void)call(c, NJ_C_CANVAS, "repaint", "(IIII)V", a, NULL);
+    CHECK(f.vm->repaint_pending != 0u);
+    frame();
+    CHECK(f.paints == paints + 1);
+    end(&f);
+}
+
 int main(void)
 {
     test_fifo_and_duplicates();
@@ -747,6 +800,7 @@ int main(void)
     test_bounded_queue();
     test_canvas_input_cadence();
     test_period255_and_form();
+    test_repaint_rectangle();
     printf("display_serially: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

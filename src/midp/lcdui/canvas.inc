@@ -619,8 +619,6 @@ NJFN(c_repaint)
      * frame rather than tracking damage rectangles; the clipping below is what
      * makes the semantics right, not the tracking.
      */
-    NJ_UNUSED(x);
-    NJ_UNUSED(y);
     if (w <= 0 || h <= 0) {
         return NJ_OK;   /* empty region: no repaint is requested */
     }
@@ -628,6 +626,24 @@ NJFN(c_repaint)
         /* MIDP silently ignores repaint() on a Displayable that is not shown;
          * it must NOT become visible as a side effect. */
         return NJ_OK;
+    }
+    {
+        int cw = displayable_width(vm, self);
+        int ch = displayable_height(vm, self);
+
+        /*
+         * MIDP only requests a repaint when the rectangle intersects the
+         * visible part of the display.  A wholly off-screen rectangle is a
+         * no-op, exactly like a zero/negative width or height.  (Tracking
+         * the damage rectangle itself is unnecessary because this runtime
+         * repaints the whole displayable; only the intersection test
+         * matters.)  Guard the sum against 32-bit overflow.
+         */
+        if (cw > 0 && ch > 0 &&
+            (x >= cw || y >= ch ||
+             (nj_s8)x + w <= 0 || (nj_s8)y + h <= 0)) {
+            return NJ_OK;
+        }
     }
     nj_midp_repaint(vm);
     /*

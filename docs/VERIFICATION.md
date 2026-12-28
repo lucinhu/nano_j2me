@@ -70,6 +70,27 @@ directory, and the commit carries the text that quotes it.
   `check_reference_frame*` tests. AddressSanitizer builds of `test_lcdui` and
   `test_game` also pass.
 
+## 2026-12-29 Canvas.repaint ignores non-visible rectangles
+
+- **VERIFIED** `test_display_serially` runs **1,188 checks, 0 failures**,
+  including a new `test_repaint_rectangle` case covering the four-argument
+  `Canvas.repaint(x, y, w, h)` contract: empty rectangles (zero/negative
+  width/height) and rectangles wholly outside the canvas leave
+  `repaint_pending` clear and produce no paint, while a partially visible
+  rectangle still requests one repaint.
+- Implementation: `c_repaint` in `src/midp/lcdui/canvas.inc` now tests the
+  requested rectangle against `displayable_width()/displayable_height()` with
+  a 64-bit sum overflow guard before calling `nj_midp_repaint()`. Damage
+  rectangles are still not tracked individually because the runtime repaints
+  the whole displayable; the intersection test enforces the MIDP "no effect"
+  rule for non-visible rectangles.
+- Regressions: canvas/display subset passed (`test_lcdui`,
+  `test_display_serially`, `test_gamecanvas_flush`, `test_canvas_direct`,
+  `test_text_input`, `test_game`), and 119.jar headless 5-frame smoke run
+  passed. Full `ctest --test-dir build` reports 235/238 (the same three
+  unprovisioned `check_reference_frame*` tests); ASan builds of
+  `test_display_serially` and `test_lcdui` pass.
+
 ## 2026-12-27 JSR-226 M2G and SVG support
 
 - **VERIFIED** `test_m2g` runs **605 checks, 0 failed** and covers the 23
