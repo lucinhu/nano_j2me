@@ -1171,13 +1171,14 @@ static void test_m2g_resources_events(nj_vm *vm)
         "</svg>";
     static const char *hitxml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" "
-        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"240\" height=\"30\">"
+        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"240\" height=\"30\" "
+        "font-size=\"2px\">"
         "<rect id=\"hit\" x=\"1px\" y=\"2px\" width=\"10px\" height=\"12px\" "
         "fill=\"red\"/>"
         "<use id=\"u\" xlink:href=\"#hit\" x=\"50\"/>"
         "<path id=\"ring\" d=\"M72 2H96V28H72Z M78 8H90V22H78Z\" "
         "fill=\"#00ff00\" fill-rule=\"evenodd\"/>"
-        "<text id=\"anchored\" x=\"220\" y=\"20\" font-size=\"4px\" "
+        "<text id=\"anchored\" x=\"220\" y=\"20\" font-size=\"200%\" "
         "text-anchor=\"end\">ABCDEFGHIJ</text>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);

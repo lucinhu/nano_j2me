@@ -811,6 +811,27 @@ static int m2g_hget(m2g_node *n, const char *key, char *out, int cap)
     return 0;
 }
 
+/* Resolve a font-size (including percentages) in the hit-test style
+ * cascade.  Percentages are relative to the parent's computed size. */
+static float m2g_hfont_size(m2g_node *n, int depth)
+{
+    char v[64];
+    float f;
+    int lr;
+    if (!n || depth > 32) return 12.0f;
+    if (!m2g_hprop(n, "font-size", v, (int)sizeof(v)))
+        return m2g_hfont_size(n->parent, depth + 1);
+    if (m2g_ceq(v, "inherit"))
+        return m2g_hfont_size(n->parent, depth + 1);
+    lr = m2g_parse_length(v, &f);
+    if (lr > 0 && isfinite(f) && f > 0.0f) return f;
+    if (lr == 0 && isfinite(f) && f > 0.0f) {
+        f = m2g_hfont_size(n->parent, depth + 1) * f / 100.0f;
+        return isfinite(f) && f > 0.0f ? f : 12.0f;
+    }
+    return 12.0f;
+}
+
 static int m2g_hchain_display_none(m2g_node *n)
 {
     char v[64];
@@ -1174,14 +1195,9 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
         float sz = 12.0f;
         float adv = 0.0f;
         char tmp[64];
-        float v;
-        int lr;
         unsigned char ch;
         if (!q) return 0;
-        if (m2g_hget(n, "font-size", tmp, (int)sizeof(tmp))) {
-            lr = m2g_parse_length(tmp, &v);
-            if (lr > 0 && v > 0.0f) sz = v;
-        }
+        sz = m2g_hfont_size(n, 0);
         while ((ch = (unsigned char)*q) != 0) {
             if (ch < 0x80) { adv += sz * 0.6f; q++; }
             else if ((ch & 0xE0) == 0xC0) { adv += sz; q += 2; }

@@ -360,7 +360,17 @@ static int m2g_trait_float_rec(m2g_node *n, const m2g_trait_info *ti,
     if (!n || !ti || !out) return 0;
     v = m2g_node_attr(n, ti->name);
     if (v && !m2g_ceq(v, "inherit")) {
-        if (m2g_parse_length(v, out) > 0 && isfinite(*out)) return 1;
+        int lr = m2g_parse_length(v, out);
+        if (lr > 0 && isfinite(*out)) return 1;
+        if (lr == 0 && m2g_ceq(ti->name, "font-size") &&
+            isfinite(*out) && *out > 0.0f) {
+            float base = ti->deffloat;
+            if (depth < 32 && n->parent &&
+                (m2g_node_tagmask(n->parent) & ti->elements))
+                m2g_trait_float_rec(n->parent, ti, &base, depth + 1);
+            *out = base * (*out) / 100.0f;
+            return isfinite(*out) && *out > 0.0f;
+        }
         return m2g_parse_float(v, out);
     }
     if ((!v && (ti->flags & M2G_TRF_INHERIT)) || (v && m2g_ceq(v, "inherit"))) {
