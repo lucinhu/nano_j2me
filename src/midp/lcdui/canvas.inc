@@ -32,9 +32,6 @@ NJFN(d_setTitle)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref t = NJ_ARG_REF(args, 0);
-    if (!t) {
-        return nj_throw(vm, "java/lang/NullPointerException", "title is null");
-    }
     rput(vm, self, NJ_C_DISPLAYABLE, F_D_TITLE, D_STR, t);
     return NJ_OK;
 }

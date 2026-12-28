@@ -29,6 +29,23 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Alert image snapshots and null title/type
+
+- **VERIFIED** `test_lcdui` runs **13,767 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_alert_image_snapshot` checks the
+  immutable display snapshot for a mutable Alert image (red before source
+  mutation, blue after `setImage(alert.getImage())`), distinct snapshots on
+  constructor and `setImage`, clearing on `setImage(null)`, and acceptance of
+  null for `Alert.setType` and `Displayable.setTitle`.
+- Implementation: Alert paints a distinct `alSnapshot` produced by
+  `img_createImage_copy`; `getImage` keeps returning the original object.
+  `Alert.setType(null)` and `Displayable.setTitle(null)` clear the fields.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,767 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Alert image/title/type](notes/2026-12-29-alert-image-title-type.md).
+
 ## 2026-12-29 Alert command and default-listener semantics
 
 - **VERIFIED** `test_lcdui` runs **13,677 assertions per round, 0 failures**

@@ -5167,6 +5167,134 @@ static void test_imageitem_snapshot(nj_vm *vm)
     OK(nj_field_read_ref(vm, ii, f) == NULL);
 }
 
+static void test_alert_image_snapshot(nj_vm *vm)
+{
+    nj_ref img, g, alert, got, snap, snap2, px;
+    nj_field *f;
+    nj_value a[8];
+    nj_u4 pixel;
+    int ok = 0;
+
+    img = image_new(vm, 2, 2);
+    OK(img != NULL);
+    if (!img) {
+        return;
+    }
+    g = call_ref(vm, img, NJ_C_IMAGE, "getGraphics",
+                 "()L" NJ_C_GRAPHICS ";", NULL, &ok);
+    OK(g != NULL && ok);
+    if (!g) {
+        return;
+    }
+    a[0] = iref((nj_s4)0xFFFF0000u);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setColor", "(I)V", a, NULL) == NJ_OK);
+    a[0] = iref(0);
+    a[1] = iref(0);
+    a[2] = iref(2);
+    a[3] = iref(2);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "fillRect", "(IIII)V", a, NULL) == NJ_OK);
+
+    alert = construct(vm, NJ_C_ALERT,
+                      "(Ljava/lang/String;Ljava/lang/String;L" NJ_C_IMAGE
+                      ";L" NJ_C_ALERTTYPE ";)V",
+                      (nj_value[]){ sref(str(vm, "Alert image")),
+                                    sref(str(vm, "text")), sref(img),
+                                    sref(NULL) });
+    OK(alert != NULL);
+    if (!alert) {
+        return;
+    }
+    got = call_ref(vm, alert, NJ_C_ALERT, "getImage",
+                   "()L" NJ_C_IMAGE ";", NULL, &ok);
+    OK_MSG(got == img && ok, "Alert.getImage returns the supplied image");
+    f = nj_field_lookup(vm, NJ_C_ALERT, "alSnapshot",
+                        "L" NJ_C_IMAGE ";", 0);
+    OK(f != NULL);
+    if (!f) {
+        return;
+    }
+    snap = nj_field_read_ref(vm, alert, f);
+    OK_MSG(snap != NULL && snap != img,
+           "Alert stores a distinct image snapshot");
+
+    px = nj_int_array_new(vm, 1u);
+    OK(px != NULL);
+    a[0] = sref(px);
+    a[1] = iref(0);
+    a[2] = iref(1);
+    a[3] = iref(0);
+    a[4] = iref(0);
+    a[5] = iref(1);
+    a[6] = iref(1);
+    OK(nj_call(vm, snap, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    pixel = (nj_u4)nj_array_get_int(px, 0u);
+    OK_MSG(pixel == 0xFFFF0000u, "Alert snapshot initial = 0x%08X", pixel);
+
+    /* Mutating the source image must not alter what the Alert paints. */
+    a[0] = iref((nj_s4)0xFF0000FFu);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "setColor", "(I)V", a, NULL) == NJ_OK);
+    a[0] = iref(0);
+    a[1] = iref(0);
+    a[2] = iref(2);
+    a[3] = iref(2);
+    OK(nj_call(vm, g, NJ_C_GRAPHICS, "fillRect", "(IIII)V", a, NULL) == NJ_OK);
+    a[0] = sref(px);
+    a[1] = iref(0);
+    a[2] = iref(1);
+    a[3] = iref(0);
+    a[4] = iref(0);
+    a[5] = iref(1);
+    a[6] = iref(1);
+    OK(nj_call(vm, img, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    OK((nj_u4)nj_array_get_int(px, 0u) == 0xFF0000FFu);
+    OK(nj_call(vm, snap, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    pixel = (nj_u4)nj_array_get_int(px, 0u);
+    OK_MSG(pixel == 0xFFFF0000u,
+           "mutating source changed the Alert snapshot: 0x%08X", pixel);
+
+    /* setImage refreshes the snapshot, even when given the same image. */
+    a[0] = sref(img);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setImage",
+               "(L" NJ_C_IMAGE ";)V", a, NULL) == NJ_OK);
+    snap2 = nj_field_read_ref(vm, alert, f);
+    OK_MSG(snap2 != NULL && snap2 != img && snap2 != snap,
+           "Alert.setImage did not refresh the snapshot");
+    a[0] = sref(px);
+    a[1] = iref(0);
+    a[2] = iref(1);
+    a[3] = iref(0);
+    a[4] = iref(0);
+    a[5] = iref(1);
+    a[6] = iref(1);
+    OK(nj_call(vm, snap2, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL) == NJ_OK);
+    pixel = (nj_u4)nj_array_get_int(px, 0u);
+    OK_MSG(pixel == 0xFF0000FFu, "refreshed Alert snapshot = 0x%08X", pixel);
+
+    a[0] = sref(NULL);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setImage",
+               "(L" NJ_C_IMAGE ";)V", a, NULL) == NJ_OK);
+    got = call_ref(vm, alert, NJ_C_ALERT, "getImage",
+                   "()L" NJ_C_IMAGE ";", NULL, &ok);
+    OK(got == NULL && ok);
+    OK(nj_field_read_ref(vm, alert, f) == NULL);
+
+    /* setType(null) and Displayable.setTitle(null) are permitted. */
+    a[0] = sref(NULL);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setType",
+               "(L" NJ_C_ALERTTYPE ";)V", a, NULL) == NJ_OK);
+    OK(vm->exception == NULL);
+    got = call_ref(vm, alert, NJ_C_ALERT, "getType",
+                   "()L" NJ_C_ALERTTYPE ";", NULL, &ok);
+    OK(got == NULL && ok);
+    a[0] = sref(NULL);
+    OK(nj_call(vm, alert, NJ_C_DISPLAYABLE, "setTitle",
+               "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+    OK(vm->exception == NULL);
+    got = call_ref(vm, alert, NJ_C_DISPLAYABLE, "getTitle",
+                   "()Ljava/lang/String;", NULL, &ok);
+    OK(got == NULL && ok);
+}
+
 static void test_alert_timeout(nj_vm *vm, nj_port *port)
 {
     static const nj_builtin_method methods[] = {
@@ -5845,6 +5973,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_stringitem_font(vm);
     test_imageitem_spacer(vm);
     test_imageitem_snapshot(vm);
+    test_alert_image_snapshot(vm);
     /* Last: it swaps the port clock for a fake one, and the restore leaves the
      * modular clock one wrap ahead - harmless for everything above, so keep
      * this the final test of the round. */

@@ -1176,6 +1176,7 @@ static const nj_builtin_field alert_fields[] = {
     FLD(AL_F_DEADLINE, D_INT,  0),
     FLD("alIndicator", NJ_C_GAUGE, 0),
     FLD("alBuffer",   D_IMAGE, 0),
+    FLD("alSnapshot", D_IMAGE, 0),
     FLD("sDefaultTimeout", D_INT, NJ_ACC_STATIC),
     FLD("FOREVER", D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
     FLD("DISMISS_COMMAND", D_CMD, NJ_ACC_STATIC | NJ_ACC_FINAL)

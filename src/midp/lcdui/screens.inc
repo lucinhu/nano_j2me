@@ -2003,6 +2003,26 @@ static nj_ref alert_dismiss_command(nj_vm *vm)
     return rgets(vm, NJ_C_ALERT, "DISMISS_COMMAND", D_CMD);
 }
 
+/* Alert displays a snapshot of its Image, just like ImageItem; getImage()
+ * continues to return the original object supplied by the application. */
+static nj_ref alert_snapshot(nj_vm *vm, nj_thread *th, nj_ref img)
+{
+    nj_value a[1];
+    nj_value r;
+
+    if (!img) {
+        return NULL;
+    }
+    a[0].bits = 0u;
+    a[0].r = img;
+    r.bits = 0u;
+    r.r = NULL;
+    if (img_createImage_copy(vm, th, a, &r) != NJ_OK || !r.r) {
+        return NULL;
+    }
+    return r.r;
+}
+
 static nj_status alert_cmd_push(nj_vm *vm, nj_ref alert, nj_ref command)
 {
     nj_ref v = cmd_vector_for(vm, alert);
@@ -2034,17 +2054,24 @@ static int alert_cmd_erase(nj_vm *vm, nj_ref alert, nj_ref command)
     return vm->exception ? -1 : (r.i ? 1 : 0);
 }
 
-static nj_status alert_init_on(nj_vm *vm, nj_ref self, nj_value *args)
+static nj_status alert_init_on(nj_vm *vm, nj_thread *th, nj_ref self,
+                               nj_value *args)
 {
     nj_ref title = NJ_ARG_REF(args, 0);
     nj_ref text = NJ_ARG_REF(args, 1);
     nj_ref img = NJ_ARG_REF(args, 2);
     nj_ref type = NJ_ARG_REF(args, 3);
+    nj_ref snap;
 
     d_init_on(vm, self);
+    snap = alert_snapshot(vm, th, img);
+    if (img && !snap) {
+        return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+    }
     rput(vm, self, NJ_C_DISPLAYABLE, F_D_TITLE, D_STR, title);
     rput(vm, self, NJ_C_ALERT, F_AL_STRING, D_STR, text);
     rput(vm, self, NJ_C_ALERT, F_AL_IMAGE, D_IMAGE, img);
+    rput(vm, self, NJ_C_ALERT, "alSnapshot", D_IMAGE, snap);
     rput(vm, self, NJ_C_ALERT, F_AL_TYPE,
          "Ljavax/microedition/lcdui/AlertType;", type);
     fput(vm, self, NJ_C_ALERT, F_AL_TIMEOUT, D_INT, -2);
@@ -2069,12 +2096,12 @@ NJFN(alert_init1)
     a[1].r = NULL;
     a[2].r = NULL;
     a[3].r = NULL;
-    return alert_init_on(vm, NJ_THIS(args), a);
+    return alert_init_on(vm, th, NJ_THIS(args), a);
 }
 
 NJFN(alert_init4)
 {
-    return alert_init_on(vm, NJ_THIS(args), args);
+    return alert_init_on(vm, th, NJ_THIS(args), args);
 }
 
 NJFN(alert_getType)
@@ -2089,9 +2116,6 @@ NJFN(alert_setType)
     nj_ref self = NJ_THIS(args);
     nj_ref t = NJ_ARG_REF(args, 0);
 
-    if (!t) {
-        return nj_throw(vm, "java/lang/NullPointerException", "type is null");
-    }
     rput(vm, self, NJ_C_ALERT, F_AL_TYPE,
          "Ljavax/microedition/lcdui/AlertType;", t);
     return NJ_OK;
@@ -2118,8 +2142,16 @@ NJFN(alert_getImage)
 
 NJFN(alert_setImage)
 {
-    rput(vm, NJ_THIS(args), NJ_C_ALERT, F_AL_IMAGE, D_IMAGE,
-         NJ_ARG_REF(args, 0));
+    nj_ref self = NJ_THIS(args);
+    nj_ref img = NJ_ARG_REF(args, 0);
+    nj_ref snap = alert_snapshot(vm, th, img);
+
+    if (img && !snap) {
+        return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+    }
+    rput(vm, self, NJ_C_ALERT, F_AL_IMAGE, D_IMAGE, img);
+    rput(vm, self, NJ_C_ALERT, "alSnapshot", D_IMAGE, snap);
+    nj_midp_repaint(vm);
     return NJ_OK;
 }
 

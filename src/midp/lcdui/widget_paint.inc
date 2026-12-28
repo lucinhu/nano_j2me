@@ -520,7 +520,7 @@ static void textbox_render(nj_vm *vm, nj_gfx *g, nj_ref tb, ui_frame *uf)
 static void alert_render(nj_vm *vm, nj_gfx *g, nj_ref alert, ui_frame *uf)
 {
     nj_ref s = rget(vm, alert, NJ_C_ALERT, F_AL_STRING, D_STR);
-    nj_ref img = rget(vm, alert, NJ_C_ALERT, F_AL_IMAGE, D_IMAGE);
+    nj_ref img = rget(vm, alert, NJ_C_ALERT, "alSnapshot", D_IMAGE);
     nj_s4 type = 0;
     nj_ref tobj = rget(vm, alert, NJ_C_ALERT, F_AL_TYPE,
                        "Ljavax/microedition/lcdui/AlertType;");
