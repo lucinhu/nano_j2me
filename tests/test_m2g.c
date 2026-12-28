@@ -644,6 +644,14 @@ static void test_m2g_dom(nj_vm *vm)
             el = make_elem(vm, doc, tags[i]);
             OK(el != NULL, "createElementNS supports required tag");
         }
+        a[0].r = nj_string_new(vm, "http://www.w3.org/2000/svg");
+        a[1].r = nj_string_new(vm, "polygon");
+        ret.r = NULL;
+        st = call_ref(vm, doc, "org/w3c/dom/Document", "createElementNS",
+                      "(Ljava/lang/String;Ljava/lang/String;)Lorg/w3c/dom/Element;",
+                      a, &ret.r);
+        OK(st == NJ_OK && ret.r != NULL,
+           "createElementNS supports polygon");
     }
     a[0].r = nj_string_new(vm, "g1");
     st = call_ref(vm, doc, "org/w3c/dom/Document", "getElementById",
@@ -969,6 +977,30 @@ static void test_m2g_geometry(nj_vm *vm)
     OK(geom_rect(vm, eg, "org/w3c/dom/svg/SVGLocatableElement",
                  "getScreenBBox") == NULL,
        "empty group getScreenBBox returns null");
+    {
+        const char *smooth =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">"
+            "<path id=\"abs\" d=\"M0 0 C10 0 10 10 0 10 S10 10 0 20\"/>"
+            "<path id=\"rel\" d=\"M0 0 c10 0 10 10 0 10 s10 0 0 10\"/>"
+            "</svg>";
+        nj_ref si = new_svg_image(vm, smooth);
+        nj_ref sdoc = si ? get_doc(vm, si) : NULL;
+        nj_ref pa = sdoc ? doc_by_id(vm, sdoc, "abs") : NULL;
+        nj_ref pr = sdoc ? doc_by_id(vm, sdoc, "rel") : NULL;
+        nj_ref ba = pa ? geom_rect(vm, pa, "org/w3c/dom/svg/SVGLocatableElement",
+                                   "getBBox") : NULL;
+        nj_ref br = pr ? geom_rect(vm, pr, "org/w3c/dom/svg/SVGLocatableElement",
+                                   "getBBox") : NULL;
+        OK(ba && br, "relative and absolute smooth paths have bboxes");
+        if (ba && br) {
+            rect_is(vm, ba,
+                    geom_f(vm, br, "org/w3c/dom/svg/SVGRect", "getX"),
+                    geom_f(vm, br, "org/w3c/dom/svg/SVGRect", "getY"),
+                    geom_f(vm, br, "org/w3c/dom/svg/SVGRect", "getWidth"),
+                    geom_f(vm, br, "org/w3c/dom/svg/SVGRect", "getHeight"),
+                    "relative S/s matches absolute S/s path bbox");
+        }
+    }
 
     mat_is(vm, geom_ctm(vm, r), 4, 0, 0, 4, 40, 40,
            "rect screen CTM includes transforms and viewBox");
@@ -1138,8 +1170,10 @@ static void test_m2g_resources_events(nj_vm *vm)
         "width=\"4\" height=\"4\"/>"
         "</svg>";
     static const char *hitxml =
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"30\">"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"100\" height=\"30\">"
         "<rect id=\"hit\" x=\"1\" y=\"2\" width=\"10\" height=\"12\" fill=\"red\"/>"
+        "<use id=\"u\" xlink:href=\"#hit\" x=\"50\"/>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
     nj_class *hc;
@@ -1356,6 +1390,51 @@ static void test_m2g_resources_events(nj_vm *vm)
                            "canvas pointerReleased outside rect dispatches nothing");
                     }
                 }
+
+                /* A use instance must hit-test where its translated target
+                 * is rendered, not at the target's original location. */
+                {
+                    nj_ref use = doc_by_id(vm, doc, "u");
+                    OK(use != NULL, "use element found");
+                    if (use) {
+                        /* Stop the original rect's DOMActivate listener from
+                         * contributing to the click counts below. */
+                        a[0].r = nj_string_new(vm, "DOMActivate");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        call_val(vm, rect,
+                                 "org/w3c/dom/events/EventTarget",
+                                 "removeEventListener",
+                                 "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                 a, NULL);
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        st = call_val(vm, use,
+                                      "org/w3c/dom/events/EventTarget",
+                                      "addEventListener",
+                                      "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                      a, NULL);
+                        OK(st == NJ_OK, "use click listener added");
+                        g_event_calls = 0;
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].i = 55;
+                        a[2].i = 6;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 1,
+                           "use instance is hit at its translated position");
+                        g_event_calls = 0;
+                        a[1].i = 5;
+                        a[2].i = 6;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 0,
+                           "use is not hit at the target's original position");
+                    }
+                }
             }
         }
     }
@@ -1431,6 +1510,64 @@ static void test_m2g_image_render(nj_vm *vm)
                (px[8 * 20 + 2] & 255u) == 255u,
                "image pixel blue");
             OK(px[8 * 20 + 8] == bg, "transparent image pixel leaves background");
+        }
+    }
+
+    /* A wide stroked line must actually be rendered with its width. */
+    {
+        const char *stroke_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+            "<line x1=\"2\" y1=\"10\" x2=\"18\" y2=\"10\" stroke=\"#ff0000\" "
+            "stroke-width=\"6\"/></svg>";
+        nj_ref simg = new_svg_image(vm, stroke_xml);
+        nj_ref slc = NULL, sg2 = NULL, g2 = NULL;
+        nj_value sa[2];
+        if (simg) {
+            sa[0].i = 20; sa[1].i = 20; ret.r = NULL;
+            OK(nj_call_static(vm, "javax/microedition/lcdui/Image", "createImage",
+                              "(II)Ljavax/microedition/lcdui/Image;", sa, &ret) == NJ_OK &&
+               ret.r != NULL, "LCDUI image for stroke-width render");
+            slc = ret.r;
+            if (slc) {
+                ret.r = NULL;
+                OK(nj_call(vm, slc, "javax/microedition/lcdui/Image", "getGraphics",
+                           "()" D_GRFX, NULL, &ret) == NJ_OK && ret.r != NULL,
+                   "graphics for stroke-width render");
+                g2 = ret.r;
+            }
+            if (slc && g2) {
+                ret.r = NULL;
+                OK(nj_call_static(vm, "javax/microedition/m2g/ScalableGraphics",
+                                  "createInstance",
+                                  "()Ljavax/microedition/m2g/ScalableGraphics;",
+                                  NULL, &ret) == NJ_OK && ret.r != NULL,
+                   "ScalableGraphics for stroke render");
+                sg2 = ret.r;
+            }
+            if (sg2 && g2) {
+                sa[0].r = g2; sa[1].i = 0;
+                OK(nj_call(vm, sg2, "javax/microedition/m2g/ScalableGraphics",
+                           "bindTarget", "(Ljava/lang/Object;)V", sa, NULL) == NJ_OK,
+                   "bind stroke-width render target");
+                sa[0].i = 0; sa[1].i = 0;
+                nj_value rargs[3];
+                rargs[0].i = 0; rargs[1].i = 0; rargs[2].r = simg;
+                OK(nj_call(vm, sg2, "javax/microedition/m2g/ScalableGraphics",
+                           "render", "(IILjavax/microedition/m2g/ScalableImage;)V",
+                           rargs, NULL) == NJ_OK,
+                   "render stroke-width SVG");
+                px = nj_midp_image_pixels(vm, slc);
+                if (px) {
+                    int yy, rows = 0;
+                    for (yy = 0; yy < 20; yy++) {
+                        nj_u4 p = px[yy * 20 + 10];
+                        if ((p & 0x00ff0000u) > 0x00800000u &&
+                            (p & 0x0000ff00u) < 0x00008000u)
+                            rows++;
+                    }
+                    OK(rows >= 4, "stroke-width=6 renders a thick red line");
+                }
+            }
         }
     }
 }

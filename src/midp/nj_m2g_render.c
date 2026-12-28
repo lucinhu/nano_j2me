@@ -321,6 +321,30 @@ static int g_draw_line(nj_vm *vm, nj_ref g, float x0, float y0,
     return st == NJ_OK && !nj_has_exception(vm);
 }
 
+static int stroke_segment(nj_vm *vm, nj_ref g, float x0, float y0,
+                          float x1, float y1, float sw, nj_u4 argb)
+{
+    m2g_pbuf q;
+    float xy[8];
+    float dx, dy, len, nx, ny, hw = sw * 0.5f;
+    if (sw <= 1.05f) return g_draw_line(vm, g, x0, y0, x1, y1);
+    dx = x1 - x0;
+    dy = y1 - y0;
+    len = sqrtf(dx * dx + dy * dy);
+    if (!(len > 1.0e-6f)) return 1;
+    nx = -dy / len * hw;
+    ny = dx / len * hw;
+    xy[0] = x0 + nx; xy[1] = y0 + ny;
+    xy[2] = x1 + nx; xy[3] = y1 + ny;
+    xy[4] = x1 - nx; xy[5] = y1 - ny;
+    xy[6] = x0 - nx; xy[7] = y0 - ny;
+    memset(&q, 0, sizeof(q));
+    q.xy = xy;
+    q.n = 4;
+    q.cap = 4;
+    return g_fill_polygon(vm, g, &q, argb);
+}
+
 static int pbuf_reserve(nj_vm *vm, m2g_pbuf *b, int extra)
 {
     int need = b->n + extra;
@@ -372,18 +396,24 @@ static int flush_subpath(nj_vm *vm, nj_ref g, m2g_pbuf *sp, int closed,
     if (ok && sp->n >= 2 && st->stroke_on && st->stroke_w > 0.0f) {
         int a = style_alpha_byte(st, global_alpha, st->stroke_op);
         if (a > 0) {
+            nj_u4 argb = ((nj_u4)a << 24) |
+                         ((nj_u4)st->sr << 16) |
+                         ((nj_u4)st->sg << 8) |
+                         (nj_u4)st->sb;
             if (!g_set_color_alpha(vm, g, st->sr, st->sg, st->sb, a)) {
                 ok = 0;
             } else {
                 for (i = 1; i < sp->n && ok; i++) {
-                    ok = g_draw_line(vm, g, sp->xy[(i - 1) * 2],
-                                     sp->xy[(i - 1) * 2 + 1],
-                                     sp->xy[i * 2], sp->xy[i * 2 + 1]);
+                    ok = stroke_segment(vm, g, sp->xy[(i - 1) * 2],
+                                        sp->xy[(i - 1) * 2 + 1],
+                                        sp->xy[i * 2], sp->xy[i * 2 + 1],
+                                        st->stroke_w, argb);
                 }
                 if (ok && closed && sp->n > 2) {
-                    ok = g_draw_line(vm, g, sp->xy[(sp->n - 1) * 2],
-                                     sp->xy[(sp->n - 1) * 2 + 1],
-                                     sp->xy[0], sp->xy[1]);
+                    ok = stroke_segment(vm, g, sp->xy[(sp->n - 1) * 2],
+                                        sp->xy[(sp->n - 1) * 2 + 1],
+                                        sp->xy[0], sp->xy[1],
+                                        st->stroke_w, argb);
                 }
             }
         }
@@ -397,6 +427,7 @@ static int draw_path(nj_vm *vm, nj_ref g, const m2g_path *p,
                      float global_alpha)
 {
     m2g_pbuf sp;
+    m2g_style scaled;
     int i;
     float cx = 0.0f, cy = 0.0f, sx = 0.0f, sy = 0.0f;
     int have = 0;
@@ -404,6 +435,13 @@ static int draw_path(nj_vm *vm, nj_ref g, const m2g_path *p,
 
     memset(&sp, 0, sizeof(sp));
     if (!p) return 1;
+    scaled = *st;
+    {
+        float det = m->a * m->d - m->b * m->c;
+        float s = sqrtf(det < 0.0f ? -det : det);
+        if (isfinite(s) && s > 0.0f) scaled.stroke_w = st->stroke_w * s;
+    }
+    st = &scaled;
     for (i = 0; i < p->count; i++) {
         const m2g_path_cmd *c = &p->cmd[i];
         switch (c->cmd) {

@@ -971,6 +971,9 @@ path_done:
     return hit;
 }
 
+static int m2g_hinv(const m2g_matrix *m, float x, float y,
+                    float *ox, float *oy);
+
 static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
 {
     const char *name = n->name ? n->name : "";
@@ -1074,6 +1077,9 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
     if (m2g_ceq(name, "use")) {
         const char *href = m2g_node_attr(n, "xlink:href");
         m2g_node *t;
+        const char *tr;
+        m2g_matrix tm;
+        float xoff, yoff, lx, ly;
         float b[4];
         int has = 0;
         if (!href) href = m2g_node_attr(n, "href");
@@ -1082,9 +1088,16 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
         if (!t || t == n) return 0;
         m2g_node_local_bbox(vm, t, b, &has);
         if (!has) return 0;
-        /* m2g_node_local_bbox is in the target's user space; approximate
-         * the transformed target with its bounding box. */
-        return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+        /* The renderer applies the use x/y translation and then the
+         * referenced element's own transform. Reverse those here so the
+         * point is in the same target-local space as its bounding box. */
+        xoff = m2g_hgeom(n, "x", 0.0f);
+        yoff = m2g_hgeom(n, "y", 0.0f);
+        m2g_mat_ident(&tm);
+        tr = m2g_node_attr(t, "transform");
+        if (tr && *tr) m2g_mat_parse(tr, &tm);
+        if (!m2g_hinv(&tm, x - xoff, y - yoff, &lx, &ly)) return 0;
+        return lx >= b[0] && lx <= b[2] && ly >= b[1] && ly <= b[3];
     }
     return 0;
 }

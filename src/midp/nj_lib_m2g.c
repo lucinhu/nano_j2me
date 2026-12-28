@@ -945,7 +945,10 @@ NJFN(m2g_doc_create_element_ns)
     {
         static const char *const names[] = {
             "rect", "circle", "ellipse", "line", "path", "use", "image",
-            "text", "a", "g"
+            "text", "a", "g", "polyline", "polygon", "svg", "defs",
+            "switch", "title", "desc", "metadata", "style", "animate",
+            "animateColor", "animateTransform", "animateMotion", "set",
+            "stop", "linearGradient", "radialGradient", "tspan"
         };
         unsigned i;
         int ok = 0;

@@ -1362,7 +1362,8 @@ m2g_path *m2g_path_new_from_d(nj_vm *vm, const char *d)
             path_bad(p);
             return p;
         }
-        if (cmd != 'M' && cmd != 'm') prev = cmd;
+        if (cmd != 'M' && cmd != 'm')
+            prev = (cmd >= 'a' && cmd <= 'z') ? (char)(cmd - 32) : cmd;
     }
     return p;
 }
