@@ -29,6 +29,21 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Command command-type validation
+
+- **VERIFIED** `test_lcdui` runs **13,542 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_command` covers invalid
+  command-type rejection by all three `Command` constructors (type 0 in the
+  3-argument form and the short/long-label form, type 9 in the mnemonic form)
+  and confirms that `Command.ITEM` (8) is accepted.
+- Implementation: the constructors validate `commandType` is in 1..8 and
+  throw `IllegalArgumentException` otherwise.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,542 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Command type validation](notes/2026-12-29-command-type-validation.md).
+
 ## 2026-12-29 Item command list semantics
 
 - **VERIFIED** `test_lcdui` runs **13,527 assertions per round, 0 failures**

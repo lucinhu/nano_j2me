@@ -5,6 +5,12 @@
  * Command(String label, int commandType, int priority)
  *   args: [0] label, [1] commandType, [2] priority
  */
+static int cmd_type_valid(nj_s4 t)
+{
+    /* SCREEN..ITEM are 1..8 (EXIT=7, ITEM=8 in MIDP 2.0). */
+    return t >= 1 && t <= 8;
+}
+
 NJFN(cmd_init)
 {
     nj_ref self = NJ_THIS(args);
@@ -12,6 +18,10 @@ NJFN(cmd_init)
 
     if (!label) {
         return nj_throw(vm, "java/lang/NullPointerException", "label is null");
+    }
+    if (!cmd_type_valid(NJ_ARG_INT(args, 1))) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid command type");
     }
     fput(vm, self, NJ_C_COMMAND, "cmdType", D_INT, NJ_ARG_INT(args, 1));
     rput(vm, self, NJ_C_COMMAND, "cmdLabel", D_STR, label);
@@ -35,6 +45,10 @@ NJFN(cmd_init_long)
 
     if (!longl) {
         return nj_throw(vm, "java/lang/NullPointerException", "label is null");
+    }
+    if (!cmd_type_valid(NJ_ARG_INT(args, 1))) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid command type");
     }
     fput(vm, self, NJ_C_COMMAND, "cmdType", D_INT, NJ_ARG_INT(args, 1));
     rput(vm, self, NJ_C_COMMAND, "cmdLabel", D_STR, longl);
@@ -60,6 +74,10 @@ NJFN(cmd_init_labels)
 
     if (!label) {
         return nj_throw(vm, "java/lang/NullPointerException", "label is null");
+    }
+    if (!cmd_type_valid(NJ_ARG_INT(args, 2))) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid command type");
     }
     fput(vm, self, NJ_C_COMMAND, "cmdType", D_INT, NJ_ARG_INT(args, 2));
     rput(vm, self, NJ_C_COMMAND, "cmdLabel", D_STR, label);

@@ -2250,6 +2250,29 @@ static void test_command(nj_vm *vm)
                         (nj_value[]){ sref(NULL), iref(1), iref(1) });
         OK_MSG(exc_is(vm, "java/lang/NullPointerException"),
                "Command with a null label did not throw");
+        /* Invalid command types are rejected by all three constructors. */
+        (void)construct(vm, NJ_C_COMMAND, "(Ljava/lang/String;II)V",
+                        (nj_value[]){ sref(str(vm, "bad")), iref(0), iref(1) });
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        (void)construct(vm, NJ_C_COMMAND, "(Ljava/lang/String;III)V",
+                        (nj_value[]){ sref(str(vm, "bad")), iref(9), iref(1),
+                                      iref(0) });
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        (void)construct(vm, NJ_C_COMMAND,
+                        "(Ljava/lang/String;Ljava/lang/String;II)V",
+                        (nj_value[]){ sref(str(vm, "bad")), sref(NULL), iref(0),
+                                      iref(1) });
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        {
+            nj_ref item_cmd = construct(vm, NJ_C_COMMAND,
+                "(Ljava/lang/String;II)V",
+                (nj_value[]){ sref(str(vm, "item")), iref(8), iref(1) });
+            OK(item_cmd != NULL);
+            if (item_cmd) {
+                OK(call_int(vm, item_cmd, NJ_C_COMMAND, "getCommandType",
+                            "()I", NULL, &ok) == 8 && ok);
+            }
+        }
     }
 }
 
