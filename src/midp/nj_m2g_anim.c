@@ -710,6 +710,34 @@ static int interp_pair(char *out, size_t cap, const char *a, const char *b,
     return 1;
 }
 
+static float paced_distance(const char *a, const char *b, int kind, int ttype)
+{
+    int r1, g1, b1, r2, g2, b2;
+    float x[8], y[8];
+    int nx, ny, i;
+    tf p, q;
+    double d = 0.0;
+    if (m2g_color_parse(a, &r1, &g1, &b1) &&
+        m2g_color_parse(b, &r2, &g2, &b2)) {
+        d = (double)(r1 - r2) * (r1 - r2) +
+            (double)(g1 - g2) * (g1 - g2) + (double)(b1 - b2) * (b1 - b2);
+        return (float)sqrt(d);
+    }
+    if (kind == M2G_ANIM_TRANSFORM &&
+        parse_tf(a, ttype, &p) && parse_tf(b, p.type, &q) &&
+        p.type == q.type && p.n == q.n && p.type != 3) {
+        for (i = 0; i < p.n; i++) d += (double)(p.a[i] - q.a[i]) * (p.a[i] - q.a[i]);
+        return (float)sqrt(d);
+    }
+    nx = m2g_parse_float_list(a, x, 8);
+    ny = m2g_parse_float_list(b, y, 8);
+    if (nx > 0 && nx == ny) {
+        for (i = 0; i < nx; i++) d += (double)(x[i] - y[i]) * (x[i] - y[i]);
+        return (float)sqrt(d);
+    }
+    return -1.0f;
+}
+
 static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *right,
                       size_t cap, int *active, float *local_t)
 {
@@ -724,6 +752,37 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
         int i, j;
         float t = frac;
         if (n <= 0) return 0;
+        if (a->calc == 2 && n > 1) {
+            float cum[16];
+            float total = 0.0f;
+            int ok = 1;
+            cum[0] = 0.0f;
+            for (i = 0; i + 1 < n; i++) {
+                char sa[64], sb[64];
+                float d;
+                sample_at(sa, sizeof(sa), ps[i], ns[i]);
+                sample_at(sb, sizeof(sb), ps[i + 1], ns[i + 1]);
+                d = paced_distance(sa, sb, a->kind, a->ttype);
+                if (d < 0.0f) { ok = 0; break; }
+                total += d;
+                cum[i + 1] = total;
+            }
+            if (ok && total > 0.0f) {
+                float target = frac * total;
+                float d;
+                i = 0;
+                while (i + 2 < n && target > cum[i + 1]) i++;
+                if (i >= n - 1) i = n - 2;
+                d = cum[i + 1] - cum[i];
+                t = d > 0.0f ? (target - cum[i]) / d : 0.0f;
+                if (t < 0.0f) t = 0.0f;
+                if (t > 1.0f) t = 1.0f;
+                sample_at(left, cap, ps[i], ns[i]);
+                sample_at(right, cap, ps[i + 1], ns[i + 1]);
+                *local_t = t;
+                return 1;
+            }
+        }
         if (a->nkeys == n && n > 1) {
             if (a->calc == 1) {
                 i = 0;

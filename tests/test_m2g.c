@@ -2180,9 +2180,13 @@ static void test_m2g_smil_regressions(nj_vm *vm)
         "<animate attributeName=\"x\" from=\"0\" to=\"10\" calcMode=\"spline\" "
         "keyTimes=\"0;1\" keySplines=\"0.42 0 0.58 1\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
+        "<rect id=\"rp\" x=\"0\">"
+        "<animate attributeName=\"x\" values=\"0;10;30\" calcMode=\"paced\" "
+        "dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
         "</svg>";
     nj_ref img, doc, root, rv, rc, re, be, rs, rb, rt, rcol, rby, rm, rsk;
-    nj_ref rk, rd, rsp;
+    nj_ref rk, rd, rsp, rp;
     nj_value a[1], ret;
     nj_status st;
     int cr, cg, cb;
@@ -2206,8 +2210,9 @@ static void test_m2g_smil_regressions(nj_vm *vm)
     rk = doc_by_id(vm, doc, "rk");
     rd = doc_by_id(vm, doc, "rd");
     rsp = doc_by_id(vm, doc, "rsp");
+    rp = doc_by_id(vm, doc, "rp");
     OK(root && rv && rc && re && be && rs && rb && rt && rcol && rby &&
-       rm && rsk && rk && rd && rsp, "SMIL regression elements found");
+       rm && rsk && rk && rd && rsp && rp, "SMIL regression elements found");
     if (!root || !rv || !re || !be || !rc) return;
 
     /* beginElementAt(0)/endElementAt(0) at the same document time. */
@@ -2243,6 +2248,8 @@ static void test_m2g_smil_regressions(nj_vm *vm)
        "discrete keyTimes selects third value at 0.25");
     OK(anim_f(vm, rsp, "x") > 1.0f && anim_f(vm, rsp, "x") < 1.7f,
        "keySplines eases spline interpolation");
+    OK(anim_f(vm, rp, "x") > 7.49f && anim_f(vm, rp, "x") < 7.51f,
+       "paced interpolation weights value gaps equally");
 
     /* t = 1 */
     a[0].f = 1.0f;
