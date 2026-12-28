@@ -3100,7 +3100,7 @@ static void test_canvas_key_methods(nj_vm *vm)
 /* Preserve POWER's established raw code 27: games can use it for Back or
  * Pause.  Deliver press/release through the same Canvas path as other keys.
  * These fixture classes belong to this test, not to the runtime builtin ABI. */
-static int pk_down, pk_up, pk_code, pk_char;
+static int pk_down, pk_up, pk_repeat, pk_code, pk_char, pk_repeat_code;
 
 static nj_status pk_record(nj_vm *vm, nj_value *args, int down)
 {
@@ -3126,6 +3126,14 @@ NJ_NATIVE_FN(pk_released)
     return pk_record(vm, args, 0);
 }
 
+NJ_NATIVE_FN(pk_repeated)
+{
+    (void)vm; (void)th; (void)ret;
+    pk_repeat++;
+    pk_repeat_code = NJ_ARG_INT(args, 0);
+    return NJ_OK;
+}
+
 NJ_NATIVE_FN(pk_paint)
 {
     (void)vm; (void)th; (void)args; (void)ret;
@@ -3139,10 +3147,32 @@ static int pk_field(nj_vm *vm, nj_ref canvas, const char *name)
     return f ? nj_field_read_int(vm, canvas, f) : -1;
 }
 
-static void pk_normal_key(nj_vm *vm, nj_ref canvas, int key, nj_u4 ch,
-                          int code, int character, int suppressed)
+/*
+ * MIDP suppresses only game-key callbacks when suppressKeyEvents is set;
+ * typing keys, soft keys and other non-game keys still reach the Canvas.
+ */
+static int pk_suppress_key(int requested, int key)
 {
+    if (!requested) {
+        return 0;
+    }
+    switch (key) {
+    case NJ_KEY_UP: case NJ_KEY_DOWN: case NJ_KEY_LEFT: case NJ_KEY_RIGHT:
+    case NJ_KEY_FIRE: case NJ_KEY_GAME_A: case NJ_KEY_GAME_B:
+    case NJ_KEY_GAME_C: case NJ_KEY_GAME_D:
+    case NJ_KEY_2: case NJ_KEY_4: case NJ_KEY_5: case NJ_KEY_6: case NJ_KEY_8:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static void pk_normal_key(nj_vm *vm, nj_ref canvas, int key, nj_u4 ch,
+                          int code, int character, int requested)
+{
+    int suppressed = pk_suppress_key(requested, key);
     int downs = pk_down, ups = pk_up, ok = 0;
+
     OK(nj_midp_key_char(vm, key, 1, ch) == 1);
     OK(pk_down == downs + !suppressed && pk_up == ups);
     if (!suppressed) { OK(pk_code == code && pk_char == character); }
@@ -3184,22 +3214,25 @@ static void test_platform_power_key(nj_vm *vm)
     static const nj_builtin_method methods[] = {
         {"keyPressed", "(I)V", NJ_ACC_PUBLIC},
         {"keyReleased", "(I)V", NJ_ACC_PUBLIC},
+        {"keyRepeated", "(I)V", NJ_ACC_PROTECTED},
         {"paint", "(L" NJ_C_GRAPHICS ";)V", NJ_ACC_PUBLIC}
     };
     static const nj_builtin_class fixtures[] = {
-        {"test/PowerCanvas", NJ_C_CANVAS, NJ_ACC_PUBLIC, NULL, 0u, methods, 3u},
+        {"test/PowerCanvas", NJ_C_CANVAS, NJ_ACC_PUBLIC, NULL, 0u, methods, 4u},
 #if NJ_ENABLE_GAME_PACKAGE
-        {"test/PowerGameCanvas", NJ_C_GAMECANVAS, NJ_ACC_PUBLIC, NULL, 0u, methods, 3u}
+        {"test/PowerGameCanvas", NJ_C_GAMECANVAS, NJ_ACC_PUBLIC, NULL, 0u, methods, 4u}
 #endif
     };
     static const int keys[] = {
-        NJ_KEY_0, NJ_KEY_5, NJ_KEY_9, NJ_KEY_STAR, NJ_KEY_POUND,
+        NJ_KEY_0, NJ_KEY_2, NJ_KEY_4, NJ_KEY_5, NJ_KEY_6, NJ_KEY_8,
+        NJ_KEY_9, NJ_KEY_STAR, NJ_KEY_POUND,
         NJ_KEY_UP, NJ_KEY_DOWN, NJ_KEY_LEFT, NJ_KEY_RIGHT, NJ_KEY_FIRE,
         NJ_KEY_GAME_A, NJ_KEY_GAME_B, NJ_KEY_GAME_C, NJ_KEY_GAME_D,
         NJ_KEY_CLEAR, NJ_KEY_VOLUP, NJ_KEY_VOLDOWN
     };
     static const int codes[] = {
-        48, 53, 57, 42, 35, NJ_MIDP_KEY_UP, NJ_MIDP_KEY_DOWN,
+        48, 50, 52, 53, 54, 56, 57, 42, 35,
+        NJ_MIDP_KEY_UP, NJ_MIDP_KEY_DOWN,
         NJ_MIDP_KEY_LEFT, NJ_MIDP_KEY_RIGHT, NJ_MIDP_KEY_FIRE,
         NJ_MIDP_KEY_GAME_A, NJ_MIDP_KEY_GAME_B, NJ_MIDP_KEY_GAME_C,
         NJ_MIDP_KEY_GAME_D, NJ_MIDP_KEY_CLEAR, NJ_MIDP_KEY_VOLUP,
@@ -3215,7 +3248,8 @@ static void test_platform_power_key(nj_vm *vm)
         if (!cls) { return; }
         cls->methods[0].native = pk_pressed;
         cls->methods[1].native = pk_released;
-        cls->methods[2].native = pk_paint;
+        cls->methods[2].native = pk_repeated;
+        cls->methods[3].native = pk_paint;
     }
     for (variant = 0; variant < (NJ_ENABLE_GAME_PACKAGE ? 3 : 1); ++variant) {
         nj_ref canvas = nj_object_new(vm, fixtures[variant != 0].name);
@@ -3262,6 +3296,19 @@ static void test_platform_power_key(nj_vm *vm)
             vm->motorola_softkeys = (nj_u1)i;
             pk_normal_key(vm, canvas, NJ_KEY_SOFT_LEFT, 0u, i ? -21 : -6, 0, suppressed);
             pk_normal_key(vm, canvas, NJ_KEY_SOFT_RIGHT, 0u, i ? -22 : -7, 0, suppressed);
+        }
+        {
+            int before = pk_repeat;
+
+            OK(nj_midp_key_repeat(vm, NJ_KEY_UP) == 1);
+            OK(pk_repeat == before + !suppressed);
+            OK(nj_midp_key_repeat(vm, NJ_KEY_0) == 1);
+            OK(pk_repeat == before + !suppressed + 1);
+            OK(pk_repeat_code == 48);
+            OK(nj_midp_key_repeat(vm, NJ_KEY_5) == 1);
+            OK(pk_repeat == before + !suppressed + 1 + !suppressed);
+            OK(nj_midp_key_repeat(vm, NJ_KEY_SOFT_LEFT) == 1);
+            OK(pk_repeat == before + 2 * !suppressed + 2);
         }
         OK(nj_midp_set_current(vm, NULL) == NJ_OK);
         nj_root_release(vm, mark);

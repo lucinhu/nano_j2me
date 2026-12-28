@@ -707,6 +707,24 @@ int nj_midp_key(nj_vm *vm, int key, int down)
     return nj_midp_key_char(vm, key, down, 0u);
 }
 
+/*
+ * GameCanvas(suppressKeyEvents=true) suppresses Canvas key callbacks only for
+ * game keys.  Do not test the MIDP key code here: KEY_SOFTKEY1 shares its
+ * value with GAME_A, KEY_SOFTKEY2 with GAME_B and KEY_CLEAR with GAME_C.
+ */
+static int canvas_key_is_game(int key)
+{
+    switch (key) {
+    case NJ_KEY_UP: case NJ_KEY_DOWN: case NJ_KEY_LEFT: case NJ_KEY_RIGHT:
+    case NJ_KEY_FIRE: case NJ_KEY_GAME_A: case NJ_KEY_GAME_B:
+    case NJ_KEY_GAME_C: case NJ_KEY_GAME_D:
+    case NJ_KEY_2: case NJ_KEY_4: case NJ_KEY_5: case NJ_KEY_6: case NJ_KEY_8:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static int nj_midp_key_char_inner(nj_vm *vm, int key, int down, nj_u4 ch)
 {
     nj_ref d;
@@ -743,7 +761,14 @@ static int nj_midp_key_char_inner(nj_vm *vm, int key, int down, nj_u4 ch)
     if (isa(vm, d, NJ_C_CANVAS)) {
         int suppressed = isa(vm, d, NJ_C_GAMECANVAS) &&
                          fget(vm, d, NJ_C_GAMECANVAS, F_GC_SUPPRESS, D_BOOL);
+        int mute;
+
         canvas_keys_update(vm, d, code, down);
+        /*
+         * suppressKeyEvents only suppresses the defined game keys; other
+         * keys still have to reach Canvas.keyPressed()/keyReleased().
+         */
+        mute = suppressed && canvas_key_is_game(key);
 
         /*
          * A soft key belongs to the COMMANDS when the Canvas has any.  The
@@ -767,7 +792,7 @@ static int nj_midp_key_char_inner(nj_vm *vm, int key, int down, nj_u4 ch)
                 code = -22;
             }
             a[0].i = code;
-            if (!suppressed) {
+            if (!mute) {
                 (void)canvas_visible(vm, d);
                 (void)canvas_call(vm, d, down ? "keyPressed" : "keyReleased", 1,
                                   a);
@@ -818,9 +843,12 @@ int nj_midp_key_repeat(nj_vm *vm, int key)
             int suppressed = isa(vm, d, NJ_C_GAMECANVAS) &&
                              fget(vm, d, NJ_C_GAMECANVAS, F_GC_SUPPRESS,
                                   D_BOOL);
+            int mute;
+
             if (code == 0 && key != 0) {
                 code = (key > 0 && key < 0x10000) ? key : 0;
             }
+            mute = suppressed && canvas_key_is_game(key);
             if (code != 0 && !(cmd_count(vm, d) > 0 &&
                                (key == NJ_KEY_SOFT_LEFT ||
                                 key == NJ_KEY_SOFT_RIGHT))) {
@@ -832,7 +860,7 @@ int nj_midp_key_repeat(nj_vm *vm, int key)
                     code = -22;
                 }
                 a[0].i = code;
-                if (!suppressed) {
+                if (!mute) {
                     (void)canvas_visible(vm, d);
                     (void)canvas_call(vm, d, "keyRepeated", 1, a);
                 }

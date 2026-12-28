@@ -466,6 +466,15 @@ pressed again. `test_game` covers repeated polls, simultaneous directions,
 release, quick taps, suppressed callbacks, hidden polling, and the initial state
 after showing or re-showing a Canvas.
 
+`GameCanvas(suppressKeyEvents=true)` suppresses callbacks only for game keys
+(direction keys, FIRE, GAME_A..GAME_D and the numeric keys mapped to game
+actions). Other keys - including soft keys, CLEAR, POWER, volume and typed
+characters - still reach `keyPressed`, `keyReleased` and `keyRepeated`.
+Classification happens before the MIDP key-code translation because
+`KEY_SOFTKEY1`, `KEY_SOFTKEY2` and `KEY_CLEAR` share codes with `GAME_A`,
+`GAME_B` and `GAME_C`; `test_lcdui` covers all of these paths for a plain
+Canvas and both GameCanvas suppression modes.
+
 Fresh SDL2 runs of the original farm JAR reached the yard. Holding the keyboard
 Down key moved the character continuously, and releasing it stopped movement.
 A separate replay injected one SDL mouse-down on the virtual Up key, followed

@@ -46,6 +46,25 @@ directory, and the commit carries the text that quotes it.
   `test_lcdui` (11,880 checks, 0 failures), or `test_gamecanvas_flush` (16,922
   checks, 0 failures).
 
+## 2026-12-29 GameCanvas suppresses only game-key callbacks
+
+- **VERIFIED** `test_lcdui` runs **12,351 assertions in each of three
+  create/run/destroy rounds, 0 failures**, and `test_game` runs **795
+  assertions x 3 rounds, 0 failures**. The LCDUI fixture observes real
+  `Canvas.keyPressed/keyReleased/keyRepeated` callbacks for a plain Canvas and
+  both GameCanvas suppression modes while dispatching numeric, directional,
+  FIRE, GAME_A..D, CLEAR, volume and both soft-key encodings.
+- Implementation: `canvas_key_is_game()` in `src/midp/lcdui/input.inc`
+  classifies the port key before MIDP code translation. This is necessary
+  because `KEY_SOFTKEY1`, `KEY_SOFTKEY2` and `KEY_CLEAR` share MIDP codes with
+  `GAME_A` (-6), `GAME_B` (-7) and `GAME_C` (-8); checking the translated code
+  wrongly suppressed soft keys and CLEAR. Both `keyPressed/keyReleased` and
+  `keyRepeated` paths use the helper.
+- Full build (135 targets) succeeds. `ctest --test-dir build` reports **235/238
+  passed**; the three failures are the pre-existing environment-dependent
+  `check_reference_frame*` tests. AddressSanitizer builds of `test_lcdui` and
+  `test_game` also pass.
+
 ## 2026-12-27 JSR-226 M2G and SVG support
 
 - **VERIFIED** `test_m2g` runs **605 checks, 0 failed** and covers the 23
