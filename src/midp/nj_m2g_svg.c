@@ -678,48 +678,69 @@ static int xnode_in_tree(const m2g_doc *d, const m2g_node *n)
     return 0;
 }
 
+static int xnode_ctm_walk(const m2g_doc *d, const m2g_node *n,
+                          m2g_matrix *m, float *vw, float *vh)
+{
+    const char *name;
+    if (!n) return 0;
+    if (n != d->root_elem) {
+        if (!n->parent) return 0;
+        if (!xnode_ctm_walk(d, n->parent, m, vw, vh)) return 0;
+    }
+    xnode_matrix((m2g_node *)n, m);
+    name = n->name ? n->name : "";
+    if (n != d->root_elem && xseq(name, "svg")) {
+        const char *vbs = m2g_node_attr((m2g_node *)n, "viewBox");
+        float nw = xsvg_len(n, "width", *vw, *vw);
+        float nh = xsvg_len(n, "height", *vh, *vh);
+        float xx = xnode_coord((m2g_node *)n, "x", *vw, 0.0f);
+        float yy = xnode_coord((m2g_node *)n, "y", *vh, 0.0f);
+        m2g_mat_translate(m, xx, yy);
+        if (!vbs) vbs = m2g_node_attr((m2g_node *)n, "viewbox");
+        if (vbs) {
+            float vb[4];
+            if (m2g_parse_float_list(vbs, vb, 4) == 4) {
+                m2g_matrix vm;
+                m2g_view_matrix(vb, nw, nh,
+                                m2g_node_attr((m2g_node *)n,
+                                              "preserveAspectRatio"),
+                                &vm);
+                m2g_mat_mul(m, &vm);
+            }
+        }
+        *vw = nw;
+        *vh = nh;
+    }
+    return 1;
+}
+
 int m2g_node_screen_ctm(const m2g_doc *d, const m2g_node *n,
                         float vw, float vh, m2g_matrix *out)
 {
-    const m2g_node *chain[80];
-    int depth = 0, i;
     m2g_matrix m;
-
-    if (!out || !xnode_in_tree(d, n)) return 0;
-    for (i = 0; depth < 80; n = n->parent) {
-        chain[depth++] = n;
-        if (n == d->root_elem) break;
-    }
-    if (!depth) return 0;
+    if (!out || !d || !xnode_in_tree(d, n)) return 0;
+    if (!(vw > 0.0f)) vw = (float)(d->width > 0 ? d->width : 1);
+    if (!(vh > 0.0f)) vh = (float)(d->height > 0 ? d->height : 1);
     m2g_doc_view_matrix(d, vw, vh, &m);
-    for (i = depth - 1; i >= 0; i--) {
-        m2g_node *c = (m2g_node *)chain[i];
-        const char *name = c->name ? c->name : "";
-        xnode_matrix(c, &m);
-        if (i != depth - 1 && xseq(name, "svg")) {
-            const char *vbs = m2g_node_attr(c, "viewBox");
-            float nw = xsvg_len(c, "width", vw, vw);
-            float nh = xsvg_len(c, "height", vh, vh);
-            float xx = xnode_coord(c, "x", vw, 0.0f);
-            float yy = xnode_coord(c, "y", vh, 0.0f);
-            m2g_mat_translate(&m, xx, yy);
-            if (!vbs) vbs = m2g_node_attr(c, "viewbox");
-            if (vbs) {
-                float vb[4];
-                if (m2g_parse_float_list(vbs, vb, 4) == 4) {
-                    m2g_matrix vm;
-                    m2g_view_matrix(vb, nw, nh,
-                                    m2g_node_attr(c, "preserveAspectRatio"),
-                                    &vm);
-                    m2g_mat_mul(&m, &vm);
-                }
-            }
-            vw = nw;
-            vh = nh;
-        }
-    }
+    if (!xnode_ctm_walk(d, n, &m, &vw, &vh)) return 0;
     *out = m;
     return 1;
+}
+
+static void xnode_parent_viewport(const m2g_doc *d, const m2g_node *n,
+                                  float *vw, float *vh)
+{
+    float w = (float)(d && d->width > 0 ? d->width : 1);
+    float h = (float)(d && d->height > 0 ? d->height : 1);
+    if (n && n != &d->root) {
+        if (n->parent) xnode_parent_viewport(d, n->parent, &w, &h);
+        if (xseq(n->name ? n->name : "", "svg")) {
+            w = xsvg_len(n, "width", w, w);
+            h = xsvg_len(n, "height", h, h);
+        }
+    }
+    *vw = w;
+    *vh = h;
 }
 
 static void xbb_point(float b[4], int *has, float x, float y)
@@ -822,6 +843,10 @@ static void xbb_node(nj_vm *vm, m2g_node *n, float b[4], int *has,
     float x, y, w, h, r;
     if (!n || depth > 64) return;
     name = n->name ? n->name : "";
+    if (xseq(name, "svg")) {
+        vw = xsvg_len(n, "width", vw, vw);
+        vh = xsvg_len(n, "height", vh, vh);
+    }
     if (xseq(name, "rect")) {
         w = xnode_len(n, "width", vw, 0.0f);
         h = xnode_len(n, "height", vh, 0.0f);
@@ -851,9 +876,18 @@ static void xbb_node(nj_vm *vm, m2g_node *n, float b[4], int *has,
         xbb_point(b, has, x, y);
     } else if (xseq(name, "polyline") || xseq(name, "polygon")) {
         const char *pts = m2g_node_attr(n, "points");
-        float v[256];
-        int k, m = pts ? m2g_parse_float_list(pts, v, 256) : 0;
-        for (k = 0; k + 1 < m; k += 2) xbb_point(b, has, v[k], v[k + 1]);
+        const char *q = pts;
+        while (q && *q) {
+            float px, py;
+            while (*q == ' ' || *q == '\t' || *q == '\r' ||
+                   *q == '\n' || *q == ',') q++;
+            if (!*q) break;
+            if (!parse_f_advance(&q, &px, 0)) break;
+            while (*q == ' ' || *q == '\t' || *q == '\r' ||
+                   *q == '\n' || *q == ',') q++;
+            if (!parse_f_advance(&q, &py, 0)) break;
+            xbb_point(b, has, px, py);
+        }
     } else if (xseq(name, "path")) {
         const char *d = m2g_node_attr(n, "d");
         if (d) xbb_path(vm, d, b, has);
@@ -951,8 +985,12 @@ void m2g_node_local_bbox(nj_vm *vm, m2g_node *n, float b[4], int *has)
     float vw, vh;
     *has = 0;
     if (!n) return;
-    vw = (float)(n->doc && n->doc->width > 0 ? n->doc->width : 1);
-    vh = (float)(n->doc && n->doc->height > 0 ? n->doc->height : 1);
+    if (n->doc) {
+        xnode_parent_viewport(n->doc, n->parent, &vw, &vh);
+    } else {
+        vw = 1.0f;
+        vh = 1.0f;
+    }
     xbb_node(vm, n, b, has, vw, vh, 0);
 }
 
@@ -1465,6 +1503,15 @@ const char *m2g_node_attr(m2g_node *n, const char *name)
     return NULL;
 }
 
+const char *m2g_node_override(const m2g_node *n, const char *name)
+{
+    int i;
+    if (!n || !name) return NULL;
+    for (i = 0; i < n->novr; i++)
+        if (xseq(n->ovr[i].name, name)) return n->ovr[i].value;
+    return NULL;
+}
+
 void m2g_node_clear_overrides(nj_vm *vm, m2g_node *n)
 {
     int i;
@@ -1508,6 +1555,13 @@ void m2g_node_set_override(nj_vm *vm, m2g_node *n, const char *name,
     if (n->ovr[n->novr].name && n->ovr[n->novr].value) n->novr++;
 }
 
+static void xnotify_attr_changed(nj_vm *vm, m2g_node *n)
+{
+    if (!n || !n->doc || !n->doc->image) return;
+    m2g_image_on_href_change(vm, n);
+    if (m2g_node_is_animation(n)) m2g_anim_rebuild(vm, n->doc);
+}
+
 void m2g_node_set_attr(nj_vm *vm, m2g_node *n, const char *name,
                        const char *value)
 {
@@ -1522,14 +1576,12 @@ void m2g_node_set_attr(nj_vm *vm, m2g_node *n, const char *name,
                 for (j = i + 1; j < n->nattrs; j++)
                     n->attrs[j - 1] = n->attrs[j];
                 n->nattrs--;
-                if (n->doc && n->doc->image)
-                    m2g_image_on_href_change(vm, n);
+                xnotify_attr_changed(vm, n);
                 return;
             }
             if (n->attrs[i].value) nj_host_free(vm, n->attrs[i].value);
             n->attrs[i].value = m2g_strdup(vm, value);
-            if (n->doc && n->doc->image)
-                m2g_image_on_href_change(vm, n);
+            xnotify_attr_changed(vm, n);
             return;
         }
     }
@@ -1549,8 +1601,7 @@ void m2g_node_set_attr(nj_vm *vm, m2g_node *n, const char *name,
     n->attrs[n->nattrs].name = m2g_strdup(vm, name);
     n->attrs[n->nattrs].value = m2g_strdup(vm, value);
     n->nattrs++;
-    if (n->doc && n->doc->image)
-        m2g_image_on_href_change(vm, n);
+    xnotify_attr_changed(vm, n);
 }
 
 void m2g_node_remove_attr(nj_vm *vm, m2g_node *n, const char *name)
@@ -1669,6 +1720,64 @@ m2g_node *m2g_doc_create_element(nj_vm *vm, m2g_doc *d, const char *ns,
     node_set_name(vm, n, colon, xslen(colon));
     node_set_ns(vm, n, ns ? ns : M2G_NS_SVG);
     return n;
+}
+
+int m2g_elem_supported(const char *name)
+{
+    static const char *const names[] = {
+        "rect", "circle", "ellipse", "line", "path", "use", "image",
+        "text", "a", "g", "polyline", "polygon", "svg", "defs",
+        "switch", "title", "desc", "metadata", "style", "animate",
+        "animateColor", "animateTransform", "animateMotion", "set",
+        "stop", "linearGradient", "radialGradient", "tspan"
+    };
+    unsigned i;
+    if (!name) return 0;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (xseq(name, names[i])) return 1;
+    return 0;
+}
+
+static int xelem_is_anim(const char *name)
+{
+    return name && (xseq(name, "animate") || xseq(name, "animateColor") ||
+                    xseq(name, "animateTransform") ||
+                    xseq(name, "animateMotion") || xseq(name, "set"));
+}
+
+static int xelem_is_desc(const char *name)
+{
+    return name && (xseq(name, "title") || xseq(name, "desc") ||
+                    xseq(name, "metadata"));
+}
+
+static int xelem_is_leaf(const char *name)
+{
+    return name && (xseq(name, "rect") || xseq(name, "circle") ||
+                    xseq(name, "ellipse") || xseq(name, "line") ||
+                    xseq(name, "path") || xseq(name, "polyline") ||
+                    xseq(name, "polygon") || xseq(name, "image") ||
+                    xseq(name, "use") || xseq(name, "stop"));
+}
+
+int m2g_child_allowed(const m2g_node *parent, const char *child)
+{
+    const char *pn = parent && parent->name ? parent->name : "#document";
+    if (!child || !m2g_elem_supported(child)) return 0;
+    if (xseq(pn, "#document")) return xseq(child, "svg");
+    if (xseq(pn, "title") || xseq(pn, "desc")) return 0;
+    if (xelem_is_desc(child)) return 1;
+    if (xelem_is_anim(child)) {
+        if (xseq(pn, "stop") || xelem_is_anim(pn)) return 0;
+        return 1;
+    }
+    if (xelem_is_anim(pn) || xseq(pn, "stop")) return 0;
+    if (xelem_is_leaf(pn)) return 0;
+    if (xseq(pn, "text") || xseq(pn, "tspan"))
+        return xseq(child, "tspan") || xseq(child, "a");
+    if (xseq(pn, "linearGradient") || xseq(pn, "radialGradient"))
+        return xseq(child, "stop");
+    return 1;
 }
 
 m2g_node *m2g_doc_root(m2g_doc *d) { return d ? &d->root : NULL; }
@@ -2015,13 +2124,21 @@ static m2g_node *parse_element(parser *p, m2g_node *parent, int depth)
     p->pos++;
     if (!p_name(p, qname, sizeof(qname))) return NULL;
     if (!qname[0]) { perr(p, "empty element name"); return NULL; }
-    n = node_alloc(p->vm, p->doc);
-    if (!n) { perr(p, "out of memory"); return NULL; }
     colon = qname;
     {
         const char *q = qname;
         while (*q) { if (*q == ':') { colon = q + 1; break; } q++; }
     }
+    if (!m2g_elem_supported(colon)) {
+        perr(p, "unsupported element");
+        return NULL;
+    }
+    if (parent && !m2g_child_allowed(parent, colon)) {
+        perr(p, "element not allowed in this context");
+        return NULL;
+    }
+    n = node_alloc(p->vm, p->doc);
+    if (!n) { perr(p, "out of memory"); return NULL; }
     node_set_name(p->vm, n, colon, xslen(colon));
     n->parent = parent;
 
@@ -2179,7 +2296,8 @@ static int doc_has_duplicate_id(nj_vm *vm, m2g_doc *d)
     return 0;
 }
 
-static int use_ref_valid(m2g_doc *d, m2g_node *use, int depth)
+static int use_ref_valid(m2g_doc *d, m2g_node *use, m2g_node *extra,
+                         int depth)
 {
     m2g_node *target, *u;
     const char *href;
@@ -2188,11 +2306,20 @@ static int use_ref_valid(m2g_doc *d, m2g_node *use, int depth)
     if (!href) href = m2g_node_attr(use, "href");
     if (!href || href[0] != '#' || !href[1]) return 0;
     target = m2g_doc_get_element_by_id(d, href + 1);
+    if (!target && extra) {
+        for (u = extra; u; u = node_next_preorder(u, extra)) {
+            const char *v = m2g_node_attr(u, "id");
+            if (v && xseq(v, href + 1)) {
+                target = u;
+                break;
+            }
+        }
+    }
     if (!target) return 0;
     if (target == use || m2g_node_is_ancestor(target, use)) return 0;
     for (u = target; u; u = node_next_preorder(u, target)) {
         if (!u->name || !xseq(u->name, "use")) continue;
-        if (!use_ref_valid(d, u, depth + 1)) return 0;
+        if (!use_ref_valid(d, u, extra, depth + 1)) return 0;
     }
     return 1;
 }
@@ -2203,7 +2330,19 @@ static int doc_uses_valid(m2g_doc *d)
     if (!d || !d->root_elem) return 1;
     root = d->root_elem;
     for (n = root; n; n = node_next_preorder(n, root)) {
-        if (n->name && xseq(n->name, "use") && !use_ref_valid(d, n, 0))
+        if (n->name && xseq(n->name, "use") && !use_ref_valid(d, n, NULL, 0))
+            return 0;
+    }
+    return 1;
+}
+
+int m2g_use_subtree_valid(m2g_doc *d, m2g_node *subtree)
+{
+    m2g_node *n;
+    if (!d || !subtree) return 0;
+    for (n = subtree; n; n = node_next_preorder(n, subtree)) {
+        if (n->name && xseq(n->name, "use") &&
+            !use_ref_valid(d, n, subtree, 0))
             return 0;
     }
     return 1;

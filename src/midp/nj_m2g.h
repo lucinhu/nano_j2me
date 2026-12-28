@@ -170,12 +170,16 @@ m2g_node *m2g_doc_root_element(m2g_doc *d);
 m2g_node *m2g_doc_create_element(nj_vm *vm, m2g_doc *d, const char *ns,
                                  const char *qname);
 m2g_node *m2g_doc_get_element_by_id(m2g_doc *d, const char *id);
+int m2g_elem_supported(const char *name);
+int m2g_child_allowed(const m2g_node *parent, const char *child);
+int m2g_use_subtree_valid(m2g_doc *d, m2g_node *subtree);
 int m2g_node_is_ancestor(m2g_node *anc, m2g_node *node);
 void m2g_node_detach(m2g_node *n);
 void m2g_node_append(m2g_doc *d, m2g_node *parent, m2g_node *child);
 void m2g_node_insert_before(m2g_doc *d, m2g_node *parent, m2g_node *child,
                             m2g_node *ref);
 const char *m2g_node_attr(m2g_node *n, const char *name);
+const char *m2g_node_override(const m2g_node *n, const char *name);
 void m2g_node_set_attr(nj_vm *vm, m2g_node *n, const char *name,
                        const char *value);
 void m2g_node_remove_attr(nj_vm *vm, m2g_node *n, const char *name);
@@ -183,8 +187,11 @@ void m2g_node_set_override(nj_vm *vm, m2g_node *n, const char *name,
                            const char *value);
 void m2g_node_clear_overrides(nj_vm *vm, m2g_node *n);
 void m2g_anim_init(nj_vm *vm, m2g_doc *d);
+void m2g_anim_rebuild(nj_vm *vm, m2g_doc *d);
 void m2g_anim_update(nj_vm *vm, m2g_doc *d, float time);
 void m2g_anim_free(nj_vm *vm, m2g_doc *d);
+int m2g_node_is_animation(const m2g_node *n);
+int m2g_subtree_has_animation(const m2g_node *n);
 void m2g_anim_begin(nj_vm *vm, m2g_node *n, float offset);
 void m2g_anim_end(nj_vm *vm, m2g_node *n, float offset);
 int m2g_anim_underlying(m2g_node *n, const char *name, char *out, size_t cap);

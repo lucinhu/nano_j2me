@@ -816,31 +816,42 @@ static int m2g_subtree_has_id(const m2g_node *n)
 static nj_status m2g_check_child_move(nj_vm *vm, m2g_node *parent,
                                       m2g_node *child)
 {
-    const char *v;
     if (!child || !parent)
         return nj_throw(vm, "java/lang/NullPointerException", "child is null");
     if (!parent->doc || child->doc != parent->doc)
         return m2g_dom(vm, DOM_WRONG_DOCUMENT_ERR, "different document");
+    if (m2g_is_doc_node(parent))
+        return m2g_dom(vm, DOM_HIERARCHY_REQUEST_ERR,
+                       "Document nodes do not accept children");
     if (child == parent)
         return m2g_dom(vm, DOM_HIERARCHY_REQUEST_ERR, "node cannot contain itself");
     if (m2g_is_doc_node(child))
         return m2g_dom(vm, DOM_HIERARCHY_REQUEST_ERR, "document root not insertable");
     if (m2g_node_is_ancestor(child, parent))
         return m2g_dom(vm, DOM_HIERARCHY_REQUEST_ERR, "cycle in document tree");
+    if (!child->name || !m2g_elem_supported(child->name))
+        return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "unsupported child element");
     if (child->parent && m2g_is_doc_node(child->parent) &&
         !m2g_is_doc_node(parent))
         return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR,
                        "document root element cannot be moved");
-    if (m2g_is_doc_node(parent)) {
-        if (child->name && child->name[0] == '#')
-            return m2g_dom(vm, DOM_HIERARCHY_REQUEST_ERR, "document accepts only elements");
-        if (parent->doc->root_elem && parent->doc->root_elem != child)
-            return m2g_dom(vm, DOM_HIERARCHY_REQUEST_ERR, "document already has a root element");
-    }
+    if (!m2g_child_allowed(parent, child->name))
+        return m2g_dom(vm, DOM_HIERARCHY_REQUEST_ERR,
+                       "child element not allowed in this parent");
     if (child->parent && m2g_subtree_has_id(child))
         return m2g_dom(vm, DOM_INVALID_ACCESS_ERR, "element with id cannot be moved");
-    (void)v;
+    if (!m2g_use_subtree_valid(parent->doc, child))
+        return m2g_dom(vm, DOM_INVALID_STATE_ERR, "invalid use reference in subtree");
     return NJ_OK;
+}
+
+static void m2g_after_dom_change(nj_vm *vm, m2g_node *target,
+                                 m2g_node *subtree, nj_ref owner)
+{
+    if (!target || !target->doc || !target->doc->image) return;
+    if (m2g_subtree_has_animation(subtree))
+        m2g_anim_rebuild(vm, target->doc);
+    m2g_image_reconcile(vm, target->doc->image, owner);
 }
 
 NJFN(m2g_node_append_child)
@@ -856,8 +867,7 @@ NJFN(m2g_node_append_child)
     st = m2g_check_child_move(vm, n, c);
     if (st != NJ_OK) return st;
     m2g_node_append(n->doc, n, c);
-    if (n->doc && n->doc->image)
-        m2g_image_reconcile(vm, n->doc->image, owner);
+    m2g_after_dom_change(vm, n, c, owner);
     ret->r = arg;
     return NJ_OK;
 }
@@ -868,15 +878,17 @@ NJFN(m2g_node_remove_child)
     nj_ref arg = NJ_ARG_REF(args, 0);
     m2g_node *n = m2g_arg_node(vm, self);
     m2g_node *c = m2g_arg_node(vm, arg);
+    nj_ref owner = m2g_owner(vm, self);
     if (!n) return nj_throw(vm, "java/lang/NullPointerException", "node is null");
     if (!c) return nj_throw(vm, "java/lang/NullPointerException", "oldChild is null");
-    if (c->parent != n)
-        return m2g_dom(vm, DOM_NOT_FOUND_ERR, "child not found");
     if (m2g_is_doc_node(n))
         return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "cannot remove document root");
+    if (c->parent != n)
+        return m2g_dom(vm, DOM_NOT_FOUND_ERR, "child not found");
     if (m2g_subtree_has_id(c))
         return m2g_dom(vm, DOM_INVALID_ACCESS_ERR, "element with id cannot be removed");
     m2g_node_detach(c);
+    m2g_after_dom_change(vm, n, c, owner);
     ret->r = arg;
     return NJ_OK;
 }
@@ -901,8 +913,7 @@ NJFN(m2g_node_native_insert_before)
         if (r == c) { ret->r = arg; return NJ_OK; }
     }
     m2g_node_insert_before(n->doc, n, c, r);
-    if (n->doc && n->doc->image)
-        m2g_image_reconcile(vm, n->doc->image, owner);
+    m2g_after_dom_change(vm, n, c, owner);
     ret->r = arg;
     return NJ_OK;
 }
@@ -950,21 +961,8 @@ NJFN(m2g_doc_create_element_ns)
     m2g_jstr(vm, ns, nbuf, (int)sizeof(nbuf));
     if (!m2g_ceq(nbuf, M2G_NS_SVG))
         return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "only the SVG namespace is supported");
-    {
-        static const char *const names[] = {
-            "rect", "circle", "ellipse", "line", "path", "use", "image",
-            "text", "a", "g", "polyline", "polygon", "svg", "defs",
-            "switch", "title", "desc", "metadata", "style", "animate",
-            "animateColor", "animateTransform", "animateMotion", "set",
-            "stop", "linearGradient", "radialGradient", "tspan"
-        };
-        unsigned i;
-        int ok = 0;
-        for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
-            if (m2g_ceq(qbuf, names[i])) { ok = 1; break; }
-        if (!ok)
-            return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "unsupported element name");
-    }
+    if (!m2g_elem_supported(qbuf))
+        return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "unsupported element name");
     e = m2g_doc_create_element(vm, n->doc, M2G_NS_SVG, qbuf);
     if (!e) return nj_throw_oom(vm);
     ret->r = m2g_wrap_node(vm, owner, e);

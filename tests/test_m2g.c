@@ -766,6 +766,39 @@ static void test_m2g_dom(nj_vm *vm)
     OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 3),
        "Document rejects a second document element");
     clear_exc(vm);
+
+    /* font-weight returns computed numeric values, including inheritance. */
+    {
+        const char *wxml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\">"
+            "<g id=\"wg\" font-weight=\"bold\">"
+            "<text id=\"w1\" font-weight=\"lighter\">W</text>"
+            "<text id=\"w2\" font-weight=\"bolder\">W</text>"
+            "<text id=\"w3\">W</text></g>"
+            "<text id=\"w4\" style=\"font-weight:900\">W</text>"
+            "<text id=\"w5\">W</text></svg>";
+        static const struct { const char *id; const char *want; } cases[] = {
+            { "w1", "400" }, { "w2", "900" }, { "w3", "700" },
+            { "w4", "900" }, { "w5", "400" }
+        };
+        nj_ref wi = new_svg_image(vm, wxml);
+        nj_ref wd = wi ? get_doc(vm, wi) : NULL;
+        unsigned i;
+        OK(wi != NULL && wd != NULL, "font-weight fixture parses");
+        if (wi && wd) {
+            for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+                nj_ref we = doc_by_id(vm, wd, cases[i].id);
+                ret.r = NULL;
+                a[0].r = nj_string_new(vm, "font-weight");
+                if (we)
+                    call_ref(vm, we, "org/w3c/dom/svg/SVGElement", "getTrait",
+                             "(Ljava/lang/String;)Ljava/lang/String;",
+                             a, &ret.r);
+                OK(we && str_is(ret.r, cases[i].want),
+                   "computed font-weight trait is numeric");
+            }
+        }
+    }
 }
 
 static nj_ref make_elem(nj_vm *vm, nj_ref doc, const char *qname)
@@ -789,6 +822,85 @@ static nj_status set_trait_str(nj_vm *vm, nj_ref el, const char *name,
     a[1].r = value ? nj_string_new(vm, value) : NULL;
     return nj_call(vm, el, "org/w3c/dom/svg/SVGElement", "setTrait",
                    "(Ljava/lang/String;Ljava/lang/String;)V", a, NULL);
+}
+
+static void test_m2g_dom_audit(nj_vm *vm)
+{
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref img, doc, root, r1, g1, child, use, use2, bad;
+    nj_value a[3], ret;
+    nj_status st;
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+        "<g id=\"g1\"><rect id=\"r1\" x=\"0\" y=\"0\" width=\"5\" height=\"5\"/>"
+        "</g></svg>");
+    OK(img != NULL, "DOM audit fixture parses");
+    if (!img) { nj_root_release(vm, mark); return; }
+    doc = get_doc(vm, img);
+    root = get_root(vm, doc);
+    r1 = doc_by_id(vm, doc, "r1");
+    g1 = doc_by_id(vm, doc, "g1");
+    OK(doc && root && r1 && g1, "DOM audit fixture nodes found");
+    if (!doc || !root || !r1 || !g1) { nj_root_release(vm, mark); return; }
+
+    a[0].r = root;
+    st = call_ref(vm, doc, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 3),
+       "Document.appendChild rejects element child");
+    clear_exc(vm);
+
+    child = make_elem(vm, doc, "rect");
+    OK(child != NULL, "create rect child");
+    a[0].r = child;
+    st = call_ref(vm, r1, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 3),
+       "rect rejects nested rect child");
+    clear_exc(vm);
+
+    bad = make_elem(vm, doc, "bogus");
+    OK(bad == NULL && is_exc_code(vm, "org/w3c/dom/DOMException", 9),
+       "createElementNS rejects unsupported element");
+    clear_exc(vm);
+
+    use = make_elem(vm, doc, "use");
+    a[0].r = nj_string_new(vm, "http://www.w3.org/1999/xlink");
+    a[1].r = nj_string_new(vm, "href");
+    a[2].r = nj_string_new(vm, "#missing");
+    st = call_ref(vm, use, "org/w3c/dom/svg/SVGElement", "setTraitNS",
+                  "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                  a, NULL);
+    OK(st == NJ_OK, "setTraitNS works on detached use");
+    a[0].r = use;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, NULL);
+    OK(st != NJ_OK && is_exc_code(vm, "org/w3c/dom/DOMException", 11),
+       "append rejects use with invalid href");
+    clear_exc(vm);
+
+    use2 = make_elem(vm, doc, "use");
+    a[0].r = nj_string_new(vm, "http://www.w3.org/1999/xlink");
+    a[1].r = nj_string_new(vm, "href");
+    a[2].r = nj_string_new(vm, "#g1");
+    st = call_ref(vm, use2, "org/w3c/dom/svg/SVGElement", "setTraitNS",
+                  "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                  a, NULL);
+    OK(st == NJ_OK, "setTraitNS valid href on detached use");
+    a[0].r = use2;
+    st = call_ref(vm, root, "org/w3c/dom/Node", "appendChild",
+                  "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, NULL);
+    OK(st == NJ_OK && !nj_has_exception(vm),
+       "append accepts use with valid href");
+    clear_exc(vm);
+
+    bad = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><bogus/></svg>");
+    OK(bad == NULL && has_exc(vm, "java/io/IOException"),
+       "parser rejects unsupported element");
+    clear_exc(vm);
+    nj_root_release(vm, mark);
 }
 
 static nj_ref new_svg_image_handler(nj_vm *vm, const char *xml,
@@ -1222,6 +1334,85 @@ static void test_m2g_geometry(nj_vm *vm)
                     "bbox resolves use x/y lengths and units");
         }
     }
+}
+
+static void test_m2g_geometry_audit(nj_vm *vm)
+{
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref img, doc, el, m;
+    nj_value a[1], r;
+    nj_status st;
+    char xml[16384];
+    size_t off;
+    int i;
+
+    img = new_svg_image(vm,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\">"
+        "<g><svg x=\"0\" y=\"0\" width=\"100\" height=\"100\" "
+        "viewBox=\"0 0 100 100\">"
+        "<rect id=\"pct\" x=\"50%\" y=\"0\" width=\"10\" height=\"10\"/>"
+        "</svg></g></svg>");
+    OK(img != NULL, "nested viewport fixture parses");
+    if (img) {
+        doc = get_doc(vm, img);
+        el = doc_by_id(vm, doc, "pct");
+        OK(el != NULL, "nested viewport rect found");
+        if (el)
+            rect_is(vm, geom_rect(vm, el,
+                                  "org/w3c/dom/svg/SVGLocatableElement",
+                                  "getBBox"),
+                    50, 0, 10, 10,
+                    "percentage bbox resolves against nested svg viewport");
+    }
+
+    off = (size_t)snprintf(xml, sizeof(xml),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"20\">"
+        "<polyline id=\"pl\" points=\"");
+    for (i = 0; i < 300 && off + 16 < sizeof(xml); i++)
+        off += (size_t)snprintf(xml + off, sizeof(xml) - off, "%d,0%s",
+                                i, i == 299 ? "" : " ");
+    off += (size_t)snprintf(xml + off, sizeof(xml) - off,
+                            "\" fill=\"none\" stroke=\"#000\"/></svg>");
+    img = new_svg_image(vm, xml);
+    OK(img != NULL, "long polyline fixture parses");
+    if (img) {
+        doc = get_doc(vm, img);
+        el = doc_by_id(vm, doc, "pl");
+        OK(el != NULL, "long polyline element found");
+        if (el)
+            rect_is(vm, geom_rect(vm, el,
+                                  "org/w3c/dom/svg/SVGLocatableElement",
+                                  "getBBox"),
+                    0, 0, 299, 0, "polyline bbox includes point past 128 pairs");
+    }
+
+    off = (size_t)snprintf(xml, sizeof(xml),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">");
+    for (i = 0; i < 100 && off + 64 < sizeof(xml); i++)
+        off += (size_t)snprintf(xml + off, sizeof(xml) - off,
+                                "<g transform=\"translate(1,0)\">");
+    off += (size_t)snprintf(xml + off, sizeof(xml) - off,
+                            "<rect id=\"deep\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/>");
+    for (i = 0; i < 100 && off + 8 < sizeof(xml); i++)
+        off += (size_t)snprintf(xml + off, sizeof(xml) - off, "</g>");
+    snprintf(xml + off, sizeof(xml) - off, "</svg>");
+    img = new_svg_image(vm, xml);
+    OK(img != NULL, "deep nested group fixture parses");
+    if (img) {
+        doc = get_doc(vm, img);
+        el = doc_by_id(vm, doc, "deep");
+        m = el ? geom_ctm(vm, el) : NULL;
+        OK(m != NULL, "deep element has screen CTM");
+        if (m) {
+            a[0].i = 4;
+            r.f = -1.0f;
+            st = call_val(vm, m, "org/w3c/dom/svg/SVGMatrix",
+                          "getComponent", "(I)F", a, &r);
+            OK(st == NJ_OK && r.f > 99.99f && r.f < 100.01f,
+               "screen CTM accounts for 100 nested group transforms");
+        }
+    }
+    nj_root_release(vm, mark);
 }
 
 static void test_m2g_resources_events(nj_vm *vm)
@@ -2041,6 +2232,61 @@ static void test_m2g_image_render(nj_vm *vm)
         OK(ink_px == ink_large, "px units on text and font-size are honoured");
     }
 
+    /* Numeric and keyword font weights must select the bold font. */
+    {
+        static const char *normal_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
+            "<text x=\"4\" y=\"20\" fill=\"#000000\" font-weight=\"400\">"
+            "MMMM</text></svg>";
+        static const char *bold_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
+            "<text x=\"4\" y=\"20\" fill=\"#000000\" font-weight=\"bold\">"
+            "MMMM</text></svg>";
+        static const char *num_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
+            "<text x=\"4\" y=\"20\" fill=\"#000000\" font-weight=\"700\">"
+            "MMMM</text></svg>";
+        nj_u4 m;
+        nj_ref simg = NULL, slc = NULL;
+        int ink_normal = -1, ink_bold = -1, ink_num = -1;
+        m = nj_root_mark(vm);
+        if (render_small_svg(vm, normal_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                int i, n = 40 * 40;
+                ink_normal = 0;
+                for (i = 0; i < n; i++)
+                    if (p[i] != p[0]) ink_normal++;
+            }
+        }
+        nj_root_release(vm, m);
+        m = nj_root_mark(vm);
+        if (render_small_svg(vm, bold_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                int i, n = 40 * 40;
+                ink_bold = 0;
+                for (i = 0; i < n; i++)
+                    if (p[i] != p[0]) ink_bold++;
+            }
+        }
+        nj_root_release(vm, m);
+        m = nj_root_mark(vm);
+        if (render_small_svg(vm, num_xml, 40, &simg, &slc)) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            if (p) {
+                int i, n = 40 * 40;
+                ink_num = 0;
+                for (i = 0; i < n; i++)
+                    if (p[i] != p[0]) ink_num++;
+            }
+        }
+        nj_root_release(vm, m);
+        OK(ink_normal > 0 && ink_bold > ink_normal,
+           "font-weight=bold increases rendered ink");
+        OK(ink_num == ink_bold, "numeric font-weight=700 matches bold");
+    }
+
     /* Text inside a tspan must be parsed and rendered as part of <text>. */
     {
         static const char *tspan_xml =
@@ -2535,6 +2781,119 @@ static void test_m2g_smil_regressions(nj_vm *vm)
     OK(anim_f(vm, rc, "x") > 9.99f && anim_f(vm, rc, "x") < 10.01f,
        "clock duration animation freezes at endpoint");
     (void)ret;
+}
+
+static void test_m2g_smil_audit(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">"
+        "<rect id=\"sp\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" "
+        "fill=\"#0000ff\" style=\"fill:#ff0000\">"
+        "<animate attributeName=\"fill\" from=\"#00ff00\" to=\"#00ff00\" "
+        "dur=\"2s\" fill=\"freeze\"/></rect>"
+        "<rect id=\"disc\" x=\"0\" y=\"0\" width=\"10\" height=\"10\">"
+        "<animate attributeName=\"x\" from=\"0\" to=\"10\" dur=\"2s\" "
+        "calcMode=\"discrete\" fill=\"freeze\"/></rect>"
+        "<rect id=\"lenpx\" x=\"0\" y=\"0\" width=\"10\" height=\"10\">"
+        "<animate attributeName=\"x\" from=\"10px\" to=\"20px\" dur=\"2s\" "
+        "fill=\"freeze\"/></rect>"
+        "<rect id=\"lenpct\" x=\"0\" y=\"0\" width=\"10\" height=\"10\">"
+        "<animate attributeName=\"x\" from=\"10%\" to=\"20%\" dur=\"2s\" "
+        "fill=\"freeze\"/></rect>"
+        "<rect id=\"many\" x=\"0\" y=\"0\" width=\"10\" height=\"10\">"
+        "<animate attributeName=\"x\" dur=\"20s\" fill=\"freeze\" "
+        "values=\"0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20\"/>"
+        "</rect>"
+        "<rect id=\"trim\" x=\"0\" y=\"0\" width=\"10\" height=\"10\">"
+        "<animate attributeName=\"x\" from=\"0\" to=\"10\" dur=\"2s\" "
+        "calcMode=\"discrete \" fill=\"freeze \"/></rect>"
+        "<rect id=\"tf\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" "
+        "transform=\"translate(0,0)\">"
+        "<animateTransform attributeName=\"transform\" type=\"translate \" "
+        "from=\"translate(10)\" by=\"20 30\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"dyn\" x=\"1\" y=\"0\" width=\"10\" height=\"10\">"
+        "<animate attributeName=\"x\" from=\"1\" to=\"9\" dur=\"2s\" "
+        "fill=\"freeze\"/></rect>"
+        "</svg>";
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref img = new_svg_image(vm, xml), doc, root;
+    nj_ref sp, disc, lenpx, lenpct, many, trim, tf, dyn, an;
+    nj_value a[1];
+    int cr = -1, cg = -1, cb = -1;
+
+    OK(img != NULL, "SMIL audit fixture parses");
+    if (!img) { nj_root_release(vm, mark); return; }
+    doc = get_doc(vm, img);
+    root = get_root(vm, doc);
+    sp = doc_by_id(vm, doc, "sp");
+    disc = doc_by_id(vm, doc, "disc");
+    lenpx = doc_by_id(vm, doc, "lenpx");
+    lenpct = doc_by_id(vm, doc, "lenpct");
+    many = doc_by_id(vm, doc, "many");
+    trim = doc_by_id(vm, doc, "trim");
+    tf = doc_by_id(vm, doc, "tf");
+    dyn = doc_by_id(vm, doc, "dyn");
+    OK(root && sp && disc && lenpx && lenpct && many && trim && tf && dyn,
+       "SMIL audit elements found");
+    if (!root || !sp || !disc || !lenpx || !lenpct || !many || !trim ||
+        !tf || !dyn) { nj_root_release(vm, mark); return; }
+
+    a[0].f = 0.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_rgb(vm, sp, "fill", &cr, &cg, &cb) &&
+       cr == 0 && cg == 255 && cb == 0,
+       "SMIL override beats inline style fill");
+    OK(anim_f(vm, disc, "x") > -0.01f && anim_f(vm, disc, "x") < 0.01f,
+       "discrete from/to holds start value");
+    OK(anim_f(vm, lenpx, "x") > 12.49f && anim_f(vm, lenpx, "x") < 12.51f,
+       "px length animation interpolates");
+    rect_is(vm, geom_rect(vm, lenpct,
+                          "org/w3c/dom/svg/SVGLocatableElement", "getBBox"),
+            12.5f, 0, 10, 10, "percent length animation interpolates");
+    OK(anim_mat(vm, tf, 4) > 14.99f && anim_mat(vm, tf, 4) < 15.01f &&
+       anim_mat(vm, tf, 5) > 7.49f && anim_mat(vm, tf, 5) < 7.51f,
+       "transform from/by with trailing type whitespace interpolates");
+    OK(anim_f(vm, trim, "x") > -0.01f && anim_f(vm, trim, "x") < 0.01f,
+       "trailing whitespace calcMode is still discrete");
+
+    a[0].f = 1.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, dyn, "x") > 4.99f && anim_f(vm, dyn, "x") < 5.01f,
+       "dynamic animation target starts interpolating");
+    an = NULL;
+    call_ref(vm, dyn, "org/w3c/dom/svg/SVGElement", "getFirstElementChild",
+             "()Lorg/w3c/dom/Element;", NULL, &an);
+    OK(an != NULL, "dynamic animation node found");
+    if (an) {
+        a[0].r = an;
+        call_ref(vm, dyn, "org/w3c/dom/Node", "removeChild",
+                 "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, NULL);
+        OK(anim_f(vm, dyn, "x") > 0.99f && anim_f(vm, dyn, "x") < 1.01f,
+           "removing animation element restores underlying value");
+        a[0].r = an;
+        call_ref(vm, dyn, "org/w3c/dom/Node", "appendChild",
+                 "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;", a, NULL);
+        OK(anim_f(vm, dyn, "x") > 4.99f && anim_f(vm, dyn, "x") < 5.01f,
+           "re-appending animation element re-enables it");
+    }
+
+    a[0].f = 3.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, trim, "x") > 9.99f && anim_f(vm, trim, "x") < 10.01f,
+       "trailing whitespace fill value still freezes");
+    OK(anim_f(vm, disc, "x") > 9.99f && anim_f(vm, disc, "x") < 10.01f,
+       "discrete animation freezes at end");
+
+    a[0].f = 10.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, many, "x") > 9.99f && anim_f(vm, many, "x") < 10.01f,
+       "values list with more than 16 entries interpolates");
+    nj_root_release(vm, mark);
 }
 
 static void test_m2g_animator_timer(nj_vm *vm, nj_port *port)
@@ -3242,11 +3601,14 @@ int main(void)
     }
 
     test_m2g_dom(vm);
+    test_m2g_dom_audit(vm);
     test_m2g_geometry(vm);
+    test_m2g_geometry_audit(vm);
     test_m2g_resources_events(vm);
     test_m2g_image_render(vm);
     test_m2g_animation(vm);
     test_m2g_smil_regressions(vm);
+    test_m2g_smil_audit(vm);
     test_m2g_anim_instances(vm);
     test_m2g_anim_timing_lists(vm);
     test_m2g_inline_style(vm);

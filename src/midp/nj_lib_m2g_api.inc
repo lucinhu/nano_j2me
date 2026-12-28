@@ -397,8 +397,66 @@ static int m2g_trait_style_value(const m2g_node *n, const char *name,
 static const char *m2g_trait_value(m2g_node *n, const char *name,
                                    char *tmp, size_t cap)
 {
+    const char *ov = m2g_node_override(n, name);
+    if (ov) return ov;
     if (m2g_trait_style_value(n, name, tmp, cap)) return tmp;
     return m2g_node_attr(n, name);
+}
+
+/* CSS/SVG font-weight computation: keywords are resolved against the parent
+ * weight, and the computed getTrait form is always a numeric 100..900. */
+static int m2g_weight_value(const char *v, int parent, int *out)
+{
+    char b[32];
+    size_t n = 0;
+    if (!v || m2g_ceq(v, "inherit")) {
+        *out = parent;
+        return 1;
+    }
+    while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r') v++;
+    while (*v && n + 1 < sizeof(b)) b[n++] = *v++;
+    while (n > 0 && (b[n - 1] == ' ' || b[n - 1] == '\t' ||
+                     b[n - 1] == '\n' || b[n - 1] == '\r')) n--;
+    b[n] = 0;
+    if (m2g_ceq(b, "normal")) *out = 400;
+    else if (m2g_ceq(b, "bold")) *out = 700;
+    else if (m2g_ceq(b, "bolder")) {
+        if (parent < 400) *out = 400;
+        else if (parent < 600) *out = 700;
+        else *out = 900;
+    } else if (m2g_ceq(b, "lighter")) {
+        if (parent < 600) *out = 100;
+        else if (parent < 800) *out = 400;
+        else *out = 700;
+    } else if (n == 3 && b[0] >= '1' && b[0] <= '9' &&
+               b[1] == '0' && b[2] == '0') {
+        *out = (b[0] - '0') * 100;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+static int m2g_weight_computed(m2g_node *n, const m2g_trait_info *ti,
+                               int depth)
+{
+    char tmp[2048];
+    const char *v;
+    int parent = 400, out;
+    if (!n || depth > 32) return 400;
+    if (n->parent && (m2g_node_tagmask(n->parent) & ti->elements))
+        parent = m2g_weight_computed(n->parent, ti, depth + 1);
+    v = m2g_trait_value(n, "font-weight", tmp, sizeof(tmp));
+    if (!m2g_weight_value(v, parent, &out)) return parent;
+    return out;
+}
+
+static void m2g_weight_str(int w, char b[4])
+{
+    b[0] = (char)('0' + (w / 100) % 10);
+    b[1] = (char)('0' + (w / 10) % 10);
+    b[2] = (char)('0' + w % 10);
+    b[3] = 0;
 }
 
 static int m2g_trait_copy(char *out, size_t cap, const char *s)
@@ -422,6 +480,11 @@ static int m2g_trait_string_rec(m2g_node *n, const m2g_trait_info *ti,
     if (!n || !ti || !out || cap == 0) return 0;
     if (ti->name[0] == '#')
         return m2g_trait_copy(out, cap, n->text ? n->text : "");
+    if (m2g_ceq(ti->name, "font-weight")) {
+        char b[4];
+        m2g_weight_str(m2g_weight_computed(n, ti, 0), b);
+        return m2g_trait_copy(out, cap, b);
+    }
     v = m2g_trait_value(n, ti->name, tmp, sizeof(tmp));
     use_parent = (v && m2g_ceq(v, "inherit")) ||
                  (!v && (ti->flags & M2G_TRF_INHERIT));

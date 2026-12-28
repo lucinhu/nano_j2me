@@ -24,12 +24,13 @@ static int a_eq(const char *a, const char *b)
     return *a == *b && *a == 0;
 }
 
-static int a_eqn(const char *a, const char *b, size_t n)
+static int a_eq_trim(const char *a, const char *b)
 {
-    size_t i;
     if (!a || !b) return 0;
-    for (i = 0; i < n; i++) if (a[i] != b[i] || !a[i]) return 0;
-    return a[n] == 0;
+    while (a_ws(*a)) a++;
+    while (*a && *a == *b) { a++; b++; }
+    while (a_ws(*a)) a++;
+    return *a == 0 && *b == 0;
 }
 
 static int a_prefix(const char *a, const char *b, size_t n)
@@ -38,6 +39,24 @@ static int a_prefix(const char *a, const char *b, size_t n)
     if (!a || !b) return 0;
     for (i = 0; i < n; i++) if (a[i] != b[i] || !a[i]) return 0;
     return 1;
+}
+
+int m2g_node_is_animation(const m2g_node *n)
+{
+    if (!n || !n->name) return 0;
+    return a_eq(n->name, "animate") || a_eq(n->name, "set") ||
+           a_eq(n->name, "animateColor") ||
+           a_eq(n->name, "animateTransform");
+}
+
+int m2g_subtree_has_animation(const m2g_node *n)
+{
+    const m2g_node *c;
+    if (!n) return 0;
+    if (m2g_node_is_animation(n)) return 1;
+    for (c = n->first; c; c = c->next)
+        if (m2g_subtree_has_animation(c)) return 1;
+    return 0;
 }
 
 static int scan_num(const char **pp, float *out)
@@ -99,7 +118,8 @@ static int a_parse_time(const char *s, float *out)
     if (!s || !out) return 0;
     a_trim(&s, NULL);
     if (!*s) return 0;
-    if (a_eq(s, "indefinite") || a_eq(s, "click") || a_eq(s, "accessKey")) return 0;
+    if (a_eq_trim(s, "indefinite") || a_eq_trim(s, "click") ||
+        a_eq_trim(s, "accessKey")) return 0;
     p = s;
     if (!scan_num(&p, &v)) return 0;
     if (*p == ':') {
@@ -137,7 +157,8 @@ static float time_attr(m2g_node *n, const char *name, int *has, int *indef)
     if (indef) *indef = 0;
     if (!s) return 0.0f;
     while (a_ws(*s)) s++;
-    if (a_eq(s, "indefinite") || a_eq(s, "click") || a_eq(s, "accessKey")) {
+    if (a_eq_trim(s, "indefinite") || a_eq_trim(s, "click") ||
+        a_eq_trim(s, "accessKey")) {
         if (indef) *indef = 1;
         return 0.0f;
     }
@@ -188,10 +209,10 @@ static void parse_time_list(nj_vm *vm, const char *s, int is_begin,
         for (i = 0; i < n; i++) buf[i] = ts[i];
         buf[n] = 0;
         if (n > 0) {
-            if (is_begin && a_eq(buf, "click")) {
+            if (is_begin && a_eq_trim(buf, "click")) {
                 if (click) *click = 1;
                 if (special) *special = 1;
-            } else if (a_eq(buf, "indefinite")) {
+            } else if (a_eq_trim(buf, "indefinite")) {
                 if (special) *special = 1;
             } else if (a_prefix(buf, "accessKey(", 10u)) {
                 if (special) *special = 1;
@@ -243,9 +264,9 @@ static void parse_timing_attrs(m2g_node *n, m2g_anim *a)
     a->calc = 0;
     if (cm) {
         while (a_ws(*cm)) cm++;
-        if (a_eq(cm, "discrete")) a->calc = 1;
-        else if (a_eq(cm, "paced")) a->calc = 2;
-        else if (a_eq(cm, "spline")) a->calc = 3;
+        if (a_eq_trim(cm, "discrete")) a->calc = 1;
+        else if (a_eq_trim(cm, "paced")) a->calc = 2;
+        else if (a_eq_trim(cm, "spline")) a->calc = 3;
     }
     a->nkeys = 0;
     a->nsp = 0;
@@ -297,11 +318,11 @@ static int parse_transform_type(const char *s)
 {
     if (!s) return -1;
     while (a_ws(*s)) s++;
-    if (a_eqn(s, "translate", 9)) return 0;
-    if (a_eqn(s, "scale", 5)) return 1;
-    if (a_eqn(s, "rotate", 6)) return 2;
-    if (a_eqn(s, "skewX", 5)) return 4;
-    if (a_eqn(s, "skewY", 5)) return 5;
+    if (a_eq_trim(s, "translate")) return 0;
+    if (a_eq_trim(s, "scale")) return 1;
+    if (a_eq_trim(s, "rotate")) return 2;
+    if (a_eq_trim(s, "skewX")) return 4;
+    if (a_eq_trim(s, "skewY")) return 5;
     return -1;
 }
 
@@ -361,10 +382,10 @@ void m2g_anim_init(nj_vm *vm, m2g_doc *d)
                     a->end_time = hase ? etime : 0.0f;
                     if (rc) {
                         while (a_ws(*rc)) rc++;
-                        if (a_eqn(rc, "indefinite", 10)) a->repeat = -1.0f;
+                        if (a_eq_trim(rc, "indefinite")) a->repeat = -1.0f;
                         else if (m2g_parse_float(rc, &tv) && tv >= 0.0f) a->repeat = tv;
                     }
-                    a->fill_freeze = (fill && a_eq(fill, "freeze"));
+                    a->fill_freeze = (fill && a_eq_trim(fill, "freeze"));
                     (void)cm;
                     parse_timing_attrs(n, a);
                     if (kind == M2G_ANIM_TRANSFORM) {
@@ -732,6 +753,28 @@ static void sample_at(char *out, size_t cap, const char *s, size_t n)
     paste(out, cap, s, n);
 }
 
+static int interp_length_pair(char *out, size_t cap, const char *a,
+                              const char *b, float t)
+{
+    float x, y, v;
+    int ra = m2g_parse_length(a, &x);
+    int rb = m2g_parse_length(b, &y);
+    char buf[40];
+    if (ra < 0 || rb < 0 || ra != rb) return 0;
+    v = x + (y - x) * t;
+    if (!fmt_num(buf, sizeof(buf), v)) return 0;
+    if (ra == 0) {
+        size_t l;
+        for (l = 0; buf[l] && l + 2 < cap; l++) out[l] = buf[l];
+        if (l + 1 >= cap) return 0;
+        out[l++] = '%';
+        out[l] = 0;
+        return 1;
+    }
+    paste(out, cap, buf, 0);
+    return 1;
+}
+
 static int interp_pair(char *out, size_t cap, const char *a, const char *b,
                        float t, int kind, int ttype)
 {
@@ -741,6 +784,7 @@ static int interp_pair(char *out, size_t cap, const char *a, const char *b,
     if (kind == M2G_ANIM_TRANSFORM) {
         if (interp_tf(out, cap, a, b, t, ttype)) return 1;
     }
+    if (interp_length_pair(out, cap, a, b, t)) return 1;
     if (m2g_parse_float(a, &x) && m2g_parse_float(b, &y)) {
         if (fmt_num(out, cap, x + (y - x) * t)) return 1;
     }
@@ -802,20 +846,31 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
                       size_t cap, int *active, float *local_t)
 {
     const char *vals = a->values;
-    (void)vm;
     *active = 1;
     *local_t = frac;
     if (vals && *vals) {
-        const char *ps[16];
-        size_t ns[16];
-        int n = collect_slices(vals, ps, ns, 16);
+        const char **ps;
+        size_t *ns;
+        float *cum = NULL;
+        const char *vp;
+        int maxv = 1, n, ret = 0;
         int i, j;
         float t = frac;
-        if (n <= 0) return 0;
+        for (vp = vals; *vp; vp++)
+            if (*vp == ';') maxv++;
+        ps = (const char **)nj_host_alloc(
+            vm, (nj_size)((size_t)maxv * sizeof(*ps)));
+        ns = (size_t *)nj_host_alloc(
+            vm, (nj_size)((size_t)maxv * sizeof(*ns)));
+        if (!ps || !ns) goto done;
+        n = collect_slices(vals, ps, ns, maxv);
+        if (n <= 0) goto done;
         if (a->calc == 2 && n > 1) {
-            float cum[16];
             float total = 0.0f;
             int ok = 1;
+            cum = (float *)nj_host_alloc(
+                vm, (nj_size)((size_t)maxv * sizeof(*cum)));
+            if (!cum) goto done;
             cum[0] = 0.0f;
             for (i = 0; i + 1 < n; i++) {
                 char sa[64], sb[64];
@@ -840,7 +895,8 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
                 sample_at(left, cap, ps[i], ns[i]);
                 sample_at(right, cap, ps[i + 1], ns[i + 1]);
                 *local_t = t;
-                return 1;
+                ret = 1;
+                goto done;
             }
         }
         if (a->nkeys == n && n > 1) {
@@ -880,7 +936,12 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
         sample_at(left, cap, ps[i], ns[i]);
         sample_at(right, cap, ps[j], ns[j]);
         *local_t = t;
-        return 1;
+        ret = 1;
+done:
+        if (ps) nj_host_free(vm, ps);
+        if (ns) nj_host_free(vm, ns);
+        if (cum) nj_host_free(vm, cum);
+        return ret;
     }
     if (a->kind == M2G_ANIM_SET) {
         const char *to = a->to ? a->to : a->from;
@@ -935,7 +996,9 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
             *active = 0;
             return 0;
         }
-        if (a->calc == 3 && a->nsp >= 4 && a->nkeys == 2) {
+        if (a->calc == 1) {
+            *local_t = frac >= 1.0f ? 1.0f : 0.0f;
+        } else if (a->calc == 3 && a->nsp >= 4 && a->nkeys == 2) {
             float k0 = a->key_times[0], k1 = a->key_times[1];
             float t = (k1 > k0) ? (frac - k0) / (k1 - k0) : 1.0f;
             if (t < 0.0f) t = 0.0f;
@@ -1008,15 +1071,15 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
         if (a->repeat >= 0.0f) {
             float total = dur * a->repeat;
             if (elapsed >= total) {
-                frac = (total - (float)((int)(total / dur)) * dur) / dur;
+                frac = (total - floorf(total / dur) * dur) / dur;
                 if (frac <= 0.0f) frac = 1.0f;
             } else {
-                float rem = elapsed - (float)((int)(elapsed / dur)) * dur;
+                float rem = elapsed - floorf(elapsed / dur) * dur;
                 frac = rem / dur;
                 if (ended && frac <= 0.0f) frac = 1.0f;
             }
         } else {
-            float rem = elapsed - (float)((int)(elapsed / dur)) * dur;
+            float rem = elapsed - floorf(elapsed / dur) * dur;
             frac = rem / dur;
             if (ended && frac <= 0.0f) frac = 1.0f;
         }
@@ -1087,7 +1150,16 @@ void m2g_anim_end(nj_vm *vm, m2g_node *n, float offset)
 void m2g_anim_free(nj_vm *vm, m2g_doc *d)
 {
     m2g_anim *a;
+    m2g_node *root, *n;
     if (!vm || !d) return;
+    root = d->root_elem ? d->root_elem : &d->root;
+    for (n = root; n; ) {
+        n->anim = NULL;
+        if (n->first) { n = n->first; continue; }
+        while (n && n != root && !n->next) n = n->parent;
+        if (!n || n == root) break;
+        n = n->next;
+    }
     a = d->anims;
     d->anims = NULL;
     while (a) {
@@ -1102,4 +1174,12 @@ void m2g_anim_free(nj_vm *vm, m2g_doc *d)
         nj_host_free(vm, a);
         a = next;
     }
+}
+
+void m2g_anim_rebuild(nj_vm *vm, m2g_doc *d)
+{
+    if (!vm || !d) return;
+    m2g_anim_free(vm, d);
+    m2g_anim_init(vm, d);
+    m2g_anim_update(vm, d, d->current_time);
 }

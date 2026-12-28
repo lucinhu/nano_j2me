@@ -37,6 +37,7 @@ typedef struct m2g_style {
     int invisible;
     float font_size;
     int fill_evenodd;
+    int font_weight;
     int font_bold;
     int font_italic;
     int text_anchor;
@@ -88,10 +89,19 @@ static int style_prop(const m2g_node *n, const char *name, char *out, size_t cap
 {
     const char *st;
     const char *v;
+    const char *ov;
     size_t namelen = 0;
     if (!n || !name || !out || cap == 0) return 0;
     while (name[namelen]) namelen++;
     out[0] = 0;
+    ov = m2g_node_override(n, name);
+    if (ov) {
+        size_t len = strlen(ov);
+        if (len >= cap) len = cap - 1u;
+        memcpy(out, ov, len);
+        out[len] = 0;
+        return 1;
+    }
     st = m2g_node_attr((m2g_node *)n, "style");
     if (st) {
         const char *p = st;
@@ -147,6 +157,39 @@ static void style_init(m2g_style *s)
     s->stroke_w = 1.0f;
     s->group_alpha = 1.0f;
     s->font_size = 12.0f;
+    s->font_weight = 400;
+}
+
+static int style_weight_value(const char *v, int parent, int *out)
+{
+    char b[32];
+    size_t n = 0;
+    if (!v || xeq(v, "inherit")) {
+        *out = parent;
+        return 1;
+    }
+    while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r') v++;
+    while (*v && n + 1 < sizeof(b)) b[n++] = *v++;
+    while (n > 0 && (b[n - 1] == ' ' || b[n - 1] == '\t' ||
+                     b[n - 1] == '\n' || b[n - 1] == '\r')) n--;
+    b[n] = 0;
+    if (xeq(b, "normal")) *out = 400;
+    else if (xeq(b, "bold")) *out = 700;
+    else if (xeq(b, "bolder")) {
+        if (parent < 400) *out = 400;
+        else if (parent < 600) *out = 700;
+        else *out = 900;
+    } else if (xeq(b, "lighter")) {
+        if (parent < 600) *out = 100;
+        else if (parent < 800) *out = 400;
+        else *out = 700;
+    } else if (n == 3 && b[0] >= '1' && b[0] <= '9' &&
+               b[1] == '0' && b[2] == '0') {
+        *out = (b[0] - '0') * 100;
+    } else {
+        return 0;
+    }
+    return 1;
 }
 
 static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out,
@@ -233,7 +276,11 @@ static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out
         if (f > 0.0f) out->font_size = f;
     }
     if (style_prop(n, "font-weight", v, sizeof(v))) {
-        out->font_bold = xeq(v, "bold") || xeq(v, "bolder");
+        int ww;
+        if (style_weight_value(v, base->font_weight, &ww)) {
+            out->font_weight = ww;
+            out->font_bold = ww >= 600;
+        }
     }
     if (style_prop(n, "font-style", v, sizeof(v))) {
         out->font_italic = xeq(v, "italic") || xeq(v, "oblique");
