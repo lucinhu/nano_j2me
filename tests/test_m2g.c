@@ -2534,6 +2534,93 @@ static void test_m2g_animator_timer(nj_vm *vm, nj_port *port)
     nj_root_release(vm, mark);
 }
 
+
+static void test_m2g_inline_style(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">"
+        "<rect id=\"box\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" "
+        "fill=\"blue\" style=\"fill:red;stroke:#00ff00;stroke-width:4;"
+        "fill-rule:evenodd;font-size:6px\"/>"
+        "<g id=\"grp\" fill=\"red\" style=\"fill:blue;font-size:10\">"
+        "<text id=\"txt\">hi</text>"
+        "</g></svg>";
+    nj_ref img = new_svg_image(vm, xml);
+    nj_ref doc, box, grp, txt;
+    nj_value a[3], ret;
+    nj_status st;
+
+    OK(img != NULL, "inline style fixture parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    box = doc_by_id(vm, doc, "box");
+    grp = doc_by_id(vm, doc, "grp");
+    txt = doc_by_id(vm, doc, "txt");
+    OK(doc && box && grp && txt, "inline style elements found");
+
+    a[0].r = nj_string_new(vm, "fill-rule");
+    ret.r = NULL;
+    st = call_ref(vm, box, "org/w3c/dom/svg/SVGElement", "getTrait",
+                  "(Ljava/lang/String;)Ljava/lang/String;", a, &ret.r);
+    OK(st == NJ_OK && str_is(ret.r, "evenodd"),
+       "style fill-rule is returned by getTrait");
+
+    a[0].r = nj_string_new(vm, "fill");
+    ret.r = NULL;
+    st = call_ref(vm, box, "org/w3c/dom/svg/SVGElement", "getRGBColorTrait",
+                  "(Ljava/lang/String;)" D_SVGRGB, a, &ret.r);
+    OK(st == NJ_OK && ret.r != NULL, "style fill returns RGB color");
+    if (ret.r) {
+        nj_ref col = ret.r;
+        ret.i = -1;
+        call_val(vm, col, "org/w3c/dom/svg/SVGRGBColor", "getRed", "()I",
+                 NULL, &ret);
+        OK(ret.i == 255, "style fill red channel is 255");
+        ret.i = -1;
+        call_val(vm, col, "org/w3c/dom/svg/SVGRGBColor", "getGreen", "()I",
+                 NULL, &ret);
+        OK(ret.i == 0, "style fill green channel is 0");
+    }
+
+    a[0].r = nj_string_new(vm, "stroke-width");
+    ret.f = -1.0f;
+    st = call_val(vm, box, "org/w3c/dom/svg/SVGElement", "getFloatTrait",
+                  "(Ljava/lang/String;)F", a, &ret);
+    OK(st == NJ_OK && ret.f == 4.0f, "style stroke-width getter returns 4");
+
+    a[0].r = nj_string_new(vm, "font-size");
+    ret.f = -1.0f;
+    st = call_val(vm, txt, "org/w3c/dom/svg/SVGElement", "getFloatTrait",
+                  "(Ljava/lang/String;)F", a, &ret);
+    OK(st == NJ_OK && ret.f == 10.0f,
+       "style font-size inherits from parent group");
+
+    a[0].r = nj_string_new(vm, "fill");
+    ret.r = NULL;
+    st = call_ref(vm, txt, "org/w3c/dom/svg/SVGElement", "getRGBColorTrait",
+                  "(Ljava/lang/String;)" D_SVGRGB, a, &ret.r);
+    OK(st == NJ_OK && ret.r != NULL, "style fill inherits from parent group");
+    if (ret.r) {
+        nj_ref col = ret.r;
+        ret.i = -1;
+        call_val(vm, col, "org/w3c/dom/svg/SVGRGBColor", "getBlue", "()I",
+                 NULL, &ret);
+        OK(ret.i == 255,
+           "style fill overrides presentation attribute on parent");
+    }
+
+    a[0].r = nj_string_new(vm, "fill-rule");
+    a[1].r = nj_string_new(vm, "nonzero");
+    st = call_ref(vm, box, "org/w3c/dom/svg/SVGElement", "setTrait",
+                  "(Ljava/lang/String;Ljava/lang/String;)V", a, NULL);
+    OK(st == NJ_OK, "setTrait updates fill-rule presentation attribute");
+    ret.r = NULL;
+    st = call_ref(vm, box, "org/w3c/dom/svg/SVGElement", "getTrait",
+                  "(Ljava/lang/String;)Ljava/lang/String;", a, &ret.r);
+    OK(st == NJ_OK && str_is(ret.r, "evenodd"),
+       "style fill-rule still wins over presentation attribute");
+}
+
 int main(void)
 {
     nj_port port;
@@ -2810,6 +2897,7 @@ int main(void)
     test_m2g_image_render(vm);
     test_m2g_animation(vm);
     test_m2g_smil_regressions(vm);
+    test_m2g_inline_style(vm);
     test_m2g_animator_timer(vm, &port);
     nj_vm_destroy(vm);
     printf("%d passed, %d failed\n", g_pass, g_fail);

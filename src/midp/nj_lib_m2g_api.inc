@@ -334,31 +334,112 @@ static int m2g_trait_value_ok(const m2g_trait_info *ti, const char *v)
     return 0;
 }
 
-static const char *m2g_trait_string_rec(m2g_node *n,
-                                        const m2g_trait_info *ti, int depth)
+/* Presentation properties that may be supplied through the SVG style=""
+ * attribute.  Limited to traits exposed by the JSR-226 SVGElement API. */
+static int m2g_trait_styleable(const char *name)
 {
+    static const char *const names[] = {
+        "color", "display", "fill", "fill-rule", "stroke",
+        "stroke-dashoffset", "stroke-linecap", "stroke-linejoin",
+        "stroke-miterlimit", "stroke-width", "visibility", "font-family",
+        "font-size", "font-style", "font-weight", "text-anchor"
+    };
+    unsigned i;
+    for (i = 0u; i < (unsigned)(sizeof(names) / sizeof(names[0])); i++)
+        if (m2g_ceq(name, names[i])) return 1;
+    return 0;
+}
+
+static int m2g_trait_style_value(const m2g_node *n, const char *name,
+                                 char *out, size_t cap)
+{
+    const char *st;
+    const char *p;
+    size_t namelen;
+    if (!n || !name || !out || cap == 0 || !m2g_trait_styleable(name))
+        return 0;
+    st = m2g_node_attr((m2g_node *)n, "style");
+    if (!st) return 0;
+    namelen = strlen(name);
+    p = st;
+    while (*p) {
+        const char *ks, *ke, *vs, *ve;
+        size_t len;
+        while (*p == ';' || *p == ' ' || *p == '\t' || *p == '\n' ||
+               *p == '\r') p++;
+        if (!*p) break;
+        ks = p;
+        while (*p && *p != ':' && *p != ';') p++;
+        ke = p;
+        if (*p == ':') p++;
+        vs = p;
+        while (*p && *p != ';') p++;
+        ve = p;
+        while (ke > ks && (ke[-1] == ' ' || ke[-1] == '\t' ||
+               ke[-1] == '\n' || ke[-1] == '\r')) ke--;
+        while (vs < ve && (*vs == ' ' || *vs == '\t' || *vs == '\n' ||
+               *vs == '\r')) vs++;
+        while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t' ||
+               ve[-1] == '\n' || ve[-1] == '\r')) ve--;
+        if ((size_t)(ke - ks) == namelen &&
+            (namelen == 0 || memcmp(ks, name, namelen) == 0)) {
+            len = (size_t)(ve - vs);
+            if (len >= cap) len = cap - 1u;
+            memcpy(out, vs, len);
+            out[len] = 0;
+            return 1;
+        }
+        if (*p == ';') p++;
+    }
+    return 0;
+}
+
+static const char *m2g_trait_value(m2g_node *n, const char *name,
+                                   char *tmp, size_t cap)
+{
+    if (m2g_trait_style_value(n, name, tmp, cap)) return tmp;
+    return m2g_node_attr(n, name);
+}
+
+static int m2g_trait_copy(char *out, size_t cap, const char *s)
+{
+    size_t len;
+    if (!out || cap == 0) return 0;
+    if (!s) s = "";
+    len = strlen(s);
+    if (len >= cap) len = cap - 1u;
+    memcpy(out, s, len);
+    out[len] = 0;
+    return 1;
+}
+
+static int m2g_trait_string_rec(m2g_node *n, const m2g_trait_info *ti,
+                                char *out, size_t cap, int depth)
+{
+    char tmp[2048];
     const char *v;
     int use_parent;
-    if (!n || !ti) return NULL;
+    if (!n || !ti || !out || cap == 0) return 0;
     if (ti->name[0] == '#')
-        return n->text ? n->text : "";
-    v = m2g_node_attr(n, ti->name);
+        return m2g_trait_copy(out, cap, n->text ? n->text : "");
+    v = m2g_trait_value(n, ti->name, tmp, sizeof(tmp));
     use_parent = (v && m2g_ceq(v, "inherit")) ||
                  (!v && (ti->flags & M2G_TRF_INHERIT));
     if (use_parent && depth < 32 && n->parent &&
         (m2g_node_tagmask(n->parent) & ti->elements))
-        return m2g_trait_string_rec(n->parent, ti, depth + 1);
+        return m2g_trait_string_rec(n->parent, ti, out, cap, depth + 1);
     if (!v || m2g_ceq(v, "inherit"))
-        return ti->defstr ? ti->defstr : "";
-    return v;
+        return m2g_trait_copy(out, cap, ti->defstr ? ti->defstr : "");
+    return m2g_trait_copy(out, cap, v);
 }
 
 static int m2g_trait_float_rec(m2g_node *n, const m2g_trait_info *ti,
                                float *out, int depth)
 {
+    char tmp[2048];
     const char *v;
     if (!n || !ti || !out) return 0;
-    v = m2g_node_attr(n, ti->name);
+    v = m2g_trait_value(n, ti->name, tmp, sizeof(tmp));
     if (v && !m2g_ceq(v, "inherit")) {
         int lr = m2g_parse_length(v, out);
         if (lr > 0 && isfinite(*out)) return 1;
@@ -392,9 +473,10 @@ static int m2g_trait_float_rec(m2g_node *n, const m2g_trait_info *ti,
 static int m2g_trait_color_rec(m2g_node *n, const char *name,
                                int *r, int *g, int *b, int *has, int depth)
 {
+    char tmp[2048];
     const char *v;
     if (!n || depth > 32) return 0;
-    v = m2g_node_attr((m2g_node *)n, name);
+    v = m2g_trait_value(n, name, tmp, sizeof(tmp));
     if (!v || m2g_ceq(v, "inherit")) {
         if (depth < 32 && n->parent &&
             (m2g_node_tagmask(n->parent) & M2G_ET_G1))
@@ -437,11 +519,7 @@ int m2g_anim_underlying(m2g_node *n, const char *name, char *out, size_t cap)
     if (ti && (m2g_node_tagmask(n) & ti->elements)) {
         switch (ti->getter) {
         case M2G_TR_STR:
-            v = m2g_trait_string_rec(n, ti, 0);
-            if (!v) return 0;
-            if (strlen(v) + 1u > cap) return 0;
-            memcpy(out, v, strlen(v) + 1u);
-            return 1;
+            return m2g_trait_string_rec(n, ti, out, cap, 0);
         case M2G_TR_FLOAT:
             if (!m2g_trait_float_rec(n, ti, &f, 0)) return 0;
             m2g_ftoa(f, out, (int)cap);
@@ -619,24 +697,24 @@ NJFN(m2g_el_get_trait)
 {
     nj_ref self = NJ_THIS(args);
     m2g_node *n = m2g_self_node(vm, self);
-    char name[256];
+    char name[256], val[2048];
     const m2g_trait_info *ti;
-    const char *v;
     if (!n) return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "no element");
     ti = m2g_trait_plain_arg(vm, args, 0, n, name, (int)sizeof(name));
     if (!ti) return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "trait not supported");
     if (ti->getter != M2G_TR_STR)
         return m2g_dom(vm, DOM_TYPE_MISMATCH_ERR,
                        "trait cannot be returned as a string");
-    v = m2g_trait_string_rec(n, ti, 0);
-    return m2g_trait_string_result(vm, v, ret);
+    if (!m2g_trait_string_rec(n, ti, val, sizeof(val), 0))
+        return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "trait value unavailable");
+    return m2g_trait_string_result(vm, val, ret);
 }
 
 NJFN(m2g_el_get_trait_ns)
 {
     nj_ref self = NJ_THIS(args);
     m2g_node *n = m2g_self_node(vm, self);
-    char ns[128], name[256];
+    char ns[128], name[256], val[2048];
     const m2g_trait_info *ti;
     const char *v;
     if (!n) return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR, "no element");
@@ -648,7 +726,10 @@ NJFN(m2g_el_get_trait_ns)
         if (!v) v = m2g_node_attr(n, "href");
         if (!v) v = ti->defstr ? ti->defstr : "";
     } else if (ti->getter == M2G_TR_STR) {
-        v = m2g_trait_string_rec(n, ti, 0);
+        if (!m2g_trait_string_rec(n, ti, val, sizeof(val), 0))
+            return m2g_dom(vm, DOM_NOT_SUPPORTED_ERR,
+                           "trait value unavailable");
+        v = val;
     } else {
         return m2g_dom(vm, DOM_TYPE_MISMATCH_ERR,
                        "trait cannot be returned as a string");
