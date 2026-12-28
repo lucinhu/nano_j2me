@@ -163,6 +163,83 @@ static char *ndup(nj_vm *vm, m2g_node *n, const char *name)
     return s ? m2g_strdup(vm, s) : NULL;
 }
 
+/* Parse a whitespace/semicolon/comma separated list of numbers. */
+static int parse_num_list(const char *s, float *out, int cap)
+{
+    int n = 0;
+    if (!s) return 0;
+    while (*s) {
+        float v;
+        while (a_ws(*s) || *s == ';' || *s == ',') s++;
+        if (!*s) break;
+        if (!scan_num(&s, &v)) return -1;
+        if (!isfinite(v)) return -1;
+        if (n >= cap) return -1;
+        out[n++] = v;
+        while (a_ws(*s) || *s == ';' || *s == ',') s++;
+    }
+    return n;
+}
+
+static void parse_timing_attrs(m2g_node *n, m2g_anim *a)
+{
+    const char *cm = m2g_node_attr(n, "calcMode");
+    const char *kt = m2g_node_attr(n, "keyTimes");
+    const char *ks = m2g_node_attr(n, "keySplines");
+    int nk, ns;
+    a->calc = 0;
+    if (cm) {
+        while (a_ws(*cm)) cm++;
+        if (a_eq(cm, "discrete")) a->calc = 1;
+        else if (a_eq(cm, "paced")) a->calc = 2;
+        else if (a_eq(cm, "spline")) a->calc = 3;
+    }
+    a->nkeys = 0;
+    a->nsp = 0;
+    nk = parse_num_list(kt, a->key_times, 32);
+    if (nk >= 2 && a->key_times[0] == 0.0f) {
+        int i, ok = 1;
+        for (i = 0; i < nk; i++) {
+            if (a->key_times[i] < 0.0f || a->key_times[i] > 1.0f) ok = 0;
+            if (i && a->key_times[i] < a->key_times[i - 1]) ok = 0;
+        }
+        if (a->calc != 1 && a->key_times[nk - 1] != 1.0f) ok = 0;
+        if (ok) a->nkeys = nk;
+    }
+    ns = parse_num_list(ks, a->key_splines, 31 * 4);
+    if (ns > 0 && ns % 4 == 0) {
+        int i, ok = 1;
+        for (i = 0; i < ns; i++)
+            if (a->key_splines[i] < 0.0f || a->key_splines[i] > 1.0f) ok = 0;
+        if (ok && a->nkeys == 0) {
+            int k;
+            a->nkeys = ns / 4 + 1;
+            for (k = 0; k < a->nkeys; k++)
+                a->key_times[k] = (float)k / (float)(a->nkeys - 1);
+        }
+        if (ok && a->nkeys == ns / 4 + 1) a->nsp = ns;
+    }
+    if (a->calc == 3 && a->nsp == 0) a->calc = 0;
+}
+
+static float bezier_ease(float x, float x1, float y1, float x2, float y2)
+{
+    float lo = 0.0f, hi = 1.0f, u, bx;
+    int i;
+    if (x <= 0.0f) return 0.0f;
+    if (x >= 1.0f) return 1.0f;
+    for (i = 0; i < 24; i++) {
+        u = (lo + hi) * 0.5f;
+        bx = 3.0f * (1.0f - u) * (1.0f - u) * u * x1 +
+             3.0f * (1.0f - u) * u * u * x2 + u * u * u;
+        if (bx < x) lo = u;
+        else hi = u;
+    }
+    u = (lo + hi) * 0.5f;
+    return 3.0f * (1.0f - u) * (1.0f - u) * u * y1 +
+           3.0f * (1.0f - u) * u * u * y2 + u * u * u;
+}
+
 static int parse_transform_type(const char *s)
 {
     if (!s) return -1;
@@ -228,7 +305,8 @@ void m2g_anim_init(nj_vm *vm, m2g_doc *d)
                         else if (m2g_parse_float(rc, &tv) && tv >= 0.0f) a->repeat = tv;
                     }
                     a->fill_freeze = (fill && a_eq(fill, "freeze"));
-                    a->discrete = (cm && a_eq(cm, "discrete"));
+                    (void)cm;
+                    parse_timing_attrs(n, a);
                     if (kind == M2G_ANIM_TRANSFORM) {
                         int tt = parse_transform_type(m2g_node_attr(n, "type"));
                         a->ttype = tt >= 0 ? tt : 0;
@@ -646,7 +724,28 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
         int i, j;
         float t = frac;
         if (n <= 0) return 0;
-        if (a->discrete) {
+        if (a->nkeys == n && n > 1) {
+            if (a->calc == 1) {
+                i = 0;
+                while (i + 1 < n && frac >= a->key_times[i + 1]) i++;
+                j = i;
+                t = 0.0f;
+            } else {
+                i = 0;
+                while (i + 2 < n && frac >= a->key_times[i + 1]) i++;
+                {
+                    float k0 = a->key_times[i], k1 = a->key_times[i + 1];
+                    t = (k1 > k0) ? (frac - k0) / (k1 - k0) : 1.0f;
+                }
+                if (t < 0.0f) t = 0.0f;
+                if (t > 1.0f) t = 1.0f;
+                if (a->calc == 3 && i < a->nsp / 4) {
+                    const float *sp = &a->key_splines[i * 4];
+                    t = bezier_ease(t, sp[0], sp[1], sp[2], sp[3]);
+                }
+                j = i + 1;
+            }
+        } else if (a->calc == 1) {
             i = (int)(frac * (float)n);
             if (i < 0) i = 0;
             if (i >= n) i = n - 1;
@@ -716,6 +815,14 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
         } else {
             *active = 0;
             return 0;
+        }
+        if (a->calc == 3 && a->nsp >= 4 && a->nkeys == 2) {
+            float k0 = a->key_times[0], k1 = a->key_times[1];
+            float t = (k1 > k0) ? (frac - k0) / (k1 - k0) : 1.0f;
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            *local_t = bezier_ease(t, a->key_splines[0], a->key_splines[1],
+                                   a->key_splines[2], a->key_splines[3]);
         }
         return 1;
     }

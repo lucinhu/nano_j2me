@@ -2168,8 +2168,21 @@ static void test_m2g_smil_regressions(nj_vm *vm)
         "<animateTransform attributeName=\"transform\" type=\"skewX\" "
         "from=\"0\" to=\"45\" dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
+        "<rect id=\"rk\" x=\"0\">"
+        "<animate attributeName=\"x\" values=\"0;10;20\" "
+        "keyTimes=\"0;0.8;1\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rd\" x=\"0\">"
+        "<animate attributeName=\"x\" values=\"0;10;20\" calcMode=\"discrete\" "
+        "keyTimes=\"0;0.25;0.5\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rsp\" x=\"0\">"
+        "<animate attributeName=\"x\" from=\"0\" to=\"10\" calcMode=\"spline\" "
+        "keyTimes=\"0;1\" keySplines=\"0.42 0 0.58 1\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
         "</svg>";
     nj_ref img, doc, root, rv, rc, re, be, rs, rb, rt, rcol, rby, rm, rsk;
+    nj_ref rk, rd, rsp;
     nj_value a[1], ret;
     nj_status st;
     int cr, cg, cb;
@@ -2190,8 +2203,11 @@ static void test_m2g_smil_regressions(nj_vm *vm)
     rby = doc_by_id(vm, doc, "rby");
     rm = doc_by_id(vm, doc, "rm");
     rsk = doc_by_id(vm, doc, "rsk");
+    rk = doc_by_id(vm, doc, "rk");
+    rd = doc_by_id(vm, doc, "rd");
+    rsp = doc_by_id(vm, doc, "rsp");
     OK(root && rv && rc && re && be && rs && rb && rt && rcol && rby &&
-       rm && rsk, "SMIL regression elements found");
+       rm && rsk && rk && rd && rsp, "SMIL regression elements found");
     if (!root || !rv || !re || !be || !rc) return;
 
     /* beginElementAt(0)/endElementAt(0) at the same document time. */
@@ -2221,6 +2237,12 @@ static void test_m2g_smil_regressions(nj_vm *vm)
        cr >= 11 && cr <= 12 && cg >= 11 && cg <= 12 && cb >= 11 && cb <= 12,
        "color by animation adds to underlying color");
     OK(anim_f(vm, rm, "x") != -99999.0f, "translate transform exists");
+    OK(anim_f(vm, rk, "x") > 3.11f && anim_f(vm, rk, "x") < 3.14f,
+       "keyTimes remaps values interpolation");
+    OK(anim_f(vm, rd, "x") > 9.99f && anim_f(vm, rd, "x") < 10.01f,
+       "discrete keyTimes selects third value at 0.25");
+    OK(anim_f(vm, rsp, "x") > 1.0f && anim_f(vm, rsp, "x") < 1.7f,
+       "keySplines eases spline interpolation");
 
     /* t = 1 */
     a[0].f = 1.0f;
