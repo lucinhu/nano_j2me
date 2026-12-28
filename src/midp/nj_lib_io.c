@@ -1646,9 +1646,14 @@ NJFN(connector_open_url)
 NJFN(connector_open_stream)
 {
     nj_s4 mode = NJ_ARG_INT(args, 1);
-    nj_status status = NJ_CALL(connector_open_url, vm, th, args, ret);
+    nj_status status;
     nj_field *field;
 
+    if (mode < 1 || mode > 3) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid connection mode");
+    }
+    status = NJ_CALL(connector_open_url, vm, th, args, ret);
     if (status != NJ_OK || !ret->r) {
         return status;
     }
@@ -1656,10 +1661,6 @@ NJFN(connector_open_stream)
      * truncate(). Other connection types keep their existing behaviour. */
     if (strcmp(nj_ref_class_name(ret->r),
                "javax/microedition/io/file/FileConnection") == 0) {
-        if (mode < 1 || mode > 3) {
-            return nj_throw(vm, "java/lang/IllegalArgumentException",
-                            "invalid file connection mode");
-        }
         field = nj_field_lookup(vm, "javax/microedition/io/file/FileConnection",
                                 "fcMode", "I", 0);
         if (field) {
@@ -2153,8 +2154,16 @@ NJFN(fis_close)
     if (conn) {
         nj_field *open = nj_field_lookup(vm,
             "javax/microedition/io/file/FileConnection", "fcInOpen", "Z", 0);
-        if (open) {
-            nj_field_write_int(vm, conn, open, 0);
+        nj_field *owner = nj_field_lookup(vm,
+            "javax/microedition/io/file/FileConnection",
+            "fcInStream", "Ljava/io/InputStream;", 0);
+        if (!owner || nj_field_read_ref(vm, conn, owner) == NJ_THIS(args)) {
+            if (open) {
+                nj_field_write_int(vm, conn, open, 0);
+            }
+            if (owner) {
+                nj_field_write_ref(vm, conn, owner, NULL);
+            }
         }
         nj_field_write_ref(vm, NJ_THIS(args), cf, NULL);
     }
@@ -2302,8 +2311,16 @@ NJFN(fos_close)
     if (conn) {
         nj_field *open = nj_field_lookup(vm,
             "javax/microedition/io/file/FileConnection", "fcOutOpen", "Z", 0);
-        if (open) {
-            nj_field_write_int(vm, conn, open, 0);
+        nj_field *owner = nj_field_lookup(vm,
+            "javax/microedition/io/file/FileConnection",
+            "fcOutStream", "Ljava/io/OutputStream;", 0);
+        if (!owner || nj_field_read_ref(vm, conn, owner) == NJ_THIS(args)) {
+            if (open) {
+                nj_field_write_int(vm, conn, open, 0);
+            }
+            if (owner) {
+                nj_field_write_ref(vm, conn, owner, NULL);
+            }
         }
         nj_field_write_ref(vm, NJ_THIS(args), cf, NULL);
     }

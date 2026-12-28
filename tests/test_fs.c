@@ -212,14 +212,15 @@ int main(int argc, char **argv)
 
         /* ---- reading ---- */
         ok(field(&cap, "opened", v, sizeof(v)) &&
-           strstr(v, "file:///root/a.txt exists=true dir=false name=a.txt path=/a.txt"),
+           strstr(v, "file:///root/a.txt exists=true dir=false name=a.txt path=/root/"),
            "a file opens with the right name and path");
         ok(field(&cap, "content", v, sizeof(v)) &&
            strcmp(v, "hello from a file") == 0,
            "openInputStream returns the file's bytes");
 
-        /* getPath() used to return "///root/a.txt" and the root's name "root";
-         * both are asserted above and in the rootname check below. */
+        /* getPath() keeps the /root/ sandbox root name and a file's path is
+         * its containing directory; the root's own name is empty, never
+         * "root". */
         ok(field(&cap, "rootname", v, sizeof(v)) && strcmp(v, "[]") == 0,
            "the root has no name");
 

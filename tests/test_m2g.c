@@ -248,6 +248,15 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     const char *hidden = "/tmp/nj2me_fc_policy/.hidden";
     const char *spaced = "/tmp/nj2me_fc_policy/a b.txt";
     const char *truncfile = "/tmp/nj2me_fc_policy/trunc.txt";
+    const char *sizedir = "/tmp/nj2me_fc_policy/sizedir";
+    const char *sizenested = "/tmp/nj2me_fc_policy/sizedir/nested";
+    const char *sizefile = "/tmp/nj2me_fc_policy/sizedir/a.txt";
+    const char *sizehidden = "/tmp/nj2me_fc_policy/sizedir/.h";
+    const char *sizenfile = "/tmp/nj2me_fc_policy/sizedir/nested/b.txt";
+    const char *streamfile = "/tmp/nj2me_fc_policy/stream.txt";
+    const char *streamren = "/tmp/nj2me_fc_policy/stream-renamed.txt";
+    const char *deleteme = "/tmp/nj2me_fc_policy/deleteme.txt";
+    const char *streamout = "/tmp/nj2me_fc_policy/streamout.txt";
     const char *old_fs = port ? port->fs_dir : NULL;
     char longname[136], longpath[192], longfilter[140];
     FILE *f;
@@ -272,6 +281,20 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     if (f) { fputs("l", f); fclose(f); }
     memset(longfilter, '?', 130);
     memcpy(longfilter + 130, ".txt", 5);
+    (void)mkdir(sizedir, 0777);
+    (void)mkdir(sizenested, 0777);
+    f = fopen(sizefile, "wb");
+    if (f) { fputs("abcd", f); fclose(f); }
+    f = fopen(sizehidden, "wb");
+    if (f) { fputs("xy", f); fclose(f); }
+    f = fopen(sizenfile, "wb");
+    if (f) { fputs("xyz", f); fclose(f); }
+    f = fopen(streamfile, "wb");
+    if (f) { fputs("abcdef", f); fclose(f); }
+    f = fopen(deleteme, "wb");
+    if (f) { fputs("ghij", f); fclose(f); }
+    f = fopen(streamout, "wb");
+    if (f) { fputs("klmn", f); fclose(f); }
     if (port) port->fs_dir = "/";
 
     args[0].r = nj_root(vm, nj_string_new(vm, "file:///root/tmp/nj2me_fc_policy"));
@@ -297,6 +320,227 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
         OK(st != NJ_OK && has_exc(vm, "java/lang/NullPointerException"),
            "FC audit: list(null, false) raises NullPointerException");
         clear_exc(vm);
+        {
+            const char *badfilters[] = { "bad/path", "bad\\path", "bad:path" };
+            int bi;
+            for (bi = 0; bi < 3; bi++) {
+                args[0].r = nj_root(vm, nj_string_new(vm, badfilters[bi]));
+                args[1].i = 0;
+                st = nj_call(vm, conn,
+                             "javax/microedition/io/file/FileConnection",
+                             "list",
+                             "(Ljava/lang/String;Z)Ljava/util/Enumeration;",
+                             args, &args[0]);
+                OK(st != NJ_OK &&
+                   has_exc(vm, "java/lang/IllegalArgumentException"),
+                   "FC audit: list rejects a filter with a path character");
+                clear_exc(vm);
+            }
+        }
+        {
+            nj_ref path = NULL, name = NULL;
+            st = call_ref(vm, conn,
+                          "javax/microedition/io/file/FileConnection",
+                          "getPath", "()Ljava/lang/String;", NULL, &path);
+            OK(st == NJ_OK && str_is(path, "/root/tmp/"),
+               "FC audit: getPath() keeps the root and drops the directory leaf");
+            st = call_ref(vm, conn,
+                          "javax/microedition/io/file/FileConnection",
+                          "getName", "()Ljava/lang/String;", NULL, &name);
+            OK(st == NJ_OK && str_is(name, "nj2me_fc_policy/"),
+               "FC audit: getName() returns the directory name with a slash");
+        }
+    }
+
+    {
+        nj_ref rootconn = NULL, rpath = NULL, rname = NULL, fpath = NULL;
+        args[0].r = nj_root(vm, nj_string_new(vm, "file:///root/"));
+        args[1].i = 1;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &rootconn);
+        OK(st == NJ_OK && rootconn != NULL, "FC audit: the root opens");
+        if (rootconn) {
+            st = call_ref(vm, rootconn,
+                          "javax/microedition/io/file/FileConnection",
+                          "getPath", "()Ljava/lang/String;", NULL, &rpath);
+            OK(st == NJ_OK && str_is(rpath, "/root/"),
+               "FC audit: the root getPath() is /root/");
+            st = call_ref(vm, rootconn,
+                          "javax/microedition/io/file/FileConnection",
+                          "getName", "()Ljava/lang/String;", NULL, &rname);
+            OK(st == NJ_OK && str_is(rname, ""),
+               "FC audit: the root getName() is empty");
+            (void)nj_call(vm, rootconn, "javax/microedition/io/Connection",
+                          "close", "()V", NULL, NULL);
+        }
+        {
+            nj_ref vf = NULL;
+            args[0].r = nj_root(vm, nj_string_new(vm,
+                                "file:///root/tmp/nj2me_fc_policy/visible.txt"));
+            args[1].i = 1;
+            st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                                 "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                                 args, &vf);
+            if (vf) {
+                st = call_ref(vm, vf,
+                              "javax/microedition/io/file/FileConnection",
+                              "getPath", "()Ljava/lang/String;", NULL, &fpath);
+                OK(st == NJ_OK && str_is(fpath,
+                   "/root/tmp/nj2me_fc_policy/"),
+                   "FC audit: a file getPath() is its containing directory");
+                (void)nj_call(vm, vf, "javax/microedition/io/Connection",
+                              "close", "()V", NULL, NULL);
+            }
+        }
+    }
+
+    {
+        nj_ref sconn = NULL, os = NULL;
+        nj_value darg;
+        nj_value dret;
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                            "file:///root/tmp/nj2me_fc_policy/sizedir/"));
+        args[1].i = 1;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &sconn);
+        OK(st == NJ_OK && sconn != NULL, "FC audit: sizedir opens");
+        if (sconn) {
+            darg.i = 0;
+            dret.j = 0;
+            st = nj_call(vm, sconn,
+                         "javax/microedition/io/file/FileConnection",
+                         "directorySize", "(Z)J", &darg, &dret);
+            OK(st == NJ_OK && dret.j == 6,
+               "FC audit: directorySize(false) sums direct files, including hidden");
+            darg.i = 1;
+            dret.j = 0;
+            st = nj_call(vm, sconn,
+                         "javax/microedition/io/file/FileConnection",
+                         "directorySize", "(Z)J", &darg, &dret);
+            OK(st == NJ_OK && dret.j == 9,
+               "FC audit: directorySize(true) includes descendant files");
+            (void)nj_call(vm, sconn, "javax/microedition/io/Connection",
+                          "close", "()V", NULL, NULL);
+        }
+    }
+
+    {
+        nj_ref sf = NULL, s1 = NULL, s2 = NULL, s3 = NULL, so = NULL;
+        nj_value ra[1];
+        nj_value r;
+        args[0].r = nj_root(vm, nj_string_new(vm, "file:///root/tmp/nj2me_fc_policy/stream.txt"));
+        args[1].i = 3;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &sf);
+        OK(st == NJ_OK && sf != NULL, "FC audit: stream fixture opens");
+        if (sf) {
+            st = call_ref(vm, sf,
+                          "javax/microedition/io/file/FileConnection",
+                          "openInputStream", "()Ljava/io/InputStream;",
+                          NULL, &s1);
+            OK(st == NJ_OK && s1 != NULL, "FC audit: stream opens before rename");
+            ra[0].r = nj_root(vm, nj_string_new(vm, "stream-renamed.txt"));
+            st = call_ref(vm, sf,
+                          "javax/microedition/io/file/FileConnection",
+                          "rename", "(Ljava/lang/String;)V", ra, NULL);
+            OK(st == NJ_OK, "FC audit: rename succeeds with an open stream");
+            r.i = 0;
+            st = nj_call(vm, s1, "java/io/InputStream",
+                         "read", "()I", NULL, &r);
+            OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+               "FC audit: rename invalidates the old input stream");
+            clear_exc(vm);
+            (void)nj_call(vm, s1, "java/io/InputStream",
+                          "close", "()V", NULL, NULL);
+            st = call_ref(vm, sf,
+                          "javax/microedition/io/file/FileConnection",
+                          "openInputStream", "()Ljava/io/InputStream;",
+                          NULL, &s2);
+            OK(st == NJ_OK && s2 != NULL,
+               "FC audit: a fresh stream opens after rename");
+            (void)nj_call(vm, sf, "javax/microedition/io/Connection",
+                          "close", "()V", NULL, NULL);
+            r.i = 0;
+            st = nj_call(vm, s2, "java/io/InputStream",
+                         "read", "()I", NULL, &r);
+            OK(st == NJ_OK && r.i == 'a',
+               "FC audit: connection close leaves the open stream usable");
+            (void)nj_call(vm, s2, "java/io/InputStream",
+                          "close", "()V", NULL, NULL);
+        }
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                            "file:///root/tmp/nj2me_fc_policy/deleteme.txt"));
+        args[1].i = 3;
+        sf = NULL;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &sf);
+        if (sf) {
+            (void)call_ref(vm, sf,
+                           "javax/microedition/io/file/FileConnection",
+                           "openInputStream", "()Ljava/io/InputStream;",
+                           NULL, &s3);
+            st = call_ref(vm, sf,
+                          "javax/microedition/io/file/FileConnection",
+                          "delete", "()V", NULL, NULL);
+            OK(st == NJ_OK, "FC audit: delete succeeds with an open stream");
+            r.i = 0;
+            st = nj_call(vm, s3, "java/io/InputStream",
+                         "read", "()I", NULL, &r);
+            OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+               "FC audit: delete invalidates the old input stream");
+            clear_exc(vm);
+            (void)nj_call(vm, s3, "java/io/InputStream",
+                          "close", "()V", NULL, NULL);
+            (void)nj_call(vm, sf, "javax/microedition/io/Connection",
+                          "close", "()V", NULL, NULL);
+        }
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                            "file:///root/tmp/nj2me_fc_policy/streamout.txt"));
+        args[1].i = 3;
+        sf = NULL;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &sf);
+        if (sf) {
+            (void)call_ref(vm, sf,
+                           "javax/microedition/io/file/FileConnection",
+                           "openOutputStream", "()Ljava/io/OutputStream;",
+                           NULL, &so);
+            (void)nj_call(vm, sf, "javax/microedition/io/Connection",
+                          "close", "()V", NULL, NULL);
+            ra[0].i = 'Q';
+            st = nj_call(vm, so, "java/io/OutputStream",
+                         "write", "(I)V", ra, NULL);
+            OK(st == NJ_OK,
+               "FC audit: connection close leaves the old output stream usable");
+            (void)nj_call(vm, so, "java/io/OutputStream",
+                          "close", "()V", NULL, NULL);
+        }
+        {
+            nj_ref modeconn = NULL;
+            args[0].r = nj_root(vm, nj_string_new(vm,
+                                "http://example.invalid/never-opened"));
+            args[1].i = 0;
+            st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                                 "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                                 args, &modeconn);
+            OK(st != NJ_OK && modeconn == NULL &&
+               has_exc(vm, "java/lang/IllegalArgumentException"),
+               "FC audit: Connector.open rejects mode 0 for every scheme");
+            clear_exc(vm);
+            args[1].i = 99;
+            st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                                 "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                                 args, &modeconn);
+            OK(st != NJ_OK && modeconn == NULL &&
+               has_exc(vm, "java/lang/IllegalArgumentException"),
+               "FC audit: Connector.open rejects mode 99 for every scheme");
+            clear_exc(vm);
+        }
     }
 
     {
@@ -547,6 +791,15 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     (void)unlink(hidden);
     (void)unlink(spaced);
     (void)unlink(truncfile);
+    (void)unlink(sizefile);
+    (void)unlink(sizehidden);
+    (void)unlink(sizenfile);
+    (void)rmdir(sizenested);
+    (void)rmdir(sizedir);
+    (void)unlink(streamfile);
+    (void)unlink(streamren);
+    (void)unlink(deleteme);
+    (void)unlink(streamout);
     (void)rmdir(root);
 }
 

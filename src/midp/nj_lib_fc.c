@@ -81,6 +81,8 @@
 #define F_ISDIR  "fcIsDir"
 #define F_INOPEN "fcInOpen"
 #define F_OUTOPEN "fcOutOpen"
+#define F_INSTREAM "fcInStream"
+#define F_OUTSTREAM "fcOutStream"
 
 #define NJ_FC_PATHMAX 1024
 
@@ -125,14 +127,44 @@ static void fset_int(nj_vm *vm, nj_ref o, const char *name, const char *desc,
 /* Remember which FileConnection owns a stream so its close can release the
  * per-direction "one stream at a time" slot. */
 static void fc_link_stream(nj_vm *vm, nj_ref conn, nj_ref stream,
-                           const char *stream_class, const char *open_field)
+                           const char *stream_class, const char *open_field,
+                           const char *stream_field, const char *stream_desc)
 {
     nj_field *own = nj_field_lookup(vm, stream_class, "conn",
                                     "Ljavax/microedition/io/file/FileConnection;", 0);
     if (own) {
         nj_field_write_ref(vm, stream, own, conn);
         fset_int(vm, conn, open_field, "Z", 1);
+        fset_ref(vm, conn, stream_field, stream_desc, stream);
     }
+}
+
+/* Mark a stream object closed by dropping its path, then release the slot.
+ * The concrete stream classes reopen the host file on every operation, so a
+ * NULL path is what makes any later read/write fail with IOException. */
+static void fc_invalidate_one(nj_vm *vm, nj_ref conn,
+                              const char *stream_field, const char *stream_desc,
+                              const char *stream_class, const char *open_field)
+{
+    nj_ref stream = fget_ref(vm, conn, stream_field, stream_desc);
+    if (stream) {
+        nj_field *path = nj_field_lookup(vm, stream_class, "path",
+                                        "Ljava/lang/String;", 0);
+        nj_field *own = nj_field_lookup(vm, stream_class, "conn",
+                                        "Ljavax/microedition/io/file/FileConnection;", 0);
+        if (path) nj_field_write_ref(vm, stream, path, NULL);
+        if (own) nj_field_write_ref(vm, stream, own, NULL);
+    }
+    fset_ref(vm, conn, stream_field, stream_desc, NULL);
+    fset_int(vm, conn, open_field, "Z", 0);
+}
+
+static void fc_invalidate_streams(nj_vm *vm, nj_ref conn)
+{
+    fc_invalidate_one(vm, conn, F_INSTREAM, "Ljava/io/InputStream;",
+                      "java/io/FileInputStream", F_INOPEN);
+    fc_invalidate_one(vm, conn, F_OUTSTREAM, "Ljava/io/OutputStream;",
+                      "java/io/FileOutputStream", F_OUTOPEN);
 }
 
 /* The port's root, or "" when the port exposes no filesystem at all. */
@@ -417,15 +449,10 @@ NJFN(fc_getURL)
     return NJ_OK;
 }
 
-/*
- * The path portion of a "file:///root/a/b" URL, i.e. everything after the
- * authority: "/a/b", and "/" for the root itself.
- *
- * getPath() and getName() both used to scan the URL for the last '/', which
- * finds the AUTHORITY when the URL is the root - so the root reported its name
- * as "root", and every path came back "/".  Both want the path, so both start
- * from one.
- */
+/* The path part of a file URL, including the root name: "file:///root/a/b"
+ * becomes "/root/a/b" and "file://localhost/root/" becomes "/root/".  The
+ * earlier version skipped "root" as if it were an authority, losing the root
+ * from getPath() and returning the file name as part of the directory path. */
 static void fc_path_of(const nj_u2 *c, int n, nj_u2 *out, int *out_n)
 {
     int i = 0, k = 0;
@@ -433,43 +460,47 @@ static void fc_path_of(const nj_u2 *c, int n, nj_u2 *out, int *out_n)
     while (i < n && c[i] != (nj_u2)':') {   /* "file" */
         i++;
     }
-    if (i < n) {
-        i++;                                /* the ':' itself, or the "///"
-                                             * is copied as part of the path */
-    }
-    while (i < n && c[i] == (nj_u2)'/') {   /* "///" or "//" */
-        i++;
-    }
-    if (i + 10 <= n &&
+    if (i < n) i++;                         /* ':' */
+    if (i + 1 < n && c[i] == (nj_u2)'/' && c[i+1] == (nj_u2)'/') i += 2;
+    if (i + 9 <= n &&
         c[i+0]=='l' && c[i+1]=='o' && c[i+2]=='c' && c[i+3]=='a' &&
         c[i+4]=='l' && c[i+5]=='h' && c[i+6]=='o' && c[i+7]=='s' &&
-        c[i+8]=='t' && c[i+9]=='/') {
-        i += 10;                            /* optional "localhost/" host */
+        c[i+8]=='t') {
+        i += 9;                             /* "file://localhost/root..." */
     }
-    while (i < n && c[i] != (nj_u2)'/') {   /* the authority, e.g. "root" */
-        i++;
+    while (i < n && k < NJ_FC_PATHMAX) {
+        out[k++] = c[i++];
     }
-    if (i >= n) {
-        out[k++] = (nj_u2)'/';              /* the root: path is "/" */
-    } else {
-        while (i < n && k < 512) {
-            out[k++] = c[i++];
-        }
-    }
+    if (k == 0) out[k++] = (nj_u2)'/';
     *out_n = k;
 }
 
 NJFN(fc_getPath)
 {
     nj_ref url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
-    nj_u2 buf[512];
+    nj_u2 buf[NJ_FC_PATHMAX + 2];
     int n = 0;
+    int end, slash, i;
 
     if (!url) {
         ret->r = NULL;
         return NJ_OK;
     }
     fc_path_of(nj_string_chars(url), (int)nj_string_len(url), buf, &n);
+    end = n;
+    while (end > 0 && buf[end - 1] == (nj_u2)'/') end--;
+    slash = -1;
+    for (i = end - 1; i >= 0; i--) {
+        if (buf[i] == (nj_u2)'/') { slash = i; break; }
+    }
+    if (slash > 0) {
+        n = slash + 1;                      /* drop the file/dir leaf */
+    } else {
+        n = end;
+        if (n == 0 || buf[n - 1] != (nj_u2)'/') {
+            if (n + 1 < (int)(sizeof(buf) / sizeof(buf[0]))) buf[n++] = (nj_u2)'/';
+        }
+    }
     ret->r = nj_string_new_chars(vm, buf, n);
     return NJ_OK;
 }
@@ -477,10 +508,10 @@ NJFN(fc_getPath)
 NJFN(fc_getName)
 {
     nj_ref url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
-    nj_u2 buf[512];
-    nj_u2 name[514];
+    nj_u2 buf[NJ_FC_PATHMAX + 2];
+    nj_u2 name[NJ_FC_PATHMAX + 4];
     int n = 0;
-    int start = 0, i, k;
+    int start = 0, i, k, slash = -1;
     int is_dir = 0;
 
     if (!url) {
@@ -511,10 +542,14 @@ NJFN(fc_getName)
     for (i = 0; i < n; i++) {
         if (buf[i] == (nj_u2)'/') {
             start = i + 1;
+            slash = i;
         }
     }
-    for (k = 0; start + k < n && k < 512; k++) {
-        name[k] = buf[start + k];
+    k = 0;
+    if (slash > 0) {                        /* not the root itself */
+        for (k = 0; start + k < n && k < 512; k++) {
+            name[k] = buf[start + k];
+        }
     }
     /* The root has no name and must not become "/": its path is "/", leaving
      * nothing after the separator, and reporting "root" there would invent a
@@ -602,7 +637,7 @@ NJFN(fc_fileSize)
     return NJ_OK;
 }
 
-static nj_s8 fc_dir_size_walk(nj_vm *vm, const char *host, int include_hidden,
+static nj_s8 fc_dir_size_walk(nj_vm *vm, const char *host, int include_subdirs,
                             int depth)
 {
     nj_s8 total = 0;
@@ -621,27 +656,28 @@ static nj_s8 fc_dir_size_walk(nj_vm *vm, const char *host, int include_hidden,
         nj_size n = 0;
 
         if (name[0] == '\0') continue;
-        if (!include_hidden && name[0] == '.') continue;
         if (strlen(host) + 1u + strlen(name) + 1u > sizeof(child)) continue;
         while (host[n]) { child[n] = host[n]; n++; }
         child[n++] = '/';
         { nj_size k = 0; while (name[k] && n + 1u < sizeof(child)) child[n++] = name[k++]; }
         child[n] = '\0';
         if (!fc_stat(vm, child, &cdir, &size, NULL)) continue;
-        if (cdir) {
-            nj_s8 sub = fc_dir_size_walk(vm, child, include_hidden, depth + 1);
-            if (sub > 0) total += sub;
-        } else {
+        if (!cdir) {
             total += (nj_s8)size;
+        } else if (include_subdirs) {
+            nj_s8 sub = fc_dir_size_walk(vm, child, include_subdirs, depth + 1);
+            if (sub < 0) return -1;
+            total += sub;
         }
     }
     vm->port->dir_close(vm->port->ud, h);
     return total;
 }
 
-/* JSR 75 directorySize(): the sum of the sizes of the regular files below this
- * directory, or IOException when this is not a directory.  Hidden entries are
- * excluded unless includeHidden is set. */
+/* JSR 75 directorySize(includeSubDirs): the sum of the sizes of the regular
+ * files directly in this directory, plus (when true) files in all descendant
+ * directories.  Hidden files are part of the sum; the boolean is not an
+ * includeHidden flag.  IOException when this is not a directory. */
 NJFN(fc_directorySize)
 {
     char path[NJ_FC_PATHMAX];
@@ -1036,7 +1072,8 @@ NJFN(fc_openInputStream)
         nj_root_release(vm, mark);
         return NJ_ERR;
     }
-    fc_link_stream(vm, NJ_THIS(args), in, "java/io/FileInputStream", F_INOPEN);
+    fc_link_stream(vm, NJ_THIS(args), in, "java/io/FileInputStream", F_INOPEN,
+                   F_INSTREAM, "Ljava/io/InputStream;");
     ret->r = in;
     nj_root_release(vm, mark);
     return NJ_OK;
@@ -1088,7 +1125,8 @@ NJFN(fc_openOutputStream)
         nj_root_release(vm, mark);
         return NJ_ERR;
     }
-    fc_link_stream(vm, NJ_THIS(args), os, "java/io/FileOutputStream", F_OUTOPEN);
+    fc_link_stream(vm, NJ_THIS(args), os, "java/io/FileOutputStream", F_OUTOPEN,
+                   F_OUTSTREAM, "Ljava/io/OutputStream;");
     ret->r = os;
     nj_root_release(vm, mark);
     return NJ_OK;
@@ -1355,6 +1393,11 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
             return nj_throw_oom(vm);
         }
         (void)nj_string_to_utf8(filter, patbuf, (int)cap);
+        if (strpbrk(patbuf, "/\\:") != NULL) {
+            nj_host_free(vm, patbuf);
+            return nj_throw(vm, "java/lang/IllegalArgumentException",
+                            "filter contains a path specification");
+        }
         pat = patbuf;
     }
 
@@ -1557,12 +1600,14 @@ NJFN(fc_rename)
         return nj_throw(vm, "java/io/IOException", "cannot rename the file");
     }
     fset_ref(vm, self, F_URL, "Ljava/lang/String;", updated);
+    fc_invalidate_streams(vm, self);
     return NJ_OK;
 #elif NJ_USE_LIBC
     if (rename(old_host, new_host) != 0) {
         return nj_throw(vm, "java/io/IOException", "cannot rename the file");
     }
     fset_ref(vm, self, F_URL, "Ljava/lang/String;", updated);
+    fc_invalidate_streams(vm, self);
     return NJ_OK;
 #else
     return nj_throw(vm, "java/io/IOException", "needs a hosted C library");
@@ -1587,15 +1632,18 @@ NJFN(fc_delete)
     if (nj_win32_remove(host) != 0) {
         return nj_throw(vm, "java/io/IOException", "cannot delete");
     }
+    fc_invalidate_streams(vm, NJ_THIS(args));
     return NJ_OK;
 #elif NJ_USE_LIBC
     if (remove(host) != 0) {
         return nj_throw(vm, "java/io/IOException", "cannot delete");
     }
+    fc_invalidate_streams(vm, NJ_THIS(args));
     return NJ_OK;
 #else
     if (vm->port && vm->port->file_remove &&
         vm->port->file_remove(vm->port->ud, host) == NJ_OK) {
+        fc_invalidate_streams(vm, NJ_THIS(args));
         return NJ_OK;
     }
     return nj_throw(vm, "java/io/IOException", "cannot delete");
@@ -1734,7 +1782,9 @@ static const nj_builtin_field fc_fields[] = {
     FLD(F_MODE,   "I", 0),
     FLD(F_ISDIR,  "Z", 0),
     FLD(F_INOPEN, "Z", 0),
-    FLD(F_OUTOPEN, "Z", 0)
+    FLD(F_OUTOPEN, "Z", 0),
+    FLD(F_INSTREAM, "Ljava/io/InputStream;", 0),
+    FLD(F_OUTSTREAM, "Ljava/io/OutputStream;", 0)
 };
 
 static const nj_builtin_method fc_methods[] = {
