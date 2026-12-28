@@ -149,42 +149,6 @@ static void style_init(m2g_style *s)
     s->font_size = 12.0f;
 }
 
-/* Parse a numeric length with an optional absolute CSS/SVG unit.  Returns
- * 0 for a percentage (the caller resolves it), 1 for a user-unit length and
- * -1 for a malformed value. */
-static int parse_length_units(const char *s, float *out)
-{
-    char buf[64];
-    int i = 0;
-    float v, k = 1.0f;
-    if (!s || !out) return -1;
-    while (*s == ' ' || *s == '\t') s++;
-    while (*s && i < 63) {
-        char c = *s;
-        if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' ||
-            c == 'e' || c == 'E') {
-            buf[i++] = c;
-            s++;
-        } else {
-            break;
-        }
-    }
-    if (!i) return -1;
-    buf[i] = 0;
-    if (!m2g_parse_float(buf, &v)) return -1;
-    while (*s == ' ' || *s == '\t') s++;
-    if (!*s || xeq(s, "px")) k = 1.0f;
-    else if (xeq(s, "pt")) k = 1.25f;
-    else if (xeq(s, "pc")) k = 15.0f;
-    else if (xeq(s, "mm")) k = 3.543307f;
-    else if (xeq(s, "cm")) k = 35.43307f;
-    else if (xeq(s, "in")) k = 90.0f;
-    else if (xeq(s, "%")) { *out = v; return 0; }
-    else return -1;
-    *out = v * k;
-    return 1;
-}
-
 static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out)
 {
     char v[256];
@@ -253,11 +217,11 @@ static void style_apply(const m2g_node *n, const m2g_style *base, m2g_style *out
         out->stroke_op = f;
     }
     if (style_prop(n, "stroke-width", v, sizeof(v)) &&
-        parse_length_units(v, &f) > 0) {
+        m2g_parse_length(v, &f) > 0) {
         out->stroke_w = f > 0.0f ? f : 0.0f;
     }
     if (style_prop(n, "font-size", v, sizeof(v))) {
-        int r = parse_length_units(v, &f);
+        int r = m2g_parse_length(v, &f);
         if (r == 0) f = base->font_size * f / 100.0f;
         else if (r < 0) f = 0.0f;
         if (f > 0.0f) out->font_size = f;
@@ -279,7 +243,7 @@ static float attr_float(const m2g_node *n, const char *name, float def)
 {
     const char *s = m2g_node_attr((m2g_node *)n, name);
     float v;
-    if (s && parse_length_units(s, &v) > 0) return v;
+    if (s && m2g_parse_length(s, &v) > 0) return v;
     return def;
 }
 
@@ -291,7 +255,7 @@ static float attr_len(const m2g_node *n, const char *name, float ref,
     float v;
     int r;
     if (!s) return def;
-    r = parse_length_units(s, &v);
+    r = m2g_parse_length(s, &v);
     if (r < 0 || v < 0.0f) return def;
     return r == 0 ? ref * v / 100.0f : v;
 }

@@ -838,7 +838,7 @@ static float m2g_hstroke_width(m2g_node *n)
     char v[64];
     float f;
     if (m2g_hget(n, "stroke-width", v, (int)sizeof(v)) &&
-        m2g_parse_float(v, &f)) {
+        m2g_parse_length(v, &f) > 0) {
         if (!isfinite(f) || f < 0.0f) return 0.0f;
         return f;
     }
@@ -849,7 +849,7 @@ static float m2g_hgeom(m2g_node *n, const char *name, float def)
 {
     const char *s = m2g_node_attr(n, name);
     float f;
-    if (s && m2g_parse_float(s, &f) && isfinite(f)) return f;
+    if (s && m2g_parse_length(s, &f) > 0 && isfinite(f)) return f;
     return def;
 }
 

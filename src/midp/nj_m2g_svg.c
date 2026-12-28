@@ -302,6 +302,42 @@ int m2g_parse_float(const char *s, float *out)
     return 1;
 }
 
+/* Parse a numeric length with an optional absolute CSS/SVG unit.  Returns
+ * 0 for a percentage (the numeric value is stored in *out), 1 for a
+ * user-unit length and -1 for a malformed value. */
+int m2g_parse_length(const char *s, float *out)
+{
+    char buf[64];
+    int i = 0;
+    float v, k = 1.0f;
+    if (!s || !out) return -1;
+    while (*s == ' ' || *s == '\t') s++;
+    while (*s && i < 63) {
+        char c = *s;
+        if ((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' ||
+            c == 'e' || c == 'E') {
+            buf[i++] = c;
+            s++;
+        } else {
+            break;
+        }
+    }
+    if (!i) return -1;
+    buf[i] = 0;
+    if (!m2g_parse_float(buf, &v)) return -1;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s || xseq(s, "px")) k = 1.0f;
+    else if (xseq(s, "pt")) k = 1.25f;
+    else if (xseq(s, "pc")) k = 15.0f;
+    else if (xseq(s, "mm")) k = 3.543307f;
+    else if (xseq(s, "cm")) k = 35.43307f;
+    else if (xseq(s, "in")) k = 90.0f;
+    else if (xseq(s, "%")) { *out = v; return 0; }
+    else return -1;
+    *out = v * k;
+    return 1;
+}
+
 int m2g_parse_float_list(const char *s, float *out, int max)
 {
     const char *p = s;

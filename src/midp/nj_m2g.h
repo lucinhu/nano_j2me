@@ -214,6 +214,7 @@ void m2g_node_local_bbox(nj_vm *vm, m2g_node *n, float b[4], int *has);
 int m2g_color_parse(const char *s, int *r, int *g, int *b);
 int m2g_parse_float(const char *s, float *out);
 int m2g_parse_float_list(const char *s, float *out, int max);
+int m2g_parse_length(const char *s, float *out);
 
 /* Rendering --------------------------------------------------------- */
 int m2g_render_image(nj_vm *vm, m2g_image *img, nj_ref graphics,

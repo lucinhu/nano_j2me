@@ -1172,7 +1172,8 @@ static void test_m2g_resources_events(nj_vm *vm)
     static const char *hitxml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" "
         "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"100\" height=\"30\">"
-        "<rect id=\"hit\" x=\"1\" y=\"2\" width=\"10\" height=\"12\" fill=\"red\"/>"
+        "<rect id=\"hit\" x=\"1px\" y=\"2px\" width=\"10px\" height=\"12px\" "
+        "fill=\"red\"/>"
         "<use id=\"u\" xlink:href=\"#hit\" x=\"50\"/>"
         "<path id=\"ring\" d=\"M72 2H96V28H72Z M78 8H90V22H78Z\" "
         "fill=\"#00ff00\" fill-rule=\"evenodd\"/>"
