@@ -59,6 +59,7 @@
 #define D_FONTARR "[Ljavax/microedition/lcdui/Font;"
 #define D_GFX     "Ljavax/microedition/lcdui/Graphics;"
 #define D_CMD     "Ljavax/microedition/lcdui/Command;"
+#define D_CMDARR  "[Ljavax/microedition/lcdui/Command;"
 #define D_TICKER  "Ljavax/microedition/lcdui/Ticker;"
 #define D_ITEM    "Ljavax/microedition/lcdui/Item;"
 #define D_ITEMARR "[Ljavax/microedition/lcdui/Item;"
@@ -727,6 +728,7 @@ static const nj_builtin_field item_fields[] = {
     FLD("itPrefW",       D_INT,   0),
     FLD("itPrefH",       D_INT,   0),
     FLD("itCmdType",     D_INT,   0),
+    FLD("itCmds",        D_CMDARR, 0),
     FLD("itDefaultCmd",  D_CMD,   0),
     FLD("itCmdListener", D_ICL,   0),
     FLD("itOwner",       D_FORM,  0),

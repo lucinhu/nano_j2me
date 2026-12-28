@@ -1919,6 +1919,138 @@ static void test_alert_indicator_rules(nj_vm *vm)
                 "(L" NJ_C_ITEM ";)I", a, &ok) == 1 && ok);
     nj_root_release(vm, mark);
 }
+static void test_item_commands(nj_vm *vm)
+{
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref gauge = nj_root(vm, construct(vm, NJ_C_GAUGE,
+        "(Ljava/lang/String;ZII)V",
+        (nj_value[]){ sref(NULL), iref(0), iref(100), iref(0) }));
+    nj_ref alert = nj_root(vm, construct(vm, NJ_C_ALERT, "(Ljava/lang/String;)V",
+        (nj_value[]){ sref(str(vm, "Item commands")) }));
+    nj_ref c1 = nj_root(vm, construct(vm, NJ_C_COMMAND,
+        "(Ljava/lang/String;II)V",
+        (nj_value[]){ sref(str(vm, "One")), iref(2), iref(1) }));
+    nj_ref c2 = nj_root(vm, construct(vm, NJ_C_COMMAND,
+        "(Ljava/lang/String;II)V",
+        (nj_value[]){ sref(str(vm, "Two")), iref(2), iref(2) }));
+    nj_value a[1];
+    int ok = 0;
+
+    OK(gauge && alert && c1 && c2);
+    if (!gauge || !alert || !c1 || !c2) {
+        nj_root_release(vm, mark);
+        return;
+    }
+
+    /* addCommand stores commands by identity; a duplicate is a no-op. */
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "addCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "addCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    /* Removing the only copy makes the item command-free. */
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(NULL);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+
+    /* setDefaultCommand adds a not-yet-present command, and removing the
+     * default clears the default while the command stays present until
+     * removeCommand removes it. */
+    a[0] = sref(c2);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "setDefaultCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    OK(call_ref(vm, gauge, NJ_C_GAUGE, "getDefaultCommand",
+                "()Ljavax/microedition/lcdui/Command;", NULL, &ok) == c2 && ok);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    a[0] = sref(c2);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    OK(call_ref(vm, gauge, NJ_C_GAUGE, "getDefaultCommand",
+                "()Ljavax/microedition/lcdui/Command;", NULL, &ok) == NULL && ok);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(NULL);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+
+    /* Clearing the default does not remove the command. */
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "setDefaultCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(NULL);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "setDefaultCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    OK(call_ref(vm, gauge, NJ_C_GAUGE, "getDefaultCommand",
+                "()Ljavax/microedition/lcdui/Command;", NULL, &ok) == NULL && ok);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(NULL);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+
+    /* Removing one of two commands leaves the other present; removing a
+     * missing or null command is a no-op. */
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "addCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(c2);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "addCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "setDefaultCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    OK(call_ref(vm, gauge, NJ_C_GAUGE, "getDefaultCommand",
+                "()Ljavax/microedition/lcdui/Command;", NULL, &ok) == NULL && ok);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    a[0] = sref(NULL);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(c1);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    a[0] = sref(c2);
+    OK(nj_call(vm, gauge, NJ_C_GAUGE, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(gauge);
+    OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+               "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+
+    nj_root_release(vm, mark);
+}
+
 static void test_font(nj_vm *vm)
 {
     nj_value a[3];
@@ -5497,6 +5629,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_constants(vm);
     test_item_layout(vm);
     test_alert_indicator_rules(vm);
+    test_item_commands(vm);
     test_image(vm, png, png_alpha);
     test_drawrgb_views(vm);
     test_graphics_state(vm);

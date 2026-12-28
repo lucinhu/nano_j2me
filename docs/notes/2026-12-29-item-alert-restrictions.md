@@ -35,9 +35,11 @@ Sources: MIDP 2.0 `Item`, `Gauge`, and `Alert` Javadocs.
   mark when the indicator is removed or replaced. The restricted Item setters
   throw `IllegalStateException` while marked. `Form.append`/`Form.set` reject
   a Gauge that is currently an Alert indicator.
-- Item command bookkeeping only records the most recent command type
-  (`itCmdType`); the indicator restriction therefore treats `itCmdType != -1`
-  or a non-null default command as having a Command.
+- At the time of this change, Item command bookkeeping only recorded the most
+  recent command type (`itCmdType`); the indicator restriction therefore
+  treated `itCmdType != -1` or a non-null default command as having a
+  Command. A later fix in this same sweep tracks the full command list by
+  identity: [Item commands](2026-12-29-item-commands.md).
 
 ## Verification
 

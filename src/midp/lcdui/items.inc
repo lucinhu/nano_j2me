@@ -9,6 +9,7 @@ static void item_init_on(nj_vm *vm, nj_ref self)
     fput(vm, self, NJ_C_ITEM, "itPrefW", D_INT, -1);
     fput(vm, self, NJ_C_ITEM, "itPrefH", D_INT, -1);
     fput(vm, self, NJ_C_ITEM, "itCmdType", D_INT, -1);
+    rput(vm, self, NJ_C_ITEM, "itCmds", D_CMDARR, NULL);
     rput(vm, self, NJ_C_ITEM, "itDefaultCmd", D_CMD, NULL);
     rput(vm, self, NJ_C_ITEM, "itCmdListener", D_ICL, NULL);
     rput(vm, self, NJ_C_ITEM, "itOwner", NULL, NULL);
@@ -19,6 +20,94 @@ static void item_init_on(nj_vm *vm, nj_ref self)
 static int item_in_alert(nj_vm *vm, nj_ref self)
 {
     return fget(vm, self, NJ_C_ITEM, "itAlert", D_BOOL) != 0;
+}
+
+static int item_has_command(nj_vm *vm, nj_ref self, nj_ref cmd)
+{
+    nj_ref cmds = rget(vm, self, NJ_C_ITEM, "itCmds", D_CMDARR);
+    nj_u4 i;
+
+    if (!cmds) {
+        return 0;
+    }
+    for (i = 0u; i < cmds->length; i++) {
+        if (nj_array_get_ref(cmds, i) == cmd) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int item_has_commands(nj_vm *vm, nj_ref self)
+{
+    nj_ref cmds = rget(vm, self, NJ_C_ITEM, "itCmds", D_CMDARR);
+    nj_u4 i;
+
+    if (!cmds) {
+        return 0;
+    }
+    for (i = 0u; i < cmds->length; i++) {
+        if (nj_array_get_ref(cmds, i)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Commands are stored by object identity; adding an already present command
+ * is a no-op. The array keeps a trailing run of nulls, so slots compact on
+ * removal. */
+static nj_status item_add_command_ref(nj_vm *vm, nj_ref self, nj_ref cmd)
+{
+    nj_ref cmds = rget(vm, self, NJ_C_ITEM, "itCmds", D_CMDARR);
+    nj_u4 i, cap;
+
+    if (item_has_command(vm, self, cmd)) {
+        return NJ_OK;
+    }
+    if (cmds) {
+        for (i = 0u; i < cmds->length; i++) {
+            if (!nj_array_get_ref(cmds, i)) {
+                nj_array_set_ref(cmds, i, cmd);
+                return NJ_OK;
+            }
+        }
+    }
+    cap = cmds ? cmds->length * 2u : 4u;
+    {
+        nj_ref grown = nj_object_array_new(vm,
+            "javax/microedition/lcdui/Command", cap);
+        if (!grown) {
+            return nj_throw_oom(vm);
+        }
+        if (cmds) {
+            for (i = 0u; i < cmds->length; i++) {
+                nj_array_set_ref(grown, i, nj_array_get_ref(cmds, i));
+            }
+        }
+        nj_array_set_ref(grown, cmds ? cmds->length : 0u, cmd);
+        rput(vm, self, NJ_C_ITEM, "itCmds", D_CMDARR, grown);
+    }
+    return NJ_OK;
+}
+
+static void item_remove_command_ref(nj_vm *vm, nj_ref self, nj_ref cmd)
+{
+    nj_ref cmds = rget(vm, self, NJ_C_ITEM, "itCmds", D_CMDARR);
+    nj_u4 i;
+
+    if (!cmds) {
+        return;
+    }
+    for (i = 0u; i < cmds->length; i++) {
+        if (nj_array_get_ref(cmds, i) == cmd) {
+            for (; i + 1u < cmds->length; i++) {
+                nj_array_set_ref(cmds, i, nj_array_get_ref(cmds, i + 1u));
+            }
+            nj_array_set_ref(cmds, cmds->length - 1u, NULL);
+            return;
+        }
+    }
 }
 
 NJFN(item_init)
@@ -79,7 +168,6 @@ NJFN(item_addCommand)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref c = NJ_ARG_REF(args, 0);
-    nj_s4 t;
 
     if (item_in_alert(vm, self)) {
         return nj_throw(vm, "java/lang/IllegalStateException",
@@ -88,15 +176,30 @@ NJFN(item_addCommand)
     if (!c) {
         return nj_throw(vm, "java/lang/NullPointerException", "command is null");
     }
-    t = fget(vm, c, NJ_C_COMMAND, "cmdType", D_INT);
     /* MIDP recommends ITEM commands, but permits other command types. */
-    fput(vm, self, NJ_C_ITEM, "itCmdType", D_INT, t);
+    if (item_add_command_ref(vm, self, c) != NJ_OK) {
+        return NJ_ERR;
+    }
+    fput(vm, self, NJ_C_ITEM, "itCmdType", D_INT,
+         fget(vm, c, NJ_C_COMMAND, "cmdType", D_INT));
     return NJ_OK;
 }
 
 NJFN(item_removeCommand)
 {
-    NJ_UNUSED(args);
+    nj_ref self = NJ_THIS(args);
+    nj_ref c = NJ_ARG_REF(args, 0);
+
+    if (!c) {
+        return NJ_OK;
+    }
+    item_remove_command_ref(vm, self, c);
+    if (rget(vm, self, NJ_C_ITEM, "itDefaultCmd", D_CMD) == c) {
+        rput(vm, self, NJ_C_ITEM, "itDefaultCmd", D_CMD, NULL);
+    }
+    if (!item_has_commands(vm, self)) {
+        fput(vm, self, NJ_C_ITEM, "itCmdType", D_INT, -1);
+    }
     return NJ_OK;
 }
 
@@ -125,6 +228,13 @@ NJFN(item_setDefaultCommand)
     if (item_in_alert(vm, self)) {
         return nj_throw(vm, "java/lang/IllegalStateException",
                         "item is contained in an Alert");
+    }
+    if (c) {
+        if (item_add_command_ref(vm, self, c) != NJ_OK) {
+            return NJ_ERR;
+        }
+        fput(vm, self, NJ_C_ITEM, "itCmdType", D_INT,
+             fget(vm, c, NJ_C_COMMAND, "cmdType", D_INT));
     }
     rput(vm, self, NJ_C_ITEM, "itDefaultCmd", D_CMD, c);
     return NJ_OK;

@@ -2139,7 +2139,7 @@ NJFN(alert_setIndicator)
         if (fget(vm, g, NJ_C_GAUGE, "gaInteractive", D_BOOL) ||
             rget(vm, g, NJ_C_ITEM, "itOwner", D_FORM) != NULL ||
             (fget(vm, g, NJ_C_ITEM, "itAlert", D_BOOL) && g != old) ||
-            fget(vm, g, NJ_C_ITEM, "itCmdType", D_INT) != -1 ||
+            item_has_commands(vm, g) ||
             rget(vm, g, NJ_C_ITEM, "itDefaultCmd", D_CMD) != NULL ||
             rget(vm, g, NJ_C_ITEM, "itCmdListener", D_ICL) != NULL ||
             rget(vm, g, NJ_C_ITEM, "itLabel", D_STR) != NULL ||

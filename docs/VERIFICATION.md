@@ -29,6 +29,26 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Item command list semantics
+
+- **VERIFIED** `test_lcdui` runs **13,527 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_item_commands` covers identity
+  deduplication in `addCommand`, `removeCommand` removing a third copy,
+  `setDefaultCommand` implicitly adding its command, clearing the default
+  while retaining the command (`setDefaultCommand(null)` and removing the
+  default), removing one of two commands, and treating null/missing removals
+  as no-ops. Each state is checked through its effect on
+  `Alert.setIndicator`.
+- Implementation: `Item.itCmds` stores commands by object reference;
+  `setDefaultCommand` adds a missing command; `removeCommand` removes it and
+  clears the default when necessary. `Alert.setIndicator` now checks the
+  command list instead of the legacy `itCmdType` field.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,527 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Item commands](notes/2026-12-29-item-commands.md).
+
 ## 2026-12-29 Item preferred size, Gauge labels, and Alert indicators
 
 - **VERIFIED** `test_lcdui` runs **13,416 assertions per round, 0 failures**
