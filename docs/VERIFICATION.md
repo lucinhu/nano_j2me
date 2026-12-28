@@ -31,15 +31,16 @@ repeated unless the code changed the path the verification used.
 
 ## 2026-12-27 JSR-226 M2G and SVG support
 
-- **VERIFIED** `test_m2g` runs **548 checks, 0 failed** and covers the 23
+- **VERIFIED** `test_m2g` runs **560 checks, 0 failed** and covers the 23
   official M2G/DOM/event/SVG types, interface assignability, constants,
   `createImage` from stream/URL (including `IOException` on bad XML),
   `ExternalResourceHandler` deduplication and `requestCompleted`, trait
   validation/defaults, DOM insertion/removal/duplicate-ID rules, SVG path
   segments, geometry/viewport/CTM, mouse/focus/activation events and the
-  `ScalableGraphics`/`SVGAnimator` state checks.  The test is registered in
+  `ScalableGraphics`/`SVGAnimator` state checks, plus FileConnection
+  hidden-file, root-prefix and percent-encoding policy checks.  The test is registered in
   `cmake/tests/Formats.cmake` and also passes in the `build-asan` tree
-  (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 548/0, no sanitizer
+  (`ASAN_OPTIONS=detect_leaks=0 ./build-asan/test_m2g`, 560/0, no sanitizer
   reports).
 - **VERIFIED** `cmake --build build -j 8` completes the full build; full
   `ctest --test-dir build -j 8` passes every test except the three local

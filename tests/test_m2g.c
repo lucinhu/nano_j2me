@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "nj2me/nj.h"
 #include "nj2me/nj_port_headless.h"
@@ -190,6 +192,179 @@ static nj_status call_static_ref(nj_vm *vm, const char *cls, const char *name,
 static int str_is(nj_ref js, const char *s)
 {
     return js && nj_string_equals_utf8(js, s);
+}
+
+static int fc_list_has(nj_vm *vm, nj_ref conn, const char *filter,
+                       int include_hidden, const char *want)
+{
+    nj_value args[2], ret;
+    nj_ref en = NULL;
+    nj_u4 mark = nj_root_mark(vm);
+    int found = 0;
+
+    if (filter) {
+        args[0].r = nj_root(vm, nj_string_new(vm, filter));
+    } else {
+        args[0].r = NULL;
+    }
+    args[1].i = include_hidden ? 1 : 0;
+    ret.r = NULL;
+    if ((filter
+         ? nj_call(vm, conn, "javax/microedition/io/file/FileConnection",
+                   "list", "(Ljava/lang/String;Z)Ljava/util/Enumeration;",
+                   args, &ret)
+         : nj_call(vm, conn, "javax/microedition/io/file/FileConnection",
+                   "list", "()Ljava/util/Enumeration;", NULL, &ret)) != NJ_OK ||
+        !ret.r) {
+        nj_root_release(vm, mark);
+        return 0;
+    }
+    en = nj_root(vm, ret.r);
+    for (;;) {
+        nj_value hm, next;
+        if (nj_call(vm, en, "java/util/Enumeration", "hasMoreElements",
+                    "()Z", NULL, &hm) != NJ_OK || !hm.i) {
+            break;
+        }
+        next.r = NULL;
+        if (nj_call(vm, en, "java/util/Enumeration", "nextElement",
+                    "()Ljava/lang/Object;", NULL, &next) != NJ_OK ||
+            !next.r) {
+            break;
+        }
+        if (nj_string_equals_utf8(next.r, want)) {
+            found = 1;
+            break;
+        }
+    }
+    nj_root_release(vm, mark);
+    return found;
+}
+
+static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
+{
+    const char *root = "/tmp/nj2me_fc_policy";
+    const char *visible = "/tmp/nj2me_fc_policy/visible.txt";
+    const char *hidden = "/tmp/nj2me_fc_policy/.hidden";
+    const char *spaced = "/tmp/nj2me_fc_policy/a b.txt";
+    const char *old_fs = port ? port->fs_dir : NULL;
+    FILE *f;
+    nj_value args[2];
+    nj_ref conn = NULL, hconn = NULL;
+    nj_status st;
+    nj_u4 mark = nj_root_mark(vm);
+
+    (void)mkdir(root, 0777);
+    f = fopen(visible, "wb");
+    if (f) { fputs("v", f); fclose(f); }
+    f = fopen(hidden, "wb");
+    if (f) { fputs("h", f); fclose(f); }
+    f = fopen(spaced, "wb");
+    if (f) { fputs("s", f); fclose(f); }
+    if (port) port->fs_dir = "/";
+
+    args[0].r = nj_root(vm, nj_string_new(vm, "file:///root/tmp/nj2me_fc_policy"));
+    args[1].i = 1;
+    st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                         "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                         args, &conn);
+    OK(st == NJ_OK && conn != NULL, "FC audit: opens the fixture directory");
+    if (conn) {
+        OK(fc_list_has(vm, conn, NULL, 0, "visible.txt"),
+           "FC audit: list() includes a visible file");
+        OK(!fc_list_has(vm, conn, NULL, 0, ".hidden"),
+           "FC audit: list() excludes a dotfile");
+        OK(fc_list_has(vm, conn, "*", 1, ".hidden"),
+           "FC audit: list(\"*\", true) includes a dotfile");
+        args[0].r = NULL;
+        args[1].i = 0;
+        st = nj_call(vm, conn, "javax/microedition/io/file/FileConnection",
+                     "list", "(Ljava/lang/String;Z)Ljava/util/Enumeration;",
+                     args, &args[0]);
+        OK(st != NJ_OK && has_exc(vm, "java/lang/NullPointerException"),
+           "FC audit: list(null, false) raises NullPointerException");
+        clear_exc(vm);
+    }
+
+    args[0].r = nj_root(vm, nj_string_new(vm,
+                                          "file:///root/tmp/nj2me_fc_policy/.hidden"));
+    args[1].i = 1;
+    st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                         "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                         args, &hconn);
+    if (hconn) {
+        nj_value r;
+        r.i = 0;
+        st = nj_call(vm, hconn, "javax/microedition/io/file/FileConnection",
+                     "isHidden", "()Z", NULL, &r);
+        OK(st == NJ_OK && r.i == 1,
+           "FC audit: isHidden() is true for a dotfile");
+    } else {
+        OK(0, "FC audit: dotfile opens");
+    }
+
+    {
+        nj_ref econn = NULL, got = NULL;
+        nj_value r;
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                            "file:///root/tmp/nj2me_fc_policy/a%20b.txt"));
+        args[1].i = 1;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &econn);
+        OK(st == NJ_OK && econn != NULL,
+           "FC audit: an escaped space resolves to the host filename");
+        if (econn) {
+            st = call_ref(vm, econn, "javax/microedition/io/file/FileConnection",
+                          "getURL", "()Ljava/lang/String;", NULL, &got);
+            OK(st == NJ_OK && str_is(got,
+               "file:///root/tmp/nj2me_fc_policy/a%20b.txt"),
+               "FC audit: getURL escapes a space");
+            r.i = 0;
+            st = nj_call(vm, econn, "javax/microedition/io/file/FileConnection",
+                         "exists", "()Z", NULL, &r);
+            OK(st == NJ_OK && r.i == 1,
+               "FC audit: the escaped file URL exists");
+        }
+    }
+    {
+        nj_ref bad = NULL;
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                            "file:///root/tmp/nj2me_fc_policy/a%00b.txt"));
+        args[1].i = 1;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &bad);
+        OK(st != NJ_OK && bad == NULL &&
+           has_exc(vm, "javax/microedition/io/ConnectionNotFoundException"),
+           "FC audit: an encoded NUL is refused");
+        clear_exc(vm);
+    }
+
+    args[0].r = nj_root(vm, nj_string_new(vm, "file:///rootx.txt"));
+    args[1].i = 1;
+    st = nj_call_static(vm, "javax/microedition/io/Connector", "open",
+                        "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                        args, &args[0]);
+    OK(st != NJ_OK && has_exc(vm, "javax/microedition/io/ConnectionNotFoundException"),
+       "FC audit: a file URL prefix cannot alias the root filesystem");
+    clear_exc(vm);
+
+    args[0].r = nj_root(vm, nj_string_new(vm,
+                                          "file:///root/tmp/./nj2me_fc_policy"));
+    args[1].i = 1;
+    st = nj_call_static(vm, "javax/microedition/io/Connector", "open",
+                        "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                        args, &args[0]);
+    OK(st != NJ_OK && has_exc(vm, "javax/microedition/io/ConnectionNotFoundException"),
+       "FC audit: a '.' path component is rejected");
+    clear_exc(vm);
+    if (port) port->fs_dir = old_fs;
+    nj_root_release(vm, mark);
+    (void)unlink(visible);
+    (void)unlink(hidden);
+    (void)unlink(spaced);
+    (void)rmdir(root);
 }
 
 static nj_ref get_doc(nj_vm *vm, nj_ref img)
@@ -4275,6 +4450,7 @@ int main(void)
     test_m2g_file_loader(vm);
     test_m2g_url_trait_resolve(vm, &port);
     test_m2g_connector_streams(vm, &port);
+    test_m2g_fc_policy(vm, &port);
     test_m2g_xml_markup(vm);
     test_m2g_dom_validation(vm);
     test_m2g_animator_timer(vm, &port);

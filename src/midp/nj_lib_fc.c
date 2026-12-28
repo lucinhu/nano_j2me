@@ -126,6 +126,32 @@ static const char *fc_root(nj_vm *vm)
     return (vm->port && vm->port->fs_dir) ? vm->port->fs_dir : NULL;
 }
 
+/* A component is hidden on this host when its filename starts with '.'.
+ * JSR 75 lets a platform without a hidden attribute (commonly UNIX) use
+ * this convention, and "isHidden()" answers for a plain file as well as for
+ * an entry returned by list(). */
+static int fc_name_hidden(const char *name)
+{
+    if (!name || name[0] != '.' || name[1] == '\0') {
+        return 0;
+    }
+    if (name[1] == '.' && name[2] == '\0') {
+        return 0;
+    }
+    return 1;
+}
+
+/* Name part of a resolved path (the root itself has no name component). */
+static int fc_path_hidden(const char *path)
+{
+    const char *slash;
+    if (!path || !*path) {
+        return 0;
+    }
+    slash = strrchr(path, '/');
+    return fc_name_hidden(slash ? slash + 1 : path);
+}
+
 /*
  * Resolve "file:///root/<rest>" into a host path under the root.
  *
@@ -145,10 +171,14 @@ static int fc_resolve(nj_vm *vm, const char *url, char *out, nj_size cap)
     if (!root || !url || !out || cap < 2u) {
         return -1;
     }
-    /* Accept both "file:///root/..." and "file://localhost/root/...". */
-    if (strncmp(url, "file:///root", 12u) == 0) {
+    /* Accept both "file:///root/..." and "file://localhost/root/...".
+     * The prefix must end at a path boundary: "file:///rootx.txt" is not
+     * inside the registered file system root. */
+    if (strncmp(url, "file:///root", 12u) == 0 &&
+        (url[12] == '\0' || url[12] == '/')) {
         p = url + 12;
-    } else if (strncmp(url, "file://localhost/root", 21u) == 0) {
+    } else if (strncmp(url, "file://localhost/root", 21u) == 0 &&
+               (url[21] == '\0' || url[21] == '/')) {
         p = url + 21;
     } else {
         return -1;
@@ -180,11 +210,9 @@ static int fc_resolve(nj_vm *vm, const char *url, char *out, nj_size cap)
             return -1;              /* escape attempt: refuse, do not clamp */
         }
         if (len == 1u && seg[0] == '.') {
-            p = seg + len;
-            if (*p == '/') {
-                p++;
-            }
-            continue;
+            /* JSR 75: a relative path name must not contain "." or ".."
+             * components.  Refuse it instead of silently retargeting. */
+            return -1;
         }
         if (len > 0u) {
             if (n + len + 1u >= cap) {
@@ -340,7 +368,37 @@ static nj_status fc_require_read(nj_vm *vm, nj_ref self)
 /* ------------------------------------------------------------------ */
 NJFN(fc_getURL)
 {
-    ret->r = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
+    static const char hex[] = "0123456789ABCDEF";
+    char out[NJ_FC_PATHMAX * 3u];
+    char src[NJ_FC_PATHMAX];
+    nj_ref url = fget_ref(vm, NJ_THIS(args), F_URL, "Ljava/lang/String;");
+    nj_size i, n = 0;
+
+    if (!url) {
+        ret->r = NULL;
+        return NJ_OK;
+    }
+    if (nj_string_to_utf8(url, src, (int)sizeof(src)) < 0) {
+        ret->r = url;
+        return NJ_OK;
+    }
+    for (i = 0; src[i]; i++) {
+        unsigned char c = (unsigned char)src[i];
+        int keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+                   c == '_' || c == '~' || c == '/' || c == ':';
+        if (keep && n + 1u < sizeof(out)) {
+            out[n++] = (char)c;
+        } else if (n + 3u < sizeof(out)) {
+            out[n++] = '%';
+            out[n++] = hex[c >> 4];
+            out[n++] = hex[c & 15];
+        } else {
+            break;
+        }
+    }
+    out[n] = '\0';
+    ret->r = nj_string_new(vm, out);
     return NJ_OK;
 }
 
@@ -723,9 +781,7 @@ static nj_status fc_permissions(nj_vm *vm, nj_value *args, nj_value *ret,
         return NJ_OK;
     }
     if (what == 2) {
-        /* Hidden is not a settable/queryable attribute on this host: JSR 75
-         * lets an implementation always answer false. */
-        ret->i = 0;
+        ret->i = fc_path_hidden(host);
         return NJ_OK;
     }
 #if NJ_USE_LIBC && !defined(_WIN32)
@@ -1217,7 +1273,7 @@ static int fc_match(const char *pat, const char *name)
 /* list()                                                              */
 /* ------------------------------------------------------------------ */
 static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
-                              nj_ref filter);
+                              nj_ref filter, int include_hidden);
 
 NJFN(fc_list)
 {
@@ -1225,16 +1281,20 @@ NJFN(fc_list)
      * many arguments arrived - reading args[0] on the no-argument path reads
      * whatever is below the call, and the array filter that "appeared" that way
      * made the empty list look correct. */
-    return fc_list_impl(vm, args, ret, NULL);
+    return fc_list_impl(vm, args, ret, NULL, 0);
 }
 
 NJFN(fc_list_filtered)
 {
-    return fc_list_impl(vm, args, ret, NJ_ARG_REF(args, 0));
+    nj_ref filter = NJ_ARG_REF(args, 0);
+    if (!filter) {
+        return nj_throw(vm, "java/lang/NullPointerException", "filter is null");
+    }
+    return fc_list_impl(vm, args, ret, filter, NJ_ARG_INT(args, 1) != 0);
 }
 
 static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
-                              nj_ref filter)
+                              nj_ref filter, int include_hidden)
 {
     char path[NJ_FC_PATHMAX];
     char host[NJ_FC_PATHMAX];
@@ -1278,6 +1338,9 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
         while (vm->port->dir_next(vm->port->ud, h, name, sizeof(name), &isd) == 1) {
             char entry[300];
             nj_ref s;
+            if (!include_hidden && fc_name_hidden(name)) {
+                continue;
+            }
             if (!fc_match(pat, name)) {
                 continue;
             }
@@ -1556,10 +1619,51 @@ nj_ref nj_fc_new(nj_vm *vm, const char *url);
 nj_ref nj_fc_new(nj_vm *vm, const char *url)
 {
     char host[NJ_FC_PATHMAX];
+    char decoded[NJ_FC_PATHMAX];
     nj_ref o;
     int is_dir = 0;
+    const char *s;
+    nj_size n = 0;
 
-    if (!url || fc_resolve(vm, url, host, sizeof(host)) != 0) {
+    if (!url || strlen(url) + 1u > sizeof(decoded)) {
+        (void)nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
+                       url ? url : "(null)");
+        return NULL;
+    }
+    s = url;
+    while (*s && n + 1u < sizeof(decoded)) {
+        if (*s == '%') {
+            int hi, lo;
+            char a = s[1], b = s[2];
+            if (!a || !b) {
+                (void)nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
+                               url);
+                return NULL;
+            }
+            hi = (a >= '0' && a <= '9') ? a - '0'
+               : (a >= 'a' && a <= 'f') ? a - 'a' + 10
+               : (a >= 'A' && a <= 'F') ? a - 'A' + 10 : -1;
+            lo = (b >= '0' && b <= '9') ? b - '0'
+               : (b >= 'a' && b <= 'f') ? b - 'a' + 10
+               : (b >= 'A' && b <= 'F') ? b - 'A' + 10 : -1;
+            if (hi < 0 || lo < 0) {
+                (void)nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
+                               url);
+                return NULL;
+            }
+            if (((hi << 4) | lo) == 0) {
+                (void)nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
+                               url);
+                return NULL;
+            }
+            decoded[n++] = (char)((hi << 4) | lo);
+            s += 3;
+        } else {
+            decoded[n++] = *s++;
+        }
+    }
+    decoded[n] = '\0';
+    if (fc_resolve(vm, decoded, host, sizeof(host)) != 0) {
         (void)nj_throw(vm, "javax/microedition/io/ConnectionNotFoundException",
                        url ? url : "(null)");
         return NULL;
@@ -1568,7 +1672,7 @@ nj_ref nj_fc_new(nj_vm *vm, const char *url)
     if (!o) {
         return NULL;
     }
-    fset_ref(vm, o, F_URL, "Ljava/lang/String;", nj_string_new(vm, url));
+    fset_ref(vm, o, F_URL, "Ljava/lang/String;", nj_string_new(vm, decoded));
     fset_int(vm, o, F_CLOSED, "Z", 0);
     fset_int(vm, o, F_MODE, "I", 3);
     (void)fc_stat(vm, host, &is_dir, NULL, NULL);
