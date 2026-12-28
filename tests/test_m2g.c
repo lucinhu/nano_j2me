@@ -2235,9 +2235,13 @@ static void test_m2g_smil_regressions(nj_vm *vm)
         "<animate attributeName=\"x\" values=\"0;10;30\" calcMode=\"paced\" "
         "dur=\"2s\" fill=\"freeze\"/>"
         "</rect>"
+        "<rect id=\"rclick\" x=\"3\" y=\"3\" width=\"10\" height=\"10\" fill=\"#000000\">"
+        "<animate attributeName=\"x\" from=\"0\" to=\"10\" begin=\"click\" "
+        "dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
         "</svg>";
     nj_ref img, doc, root, rv, rc, re, be, rs, rb, rt, rcol, rby, rm, rsk;
-    nj_ref rk, rd, rsp, rp;
+    nj_ref rk, rd, rsp, rp, rclick;
     nj_value a[1], ret;
     nj_status st;
     int cr, cg, cb;
@@ -2262,8 +2266,10 @@ static void test_m2g_smil_regressions(nj_vm *vm)
     rd = doc_by_id(vm, doc, "rd");
     rsp = doc_by_id(vm, doc, "rsp");
     rp = doc_by_id(vm, doc, "rp");
+    rclick = doc_by_id(vm, doc, "rclick");
     OK(root && rv && rc && re && be && rs && rb && rt && rcol && rby &&
-       rm && rsk && rk && rd && rsp && rp, "SMIL regression elements found");
+       rm && rsk && rk && rd && rsp && rp && rclick,
+       "SMIL regression elements found");
     if (!root || !rv || !re || !be || !rc) return;
 
     /* beginElementAt(0)/endElementAt(0) at the same document time. */
@@ -2301,6 +2307,37 @@ static void test_m2g_smil_regressions(nj_vm *vm)
        "keySplines eases spline interpolation");
     OK(anim_f(vm, rp, "x") > 7.49f && anim_f(vm, rp, "x") < 7.51f,
        "paced interpolation weights value gaps equally");
+    OK(anim_f(vm, rclick, "x") > 2.99f && anim_f(vm, rclick, "x") < 3.01f,
+       "click-triggered animation is inactive before click");
+    {
+        nj_value ta[1];
+        ta[0].f = 0.0f;
+        call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+                 "(F)V", ta, NULL);
+    }
+    {
+        nj_value ca[3];
+        ca[0].r = nj_string_new(vm, "click");
+        ca[1].i = 5; ca[2].i = 5;
+        call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                 "dispatchMouseEvent", "(Ljava/lang/String;II)V", ca, NULL);
+    }
+    OK(anim_f(vm, rclick, "x") > -0.01f && anim_f(vm, rclick, "x") < 0.01f,
+       "click on target begins SMIL animation");
+    {
+        nj_value ta[1];
+        ta[0].f = 1.0f;
+        call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+                 "(F)V", ta, NULL);
+    }
+    OK(anim_f(vm, rclick, "x") > 4.99f && anim_f(vm, rclick, "x") < 5.01f,
+       "click-triggered animation advances from click time");
+    {
+        nj_value ta[1];
+        ta[0].f = 0.0f;
+        call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+                 "(F)V", ta, NULL);
+    }
 
     /* t = 1 */
     a[0].f = 1.0f;

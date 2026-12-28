@@ -736,7 +736,15 @@ static int m2g_dispatch_event(nj_vm *vm, nj_ref owner, m2g_node *target,
     for (cur = target; cur && cur->doc && cur != &cur->doc->root;
          cur = cur->parent) {
         nj_ref cw = m2g_wrap_node(vm, owner, cur);
+        m2g_node *ch;
         if (!cw) { ok = 0; break; }
+        if (type[0] == 'c' && type[1] == 'l' && type[2] == 'i' &&
+            type[3] == 'c' && type[4] == 'k' && type[5] == 0) {
+            for (ch = cur->first; ch; ch = ch->next) {
+                if (ch->anim && ch->anim->begin_click)
+                    m2g_anim_begin(vm, ch, 0.0f);
+            }
+        }
         if (!m2g_fire_listeners(vm, cw, ev, type)) { ok = 0; break; }
     }
     nj_root_release(vm, mark);

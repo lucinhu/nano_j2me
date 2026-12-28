@@ -280,6 +280,11 @@ void m2g_anim_init(nj_vm *vm, m2g_doc *d)
                 float tv;
                 a = (m2g_anim *)nj_host_alloc(vm, (nj_size)sizeof(*a));
                 if (a) {
+                    const char *bs = m2g_node_attr(n, "begin");
+                    if (bs) {
+                        while (a_ws(*bs)) bs++;
+                        if (a_eqn(bs, "click", 5)) a->begin_click = 1;
+                    }
                     a->target = n->parent;
                     a->kind = kind;
                     a->attr = m2g_strdup(vm, an);

@@ -144,6 +144,7 @@ struct m2g_anim {
     int has_manual_end;
     int has_begin;
     int fill_freeze;
+    int begin_click;
     int calc;                   /* 0 linear, 1 discrete, 2 paced, 3 spline */
     int nkeys;
     float key_times[32];
