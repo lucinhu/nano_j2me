@@ -247,6 +247,7 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     const char *visible = "/tmp/nj2me_fc_policy/visible.txt";
     const char *hidden = "/tmp/nj2me_fc_policy/.hidden";
     const char *spaced = "/tmp/nj2me_fc_policy/a b.txt";
+    const char *truncfile = "/tmp/nj2me_fc_policy/trunc.txt";
     const char *old_fs = port ? port->fs_dir : NULL;
     FILE *f;
     nj_value args[2];
@@ -261,6 +262,8 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     if (f) { fputs("h", f); fclose(f); }
     f = fopen(spaced, "wb");
     if (f) { fputs("s", f); fclose(f); }
+    f = fopen(truncfile, "wb");
+    if (f) { fputs("ABCDEF", f); fclose(f); }
     if (port) port->fs_dir = "/";
 
     args[0].r = nj_root(vm, nj_string_new(vm, "file:///root/tmp/nj2me_fc_policy"));
@@ -340,6 +343,89 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
            "FC audit: an encoded NUL is refused");
         clear_exc(vm);
     }
+    {
+        nj_ref tconn = NULL, os = NULL;
+        nj_value wa[1], oa[2];
+        char got[32];
+        size_t n;
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                          "file:///root/tmp/nj2me_fc_policy/trunc.txt"));
+        args[1].i = 3;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &tconn);
+        OK(st == NJ_OK && tconn != NULL, "FC audit: opens truncate fixture");
+        if (tconn) {
+            st = call_ref(vm, tconn,
+                          "javax/microedition/io/file/FileConnection",
+                          "openOutputStream", "()Ljava/io/OutputStream;",
+                          NULL, &os);
+            OK(st == NJ_OK && os != NULL,
+               "FC audit: openOutputStream succeeds");
+            if (os) {
+                wa[0].i = 'X';
+                (void)nj_call(vm, os, "java/io/OutputStream", "write",
+                              "(I)V", wa, NULL);
+                wa[0].i = 'Y';
+                (void)nj_call(vm, os, "java/io/OutputStream", "write",
+                              "(I)V", wa, NULL);
+                (void)call_ref(vm, os, "java/io/OutputStream", "close",
+                               "()V", NULL, &os);
+            }
+            (void)call_ref(vm, tconn,
+                           "javax/microedition/io/file/FileConnection",
+                           "close", "()V", NULL, &os);
+        }
+        n = 0;
+        f = fopen(truncfile, "rb");
+        if (f) {
+            n = fread(got, 1, sizeof(got) - 1, f);
+            fclose(f);
+        }
+        got[n] = '\0';
+        OK(strcmp(got, "XYCDEF") == 0,
+           "FC audit: openOutputStream overwrites from the start without truncating");
+
+        f = fopen(truncfile, "wb");
+        if (f) { fputs("ABCDEF", f); fclose(f); }
+        args[0].r = nj_root(vm, nj_string_new(vm,
+                          "file:///root/tmp/nj2me_fc_policy/trunc.txt"));
+        args[1].i = 3;
+        tconn = NULL;
+        os = NULL;
+        st = call_static_ref(vm, "javax/microedition/io/Connector", "open",
+                             "(Ljava/lang/String;I)Ljavax/microedition/io/Connection;",
+                             args, &tconn);
+        if (tconn) {
+            oa[0].j = 2;
+            oa[1].bits = 0;
+            st = call_ref(vm, tconn,
+                          "javax/microedition/io/file/FileConnection",
+                          "openOutputStream", "(J)Ljava/io/OutputStream;",
+                          oa, &os);
+            OK(st == NJ_OK && os != NULL,
+               "FC audit: openOutputStream(offset) succeeds");
+            if (os) {
+                wa[0].i = 'Z';
+                (void)nj_call(vm, os, "java/io/OutputStream", "write",
+                              "(I)V", wa, NULL);
+                (void)call_ref(vm, os, "java/io/OutputStream", "close",
+                               "()V", NULL, &os);
+            }
+            (void)call_ref(vm, tconn,
+                           "javax/microedition/io/file/FileConnection",
+                           "close", "()V", NULL, &os);
+        }
+        n = 0;
+        f = fopen(truncfile, "rb");
+        if (f) {
+            n = fread(got, 1, sizeof(got) - 1, f);
+            fclose(f);
+        }
+        got[n] = '\0';
+        OK(strcmp(got, "ABZDEF") == 0,
+           "FC audit: offset output stream does not truncate");
+    }
 
     args[0].r = nj_root(vm, nj_string_new(vm, "file:///rootx.txt"));
     args[1].i = 1;
@@ -364,6 +450,7 @@ static void test_m2g_fc_policy(nj_vm *vm, nj_port *port)
     (void)unlink(visible);
     (void)unlink(hidden);
     (void)unlink(spaced);
+    (void)unlink(truncfile);
     (void)rmdir(root);
 }
 
