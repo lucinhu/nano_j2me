@@ -1171,15 +1171,26 @@ static int m2g_hshape_local(nj_vm *vm, m2g_node *n, float x, float y)
     if (m2g_ceq(name, "text")) {
         const char *q = n->text;
         float x0 = m2g_hgeom(n, "x", 0.0f), y0 = m2g_hgeom(n, "y", 0.0f);
-        float sz = m2g_hgeom(n, "font-size", 12.0f);
+        float sz = 12.0f;
         float adv = 0.0f;
+        char tmp[64];
+        float v;
+        int lr;
         unsigned char ch;
         if (!q) return 0;
+        if (m2g_hget(n, "font-size", tmp, (int)sizeof(tmp))) {
+            lr = m2g_parse_length(tmp, &v);
+            if (lr > 0 && v > 0.0f) sz = v;
+        }
         while ((ch = (unsigned char)*q) != 0) {
             if (ch < 0x80) { adv += sz * 0.6f; q++; }
             else if ((ch & 0xE0) == 0xC0) { adv += sz; q += 2; }
             else if ((ch & 0xF0) == 0xE0) { adv += sz; q += 3; }
             else { adv += sz; q += 4; }
+        }
+        if (m2g_hget(n, "text-anchor", tmp, (int)sizeof(tmp))) {
+            if (m2g_ceq(tmp, "end")) x0 -= adv;
+            else if (m2g_ceq(tmp, "middle")) x0 -= adv * 0.5f;
         }
         if (x >= x0 && x <= x0 + adv && y >= y0 - sz && y <= y0 + sz * 0.25f)
             return 1;

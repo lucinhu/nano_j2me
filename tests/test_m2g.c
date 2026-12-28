@@ -1171,12 +1171,14 @@ static void test_m2g_resources_events(nj_vm *vm)
         "</svg>";
     static const char *hitxml =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" "
-        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"100\" height=\"30\">"
+        "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"240\" height=\"30\">"
         "<rect id=\"hit\" x=\"1px\" y=\"2px\" width=\"10px\" height=\"12px\" "
         "fill=\"red\"/>"
         "<use id=\"u\" xlink:href=\"#hit\" x=\"50\"/>"
         "<path id=\"ring\" d=\"M72 2H96V28H72Z M78 8H90V22H78Z\" "
         "fill=\"#00ff00\" fill-rule=\"evenodd\"/>"
+        "<text id=\"anchored\" x=\"220\" y=\"20\" font-size=\"4\" "
+        "text-anchor=\"end\">ABCDEFGHIJ</text>"
         "</svg>";
     nj_u4 mark = nj_root_mark(vm);
     nj_class *hc;
@@ -1476,6 +1478,38 @@ static void test_m2g_resources_events(nj_vm *vm)
                                       a, NULL);
                         OK(st == NJ_OK && g_event_calls == 1,
                            "evenodd outer band above hole is hit");
+                    }
+                }
+                {
+                    nj_ref txt = doc_by_id(vm, doc, "anchored");
+                    OK(txt != NULL, "anchored text element found");
+                    if (txt) {
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].r = handler;
+                        a[2].i = 0;
+                        st = call_val(vm, txt,
+                                      "org/w3c/dom/events/EventTarget",
+                                      "addEventListener",
+                                      "(Ljava/lang/String;Lorg/w3c/dom/events/EventListener;Z)V",
+                                      a, NULL);
+                        OK(st == NJ_OK, "anchored text click listener added");
+                        g_event_calls = 0;
+                        a[0].r = nj_string_new(vm, "click");
+                        a[1].i = 200;
+                        a[2].i = 20;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 1,
+                           "text-anchor=end hit box extends left of anchor");
+                        g_event_calls = 0;
+                        a[1].i = 221;
+                        a[2].i = 20;
+                        st = call_val(vm, img, "javax/microedition/m2g/SVGImage",
+                                      "dispatchMouseEvent", "(Ljava/lang/String;II)V",
+                                      a, NULL);
+                        OK(st == NJ_OK && g_event_calls == 0,
+                           "text-anchor=end is not hit right of anchor");
                     }
                 }
             }
