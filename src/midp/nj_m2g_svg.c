@@ -1836,6 +1836,7 @@ static void p_text_append(parser *p, m2g_node *n, const char *s, size_t len,
                           int decode)
 {
     xbuf b;
+    m2g_node *textnode;
     if (!n || !len) return;
     xb_reset(&b, p->vm);
     if (decode) {
@@ -1860,7 +1861,13 @@ static void p_text_append(parser *p, m2g_node *n, const char *s, size_t len,
         perr(p, "out of memory");
         return;
     }
-    if (b.len > 0 && (!n->name || !xseq(n->name, "text"))) {
+    /* Text inside <tspan> belongs to the enclosing <text>; the renderer
+     * draws one string per text element. */
+    textnode = n;
+    while (textnode && textnode->name && xseq(textnode->name, "tspan"))
+        textnode = textnode->parent;
+    if (b.len > 0 && (!textnode || !textnode->name ||
+                      !xseq(textnode->name, "text"))) {
         size_t k;
         for (k = 0; k < b.len; k++) {
             if (!is_space(b.s[k])) {
@@ -1872,6 +1879,7 @@ static void p_text_append(parser *p, m2g_node *n, const char *s, size_t len,
         if (b.s) nj_host_free(p->vm, b.s);
         return;
     }
+    if (textnode) n = textnode;
     if (b.len > 0) {
         size_t old = xslen(n->text);
         char *nt = (char *)nj_host_alloc(p->vm, (nj_size)(old + b.len + 1u));

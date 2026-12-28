@@ -1732,6 +1732,28 @@ static void test_m2g_image_render(nj_vm *vm)
         OK(ink_small > 0, "text renders visible glyphs");
         OK(ink_large > ink_small, "font-size=24 increases rendered ink");
     }
+
+    /* Text inside a tspan must be parsed and rendered as part of <text>. */
+    {
+        static const char *tspan_xml =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\">"
+            "<text x=\"4\" y=\"20\" fill=\"#000000\">A"
+            "<tspan fill=\"#ff0000\">B</tspan>C</text></svg>";
+        nj_u4 m = nj_root_mark(vm);
+        nj_ref simg = NULL, slc = NULL;
+        int ok = render_small_svg(vm, tspan_xml, 40, &simg, &slc);
+        OK(ok, "tspan text parses and renders");
+        if (ok) {
+            nj_u4 *p = nj_midp_image_pixels(vm, slc);
+            int i, ink = 0;
+            if (p) {
+                for (i = 0; i < 40 * 40; i++)
+                    if (p[i] != p[0]) ink++;
+            }
+            OK(ink > 0, "tspan text produces visible glyphs");
+        }
+        nj_root_release(vm, m);
+    }
 }
 
 
