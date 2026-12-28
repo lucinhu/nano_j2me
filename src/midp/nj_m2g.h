@@ -180,6 +180,7 @@ void m2g_anim_update(nj_vm *vm, m2g_doc *d, float time);
 void m2g_anim_free(nj_vm *vm, m2g_doc *d);
 void m2g_anim_begin(nj_vm *vm, m2g_node *n, float offset);
 void m2g_anim_end(nj_vm *vm, m2g_node *n, float offset);
+int m2g_anim_underlying(m2g_node *n, const char *name, char *out, size_t cap);
 char *m2g_strdup_n(nj_vm *vm, const char *s, size_t len);
 char *m2g_strdup(nj_vm *vm, const char *s);
 void m2g_set_id(nj_vm *vm, m2g_node *n, const char *id);

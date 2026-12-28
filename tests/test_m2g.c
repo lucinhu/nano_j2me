@@ -1473,6 +1473,24 @@ static int anim_rgb(nj_vm *vm, nj_ref el, const char *name,
     return 1;
 }
 
+static float anim_mat(nj_vm *vm, nj_ref el, int idx)
+{
+    nj_value a[1], r;
+    nj_ref mat = NULL;
+    a[0].r = nj_string_new(vm, "transform");
+    r.r = NULL;
+    if (call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "getMatrixTrait",
+                 "(Ljava/lang/String;)Lorg/w3c/dom/svg/SVGMatrix;", a,
+                 &mat) != NJ_OK || !mat)
+        return -99999.0f;
+    a[0].i = idx;
+    r.f = -99999.0f;
+    if (call_val(vm, mat, "org/w3c/dom/svg/SVGMatrix", "getComponent",
+                 "(I)F", a, &r) != NJ_OK)
+        return -99999.0f;
+    return r.f;
+}
+
 static void test_m2g_animation(nj_vm *vm)
 {
     const char *xml =
@@ -1590,6 +1608,155 @@ static void test_m2g_animation(nj_vm *vm)
     nj_clear_exception(vm);
 }
 
+
+static void test_m2g_smil_regressions(nj_vm *vm)
+{
+    const char *xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+        "<rect id=\"rv\" x=\"0\">"
+        "<animate attributeName=\"x\" values=\"0;10;20\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rc\" x=\"0\">"
+        "<animate attributeName=\"x\" from=\"0\" to=\"10\" begin=\"00:02\" dur=\"00:02\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"re\" x=\"0\">"
+        "<animate id=\"be\" attributeName=\"x\" begin=\"indefinite\" from=\"0\" to=\"10\" dur=\"10s\"/>"
+        "</rect>"
+        "<rect id=\"rs\" x=\"0\">"
+        "<set attributeName=\"x\" to=\"5\" dur=\"1s\" repeatCount=\"indefinite\"/>"
+        "</rect>"
+        "<rect id=\"rb\" x=\"0\">"
+        "<animate attributeName=\"x\" from=\"5\" by=\"10\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rt\" x=\"0\">"
+        "<animate attributeName=\"x\" to=\"10\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rcol\" fill=\"#000000\">"
+        "<animateColor attributeName=\"fill\" to=\"#ffffff\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rby\" fill=\"#000000\">"
+        "<animateColor attributeName=\"fill\" by=\"#303030\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rm\">"
+        "<animateTransform attributeName=\"transform\" type=\"translate\" "
+        "from=\"translate(0)\" to=\"translate(10,20)\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "<rect id=\"rsk\">"
+        "<animateTransform attributeName=\"transform\" type=\"skewX\" "
+        "from=\"0\" to=\"45\" dur=\"2s\" fill=\"freeze\"/>"
+        "</rect>"
+        "</svg>";
+    nj_ref img, doc, root, rv, rc, re, be, rs, rb, rt, rcol, rby, rm, rsk;
+    nj_value a[1], ret;
+    nj_status st;
+    int cr, cg, cb;
+
+    img = new_svg_image(vm, xml);
+    OK(img != NULL, "SMIL regression fixture parses");
+    if (!img) return;
+    doc = get_doc(vm, img);
+    root = get_root(vm, doc);
+    rv = doc_by_id(vm, doc, "rv");
+    rc = doc_by_id(vm, doc, "rc");
+    re = doc_by_id(vm, doc, "re");
+    be = doc_by_id(vm, doc, "be");
+    rs = doc_by_id(vm, doc, "rs");
+    rb = doc_by_id(vm, doc, "rb");
+    rt = doc_by_id(vm, doc, "rt");
+    rcol = doc_by_id(vm, doc, "rcol");
+    rby = doc_by_id(vm, doc, "rby");
+    rm = doc_by_id(vm, doc, "rm");
+    rsk = doc_by_id(vm, doc, "rsk");
+    OK(root && rv && rc && re && be && rs && rb && rt && rcol && rby &&
+       rm && rsk, "SMIL regression elements found");
+    if (!root || !rv || !re || !be || !rc) return;
+
+    /* beginElementAt(0)/endElementAt(0) at the same document time. */
+    a[0].f = 0.0f;
+    st = call_val(vm, be, "org/w3c/dom/svg/SVGAnimationElement",
+                  "beginElementAt", "(F)V", a, NULL);
+    OK(st == NJ_OK, "same-time beginElementAt accepted");
+    st = call_val(vm, be, "org/w3c/dom/svg/SVGAnimationElement",
+                  "endElementAt", "(F)V", a, NULL);
+    OK(st == NJ_OK, "same-time endElementAt accepted");
+
+    /* t = 0.5 */
+    a[0].f = 0.5f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, rv, "x") > 4.99f && anim_f(vm, rv, "x") < 5.01f,
+       "values list interpolates within first segment");
+    OK(anim_f(vm, rc, "x") > -0.01f && anim_f(vm, rc, "x") < 0.01f,
+       "clock begin keeps clock animation inactive before 2s");
+    OK(anim_f(vm, rt, "x") > 2.49f && anim_f(vm, rt, "x") < 2.51f,
+       "to-only numeric animation starts at default underlying value");
+    OK(anim_rgb(vm, rcol, "fill", &cr, &cg, &cb) &&
+       cr >= 63 && cr <= 64 && cg >= 63 && cg <= 64 &&
+       cb >= 63 && cb <= 64,
+       "to-only color animation starts from default fill black");
+    OK(anim_rgb(vm, rby, "fill", &cr, &cg, &cb) &&
+       cr >= 11 && cr <= 12 && cg >= 11 && cg <= 12 && cb >= 11 && cb <= 12,
+       "color by animation adds to underlying color");
+    OK(anim_f(vm, rm, "x") != -99999.0f, "translate transform exists");
+
+    /* t = 1 */
+    a[0].f = 1.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, rv, "x") > 9.99f && anim_f(vm, rv, "x") < 10.01f,
+       "values list at middle element is 10");
+    OK(anim_f(vm, re, "x") > -0.01f && anim_f(vm, re, "x") < 0.01f,
+       "same-time endElementAt removes animation override");
+    OK(anim_f(vm, rb, "x") > 9.99f && anim_f(vm, rb, "x") < 10.01f,
+       "from plus by animates from+by midpoint");
+    OK(anim_mat(vm, rm, 4) > 4.99f && anim_mat(vm, rm, 4) < 5.01f &&
+       anim_mat(vm, rm, 5) > 9.99f && anim_mat(vm, rm, 5) < 10.01f,
+       "translate from/to with differing component counts interpolates");
+    OK(anim_mat(vm, rsk, 2) > 0.41f && anim_mat(vm, rsk, 2) < 0.42f &&
+       anim_mat(vm, rsk, 4) > -0.01f && anim_mat(vm, rsk, 4) < 0.01f,
+       "skewX animateTransform interpolates angle");
+
+    /* t = 2 */
+    a[0].f = 2.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, rv, "x") > 19.99f && anim_f(vm, rv, "x") < 20.01f,
+       "values list reaches final element");
+    OK(anim_f(vm, rc, "x") > -0.01f && anim_f(vm, rc, "x") < 0.01f,
+       "clock begin animation starts at 2s");
+    OK(anim_f(vm, rs, "x") > 4.99f && anim_f(vm, rs, "x") < 5.01f,
+       "set with indefinite repeat remains active");
+    OK(anim_f(vm, rb, "x") > 14.99f && anim_f(vm, rb, "x") < 15.01f,
+       "from plus by reaches from+by");
+    OK(anim_f(vm, rt, "x") > 9.99f && anim_f(vm, rt, "x") < 10.01f,
+       "to-only numeric animation reaches to value");
+    OK(anim_rgb(vm, rcol, "fill", &cr, &cg, &cb) &&
+       cr == 255 && cg == 255 && cb == 255,
+       "to-only color animation reaches white");
+    OK(anim_rgb(vm, rby, "fill", &cr, &cg, &cb) &&
+       cr == 48 && cg == 48 && cb == 48,
+       "color by animation reaches underlying+by");
+    OK(anim_mat(vm, rm, 4) > 9.99f && anim_mat(vm, rm, 4) < 10.01f &&
+       anim_mat(vm, rm, 5) > 19.99f && anim_mat(vm, rm, 5) < 20.01f,
+       "translate transform reaches endpoint");
+    OK(anim_mat(vm, rsk, 2) > 0.99f && anim_mat(vm, rsk, 2) < 1.01f,
+       "skewX transform reaches 45 degrees");
+
+    /* t = 3: clock-duration animation is mid-way. */
+    a[0].f = 3.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, rc, "x") > 4.99f && anim_f(vm, rc, "x") < 5.01f,
+       "clock begin/duration animation interpolates at 3s");
+
+    /* t = 4: clock animation ends frozen. */
+    a[0].f = 4.0f;
+    call_val(vm, root, "org/w3c/dom/svg/SVGSVGElement", "setCurrentTime",
+             "(F)V", a, NULL);
+    OK(anim_f(vm, rc, "x") > 9.99f && anim_f(vm, rc, "x") < 10.01f,
+       "clock duration animation freezes at endpoint");
+    (void)ret;
+}
 
 static void test_m2g_animator_timer(nj_vm *vm, nj_port *port)
 {
@@ -1920,6 +2087,7 @@ int main(void)
     test_m2g_resources_events(vm);
     test_m2g_image_render(vm);
     test_m2g_animation(vm);
+    test_m2g_smil_regressions(vm);
     test_m2g_animator_timer(vm, &port);
     nj_vm_destroy(vm);
     printf("%d passed, %d failed\n", g_pass, g_fail);

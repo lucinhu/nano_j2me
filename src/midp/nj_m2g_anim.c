@@ -29,6 +29,14 @@ static int a_eqn(const char *a, const char *b, size_t n)
     return a[n] == 0;
 }
 
+static int a_prefix(const char *a, const char *b, size_t n)
+{
+    size_t i;
+    if (!a || !b) return 0;
+    for (i = 0; i < n; i++) if (a[i] != b[i] || !a[i]) return 0;
+    return 1;
+}
+
 static int scan_num(const char **pp, float *out)
 {
     const char *p = *pp;
@@ -84,33 +92,30 @@ static int a_parse_time(const char *s, float *out)
 {
     const char *p;
     float v;
+    int clock = 0;
     if (!s || !out) return 0;
     a_trim(&s, NULL);
     if (!*s) return 0;
     if (a_eq(s, "indefinite") || a_eq(s, "click") || a_eq(s, "accessKey")) return 0;
     p = s;
-    if (!scan_num(&p, &v)) {
+    if (!scan_num(&p, &v)) return 0;
+    if (*p == ':') {
         /* clock syntax mm:ss or hh:mm:ss */
-        float acc = 0.0f;
+        float acc = v;
         int parts = 0;
-        p = s;
-        while (1) {
+        clock = 1;
+        while (*p == ':') {
             float q;
+            p++;
             if (!scan_num(&p, &q)) return 0;
-            if (*p == ':') {
-                acc = (acc + q) * 60.0f;
-                parts++;
-                p++;
-                if (parts > 2) return 0;
-            } else {
-                v = acc + q;
-                break;
-            }
+            acc = acc * 60.0f + q;
+            if (++parts > 2) return 0;
         }
-        if (*p == ':') return 0;
+        v = acc;
     }
     while (a_ws(*p)) p++;
     if (*p == 0) { *out = v; return 1; }
+    if (clock) return 0;
     if (*p == 'm' && p[1] == 's' && p[2] == 0) { *out = v / 1000.0f; return 1; }
     if (*p == 's' && p[1] == 0) { *out = v; return 1; }
     if ((*p == 'm' && p[1] == 'i' && p[2] == 'n' && p[3] == 0) ||
@@ -165,6 +170,8 @@ static int parse_transform_type(const char *s)
     if (a_eqn(s, "translate", 9)) return 0;
     if (a_eqn(s, "scale", 5)) return 1;
     if (a_eqn(s, "rotate", 6)) return 2;
+    if (a_eqn(s, "skewX", 5)) return 4;
+    if (a_eqn(s, "skewY", 5)) return 5;
     return -1;
 }
 
@@ -308,9 +315,12 @@ static int interp_color(char *out, size_t cap, const char *a, const char *b, flo
     r = ar + (int)(((float)(br - ar)) * t + (t >= 0.0f ? 0.5f : -0.5f));
     g = ag + (int)(((float)(bg - ag)) * t + (t >= 0.0f ? 0.5f : -0.5f));
     bl = ab + (int)(((float)(bb - ab)) * t + (t >= 0.0f ? 0.5f : -0.5f));
-    if (r < 0) r = 0; if (r > 255) r = 255;
-    if (g < 0) g = 0; if (g > 255) g = 255;
-    if (bl < 0) bl = 0; if (bl > 255) bl = 255;
+    if (r < 0) r = 0;
+    if (r > 255) r = 255;
+    if (g < 0) g = 0;
+    if (g > 255) g = 255;
+    if (bl < 0) bl = 0;
+    if (bl > 255) bl = 255;
     {
         static const char hex[] = "0123456789abcdef";
         if (cap < 8) return 0;
@@ -332,14 +342,14 @@ static int parse_tf(const char *s, int hint, tf *o)
     const char *p = s;
     int type = hint;
     while (a_ws(*p)) p++;
-    if (a_eqn(p, "translate(", 10)) { type = 0; p += 10; }
-    else if (a_eqn(p, "scale(", 6)) { type = 1; p += 6; }
-    else if (a_eqn(p, "rotate(", 7)) { type = 2; p += 7; }
-    else if (a_eqn(p, "matrix(", 7)) { type = 3; p += 7; }
-    else if (a_eqn(p, "skewX(", 6)) { type = 4; p += 6; }
-    else if (a_eqn(p, "skewY(", 6)) { type = 5; p += 6; }
+    if (a_prefix(p, "translate(", 10)) { type = 0; p += 10; }
+    else if (a_prefix(p, "scale(", 6)) { type = 1; p += 6; }
+    else if (a_prefix(p, "rotate(", 7)) { type = 2; p += 7; }
+    else if (a_prefix(p, "matrix(", 7)) { type = 3; p += 7; }
+    else if (a_prefix(p, "skewX(", 6)) { type = 4; p += 6; }
+    else if (a_prefix(p, "skewY(", 6)) { type = 5; p += 6; }
     o->n = 0;
-    if (type == 3) { o->type = type; return 0; }
+    if (type < 0 || type == 3) { o->type = type; return 0; }
     while (o->n < 4) {
         float v;
         while (a_ws(*p)) p++;
@@ -350,6 +360,22 @@ static int parse_tf(const char *s, int hint, tf *o)
         if (*p == ',') p++;
     }
     if (o->n == 0) return 0;
+    if (type == 0) {
+        if (o->n > 2) return 0;
+        if (o->n == 1) o->a[1] = 0.0f;
+        o->n = 2;
+    } else if (type == 1) {
+        if (o->n > 2) return 0;
+        if (o->n == 1) o->a[1] = o->a[0];
+        o->n = 2;
+    } else if (type == 2) {
+        if (o->n > 3) return 0;
+        if (o->n == 1) { o->a[1] = 0.0f; o->a[2] = 0.0f; }
+        else if (o->n == 2) { o->a[2] = 0.0f; }
+        o->n = 3;
+    } else if (type == 4 || type == 5) {
+        if (o->n != 1) return 0;
+    }
     o->type = type;
     return 1;
 }
@@ -361,51 +387,56 @@ static int add_tf(char *out, size_t cap, const char *a, const char *b, float *ti
     (void)tignored;
     if (!parse_tf(a, -1, &x)) return 0;
     if (!parse_tf(b, x.type, &y)) return 0;
-    if (x.type != y.type || x.type > 2) return 0;
+    if (x.type != y.type || x.type == 3) return 0;
     if (x.n != y.n) return 0;
     for (i = 0; i < x.n; i++) x.a[i] += y.a[i];
     if (x.type == 0) {
         char n1[40], n2[40];
+        size_t l = 10, k;
         if (!fmt_num(n1, sizeof(n1), x.a[0])) return 0;
-        if (!fmt_num(n2, sizeof(n2), x.n > 1 ? x.a[1] : 0.0f)) return 0;
+        if (!fmt_num(n2, sizeof(n2), x.a[1])) return 0;
         if (cap < 32) return 0;
-        /* snprintf avoided: build manually */
         paste(out, cap, "translate(", 10);
-        {
-            size_t l = 10, k;
-            for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
-            if (l + 1 < cap) out[l++] = ',';
-            for (k = 0; n2[k] && l + 1 < cap; k++) out[l++] = n2[k];
-            if (l + 1 < cap) out[l++] = ')';
-            out[l] = 0;
-        }
+        for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
+        if (l + 1 < cap) out[l++] = ',';
+        for (k = 0; n2[k] && l + 1 < cap; k++) out[l++] = n2[k];
+        if (l + 1 < cap) out[l++] = ')';
+        out[l] = 0;
         return 1;
     }
     if (x.type == 1) {
         char n1[40], n2[40];
+        size_t l = 6, k;
         if (!fmt_num(n1, sizeof(n1), x.a[0])) return 0;
-        if (!fmt_num(n2, sizeof(n2), x.n > 1 ? x.a[1] : x.a[0])) return 0;
+        if (!fmt_num(n2, sizeof(n2), x.a[1])) return 0;
+        if (cap < 32) return 0;
         paste(out, cap, "scale(", 6);
-        {
-            size_t l = 6, k;
-            for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
-            if (x.n > 1) {
-                if (l + 1 < cap) out[l++] = ',';
-                for (k = 0; n2[k] && l + 1 < cap; k++) out[l++] = n2[k];
-            }
-            if (l + 1 < cap) out[l++] = ')';
-            out[l] = 0;
-        }
+        for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
+        if (l + 1 < cap) out[l++] = ',';
+        for (k = 0; n2[k] && l + 1 < cap; k++) out[l++] = n2[k];
+        if (l + 1 < cap) out[l++] = ')';
+        out[l] = 0;
+        return 1;
+    }
+    if (x.type == 4 || x.type == 5) {
+        char n1[40];
+        size_t l = 6, k;
+        if (!fmt_num(n1, sizeof(n1), x.a[0])) return 0;
+        if (cap < 24) return 0;
+        paste(out, cap, x.type == 4 ? "skewX(" : "skewY(", 6);
+        for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
+        if (l + 1 < cap) out[l++] = ')';
+        out[l] = 0;
         return 1;
     }
     {
-        char n[4][40];
-        size_t l = 0, k;
+        char n[3][40];
+        size_t l = 7, k;
         if (!fmt_num(n[0], sizeof(n[0]), x.a[0])) return 0;
         for (i = 1; i < x.n && i < 3; i++)
             if (!fmt_num(n[i], sizeof(n[i]), x.a[i])) return 0;
+        if (cap < 40) return 0;
         paste(out, cap, "rotate(", 7);
-        l = 7;
         for (i = 0; i < x.n && i < 3; i++) {
             if (i && l + 1 < cap) out[l++] = ',';
             for (k = 0; n[i][k] && l + 1 < cap; k++) out[l++] = n[i][k];
@@ -421,14 +452,15 @@ static int interp_tf(char *out, size_t cap, const char *a, const char *b, float 
     tf x, y;
     int i;
     if (!parse_tf(a, hint, &x) || !parse_tf(b, x.type, &y)) return 0;
-    if (x.type != y.type || x.n != y.n || x.type > 2) return 0;
+    if (x.type != y.type || x.n != y.n || x.type == 3) return 0;
     for (i = 0; i < x.n; i++) x.a[i] += (y.a[i] - x.a[i]) * t;
     if (x.type == 0) {
         char n1[40], n2[40];
-        size_t l = 0, k;
+        size_t l = 10, k;
         if (!fmt_num(n1, sizeof(n1), x.a[0])) return 0;
-        if (!fmt_num(n2, sizeof(n2), x.n > 1 ? x.a[1] : 0.0f)) return 0;
-        paste(out, cap, "translate(", 10); l = 10;
+        if (!fmt_num(n2, sizeof(n2), x.a[1])) return 0;
+        if (cap < 32) return 0;
+        paste(out, cap, "translate(", 10);
         for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
         if (l + 1 < cap) out[l++] = ',';
         for (k = 0; n2[k] && l + 1 < cap; k++) out[l++] = n2[k];
@@ -439,23 +471,33 @@ static int interp_tf(char *out, size_t cap, const char *a, const char *b, float 
         char n1[40], n2[40];
         size_t l = 6, k;
         if (!fmt_num(n1, sizeof(n1), x.a[0])) return 0;
-        if (!fmt_num(n2, sizeof(n2), x.n > 1 ? x.a[1] : x.a[0])) return 0;
-        paste(out, cap, "scale(", 6); out[l] = 0;
+        if (!fmt_num(n2, sizeof(n2), x.a[1])) return 0;
+        if (cap < 32) return 0;
+        paste(out, cap, "scale(", 6);
         for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
-        if (x.n > 1) {
-            if (l + 1 < cap) out[l++] = ',';
-            for (k = 0; n2[k] && l + 1 < cap; k++) out[l++] = n2[k];
-        }
+        if (l + 1 < cap) out[l++] = ',';
+        for (k = 0; n2[k] && l + 1 < cap; k++) out[l++] = n2[k];
+        if (l + 1 < cap) out[l++] = ')';
+        out[l] = 0; return 1;
+    }
+    if (x.type == 4 || x.type == 5) {
+        char n1[40];
+        size_t l = 6, k;
+        if (!fmt_num(n1, sizeof(n1), x.a[0])) return 0;
+        if (cap < 24) return 0;
+        paste(out, cap, x.type == 4 ? "skewX(" : "skewY(", 6);
+        for (k = 0; n1[k] && l + 1 < cap; k++) out[l++] = n1[k];
         if (l + 1 < cap) out[l++] = ')';
         out[l] = 0; return 1;
     }
     {
-        char n[4][40];
+        char n[3][40];
         size_t l = 7, k;
         if (!fmt_num(n[0], sizeof(n[0]), x.a[0])) return 0;
         for (i = 1; i < x.n && i < 3; i++)
             if (!fmt_num(n[i], sizeof(n[i]), x.a[i])) return 0;
-        paste(out, cap, "rotate(", 7); out[l] = 0;
+        if (cap < 40) return 0;
+        paste(out, cap, "rotate(", 7);
         for (i = 0; i < x.n && i < 3; i++) {
             if (i && l + 1 < cap) out[l++] = ',';
             for (k = 0; n[i][k] && l + 1 < cap; k++) out[l++] = n[i][k];
@@ -495,15 +537,36 @@ static int add_numeric_lists(char *out, size_t cap, const char *a, const char *b
     return 1;
 }
 
+static int add_color_value(char *out, size_t cap, const char *a, const char *b)
+{
+    int ar, ag, ab, br, bg, bb;
+    static const char hex[] = "0123456789abcdef";
+    if (!parse_color3(a, &ar, &ag, &ab) || !parse_color3(b, &br, &bg, &bb))
+        return 0;
+    ar += br; ag += bg; ab += bb;
+    if (ar > 255) ar = 255;
+    if (ar < 0) ar = 0;
+    if (ag > 255) ag = 255;
+    if (ag < 0) ag = 0;
+    if (ab > 255) ab = 255;
+    if (ab < 0) ab = 0;
+    if (cap < 8) return 0;
+    out[0] = '#'; out[1] = hex[(ar >> 4) & 15]; out[2] = hex[ar & 15];
+    out[3] = hex[(ag >> 4) & 15]; out[4] = hex[ag & 15];
+    out[5] = hex[(ab >> 4) & 15]; out[6] = hex[ab & 15]; out[7] = 0;
+    return 1;
+}
+
 static int add_by_value(char *out, size_t cap, const char *a, const char *by)
 {
     float x, y;
     if (m2g_parse_float(a, &x) && m2g_parse_float(by, &y))
         return fmt_num(out, cap, x + y);
     if (add_numeric_lists(out, cap, a, by, 1)) return 1;
+    if (add_color_value(out, cap, a, by)) return 1;
     {
         tf t;
-        if (parse_tf(a, -1, &t) && t.type <= 2) return add_tf(out, cap, a, by, 0);
+        if (parse_tf(a, -1, &t) && t.type != 3) return add_tf(out, cap, a, by, 0);
     }
     return 0;
 }
@@ -570,10 +633,12 @@ static int interp_pair(char *out, size_t cap, const char *a, const char *b,
 }
 
 static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *right,
-                      size_t cap, int *active)
+                      size_t cap, int *active, float *local_t)
 {
     const char *vals = a->values;
+    (void)vm;
     *active = 1;
+    *local_t = frac;
     if (vals && *vals) {
         const char *ps[16];
         size_t ns[16];
@@ -596,6 +661,7 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
         }
         sample_at(left, cap, ps[i], ns[i]);
         sample_at(right, cap, ps[j], ns[j]);
+        *local_t = t;
         return 1;
     }
     if (a->kind == M2G_ANIM_SET) {
@@ -606,32 +672,46 @@ static int build_pair(nj_vm *vm, m2g_anim *a, float frac, char *left, char *righ
         return 1;
     }
     {
-        const char *base = m2g_node_attr(a->target, a->attr);
+        char basebuf[256], idbuf[32], tmp[256];
+        const char *base = NULL;
         const char *from = a->from;
         const char *to = a->to;
         const char *by = a->by;
-        char tmp[256];
+        if (m2g_anim_underlying(a->target, a->attr, basebuf, sizeof(basebuf)))
+            base = basebuf;
+        if (!base && a->kind == M2G_ANIM_TRANSFORM) {
+            if (a->ttype == 1) paste(idbuf, sizeof(idbuf), "scale(1)", 0);
+            else if (a->ttype == 2) paste(idbuf, sizeof(idbuf), "rotate(0)", 0);
+            else if (a->ttype == 4) paste(idbuf, sizeof(idbuf), "skewX(0)", 0);
+            else if (a->ttype == 5) paste(idbuf, sizeof(idbuf), "skewY(0)", 0);
+            else paste(idbuf, sizeof(idbuf), "translate(0)", 0);
+            base = idbuf;
+        }
         if (from && to) {
             paste(left, cap, from, 0);
             paste(right, cap, to, 0);
         } else if (to) {
-            if (base) paste(left, cap, base, 0);
-            else paste(left, cap, to, 0);
+            paste(left, cap, base ? base : to, 0);
             paste(right, cap, to, 0);
+        } else if (from && by) {
+            paste(left, cap, from, 0);
+            if (!add_by_value(tmp, sizeof(tmp), from, by))
+                paste(right, cap, from, 0);
+            else
+                paste(right, cap, tmp, 0);
         } else if (from) {
             paste(left, cap, from, 0);
-            if (base) paste(right, cap, base, 0);
-            else paste(right, cap, from, 0);
+            paste(right, cap, base ? base : from, 0);
         } else if (by) {
-            if (base) paste(left, cap, base, 0);
-            else { left[0] = 0; }
-            if (!left[0]) {
+            if (!base) {
                 paste(left, cap, by, 0);
                 paste(right, cap, by, 0);
-            } else if (!add_by_value(tmp, sizeof(tmp), left, by)) {
-                paste(right, cap, left, 0);
             } else {
-                paste(right, cap, tmp, 0);
+                paste(left, cap, base, 0);
+                if (!add_by_value(tmp, sizeof(tmp), base, by))
+                    paste(right, cap, base, 0);
+                else
+                    paste(right, cap, tmp, 0);
             }
         } else {
             *active = 0;
@@ -648,31 +728,30 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
     int has_end = 0, ended = 0;
     char l[256], r[256], out[512];
     int active = 1;
+    float local_t = 0.0f;
     if (!a || !a->target) return;
     start = a->has_begin ? a->begin : 0.0f;
     if (a->has_manual_begin) start = a->manual_begin;
     if (now < start) return;
-    if (a->has_end && a->end_time > start) { end = a->end_time; has_end = 1; }
-    if (a->has_manual_end && a->manual_end > start) {
+    if (a->has_end && a->end_time >= start) { end = a->end_time; has_end = 1; }
+    if (a->has_manual_end && a->manual_end >= start) {
         if (!has_end || a->manual_end < end) { end = a->manual_end; has_end = 1; }
     }
     elapsed = now - start;
     if (a->kind == M2G_ANIM_SET) {
+        float set_end = 1e30f;
         if (a->has_dur) {
-            if (elapsed >= a->dur) {
-                if (!a->fill_freeze) return;
-                l[0] = 0; r[0] = 0;
-                if (!build_pair(vm, a, 1.0f, l, r, sizeof(l), &active) || !active) return;
-                paste(out, sizeof(out), r, 0);
-                m2g_node_set_override(vm, a->target, a->attr, out);
-                return;
-            }
+            float dur = a->dur;
+            if (dur <= 0.0f) return;
+            if (a->repeat >= 0.0f) set_end = start + dur * a->repeat;
         }
-        if (has_end && now >= end) {
+        if (has_end && end < set_end) set_end = end;
+        if (now >= set_end) {
             if (!a->fill_freeze) return;
         }
         l[0] = 0; r[0] = 0;
-        if (!build_pair(vm, a, 1.0f, l, r, sizeof(l), &active) || !active) return;
+        if (!build_pair(vm, a, 1.0f, l, r, sizeof(l), &active, &local_t) || !active)
+            return;
         paste(out, sizeof(out), r, 0);
         if (out[0]) m2g_node_set_override(vm, a->target, a->attr, out);
         return;
@@ -691,19 +770,18 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
     }
     if (a->has_dur) {
         float dur = a->dur;
-        float rem;
         if (a->repeat >= 0.0f) {
             float total = dur * a->repeat;
             if (elapsed >= total) {
                 frac = (total - (float)((int)(total / dur)) * dur) / dur;
                 if (frac <= 0.0f) frac = 1.0f;
             } else {
-                rem = elapsed - (float)((int)(elapsed / dur)) * dur;
+                float rem = elapsed - (float)((int)(elapsed / dur)) * dur;
                 frac = rem / dur;
                 if (ended && frac <= 0.0f) frac = 1.0f;
             }
         } else {
-            rem = elapsed - (float)((int)(elapsed / dur)) * dur;
+            float rem = elapsed - (float)((int)(elapsed / dur)) * dur;
             frac = rem / dur;
             if (ended && frac <= 0.0f) frac = 1.0f;
         }
@@ -713,8 +791,9 @@ static void eval_anim(nj_vm *vm, m2g_anim *a, float now)
         frac = ended ? 1.0f : 0.0f;
     }
     l[0] = 0; r[0] = 0;
-    if (!build_pair(vm, a, frac, l, r, sizeof(l), &active) || !active) return;
-    if (!interp_pair(out, sizeof(out), l, r, frac, a->kind, a->ttype)) return;
+    if (!build_pair(vm, a, frac, l, r, sizeof(l), &active, &local_t) || !active)
+        return;
+    if (!interp_pair(out, sizeof(out), l, r, local_t, a->kind, a->ttype)) return;
     if (out[0]) m2g_node_set_override(vm, a->target, a->attr, out);
 }
 

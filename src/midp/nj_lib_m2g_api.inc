@@ -403,6 +403,62 @@ static int m2g_trait_color_rec(m2g_node *n, const char *name,
     return 1;
 }
 
+/* Current underlying (computed) trait value as a string, used as the base
+ * value for SMIL animations when from/to/by leave it implicit. */
+int m2g_anim_underlying(m2g_node *n, const char *name, char *out, size_t cap)
+{
+    const m2g_trait_info *ti;
+    const char *v;
+    int r, g, b, has = 0;
+    float f;
+    if (!n || !name || !out || cap == 0) return 0;
+    out[0] = 0;
+    ti = m2g_trait_by_plain(name);
+    if (ti && (m2g_node_tagmask(n) & ti->elements)) {
+        switch (ti->getter) {
+        case M2G_TR_STR:
+            v = m2g_trait_string_rec(n, ti, 0);
+            if (!v) return 0;
+            if (strlen(v) + 1u > cap) return 0;
+            memcpy(out, v, strlen(v) + 1u);
+            return 1;
+        case M2G_TR_FLOAT:
+            if (!m2g_trait_float_rec(n, ti, &f, 0)) return 0;
+            m2g_ftoa(f, out, (int)cap);
+            return out[0] != 0;
+        case M2G_TR_RGB:
+            if (!m2g_trait_color_rec(n, name, &r, &g, &b, &has, 0))
+                return 0;
+            if (!has) {
+                if (cap < 5) return 0;
+                memcpy(out, "none", 5);
+                return 1;
+            }
+            if (cap < 8) return 0;
+            out[0] = '#';
+            out[1] = "0123456789abcdef"[(r >> 4) & 15];
+            out[2] = "0123456789abcdef"[r & 15];
+            out[3] = "0123456789abcdef"[(g >> 4) & 15];
+            out[4] = "0123456789abcdef"[g & 15];
+            out[5] = "0123456789abcdef"[(b >> 4) & 15];
+            out[6] = "0123456789abcdef"[b & 15];
+            out[7] = 0;
+            return 1;
+        default:
+            v = m2g_node_attr(n, name);
+            if (!v) return 0;
+            if (strlen(v) + 1u > cap) return 0;
+            memcpy(out, v, strlen(v) + 1u);
+            return 1;
+        }
+    }
+    v = m2g_node_attr(n, name);
+    if (!v) return 0;
+    if (strlen(v) + 1u > cap) return 0;
+    memcpy(out, v, strlen(v) + 1u);
+    return 1;
+}
+
 static int m2g_path_ok_for_trait(const m2g_path *p)
 {
     int i, j;
