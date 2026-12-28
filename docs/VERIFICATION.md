@@ -29,6 +29,24 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 ImageItem appearance mode and Spacer restrictions
+
+- **VERIFIED** `test_lcdui` runs **13,188 assertions per round, 0 failures**
+  in all three create/run/destroy rounds. New checks cover four-argument
+  `ImageItem` reporting `PLAIN` even with `LAYOUT_LEFT` / `LAYOUT_RIGHT`,
+  explicit five-argument appearance modes, and Spacer's forbidden
+  `addCommand` / `setDefaultCommand` / `setLabel` methods throwing
+  `IllegalStateException` (including `addCommand(null)`).
+- Implementation: the four-argument `ImageItem` constructor stores `PLAIN`
+  instead of deriving the appearance mode from layout bits; Spacer now
+  overrides the three restricted methods and declares them in its builtin
+  method table.
+- Full build succeeds. `ctest --test-dir build` reports **235/238**, with
+  only the three pre-existing unprovisioned `check_reference_frame*`
+  failures. ASan `test_lcdui` passes (13,188 assertions); the 119.jar headless
+  5-frame smoke run completes (Doom.Doom, 1,156 host blocks released).
+- Details: [ImageItem and Spacer API](notes/2026-12-29-imageitem-spacer-api.md).
+
 ## 2026-12-29 StringItem preferred-font fallback
 
 - **VERIFIED** `test_lcdui` runs **13,116 assertions in each of three

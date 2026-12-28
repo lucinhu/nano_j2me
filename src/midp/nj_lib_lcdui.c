@@ -1044,6 +1044,9 @@ static const nj_builtin_field spacer_fields[] = {
 static const nj_builtin_method spacer_methods[] = {
     M("<init>", "(II)V", 0),
     M("setMinimumSize", "(II)V", 0),
+    M("addCommand", "(L" NJ_C_COMMAND ";)V", 0),
+    M("setDefaultCommand", "(L" NJ_C_COMMAND ";)V", 0),
+    M("setLabel", "(Ljava/lang/String;)V", 0),
     M("njText",   "()Ljava/lang/String;", 0),
     M("njHeight", "(I)I", 0)
 };
@@ -1698,6 +1701,9 @@ const nj_native_entry nj_lib_lcdui_table[] = {
 
     { NJ_C_SPACER, "<init>", "(II)V", spacer_init },
     { NJ_C_SPACER, "setMinimumSize", "(II)V", spacer_setMinimumSize },
+    { NJ_C_SPACER, "addCommand", "(L" NJ_C_COMMAND ";)V", spacer_forbidden },
+    { NJ_C_SPACER, "setDefaultCommand", "(L" NJ_C_COMMAND ";)V", spacer_forbidden },
+    { NJ_C_SPACER, "setLabel", "(Ljava/lang/String;)V", spacer_forbidden },
     { NJ_C_SPACER, "njText", "()Ljava/lang/String;", item_njText },
     { NJ_C_SPACER, "njHeight", "(I)I", spacer_njHeight },
 

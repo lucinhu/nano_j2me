@@ -4630,6 +4630,92 @@ static void test_stringitem_font(nj_vm *vm)
            "StringItem.setFont(null) resets to default");
 }
 
+static void test_imageitem_spacer(nj_vm *vm)
+{
+    nj_value a[2];
+    nj_ref img;
+    nj_ref ii;
+    nj_ref spacer;
+    nj_ref cmd;
+    nj_ref got;
+    int mode;
+    int ok = 0;
+    int i;
+
+    img = image_new(vm, 4, 4);
+    OK(img != NULL);
+    if (!img) {
+        return;
+    }
+    /* The four-argument constructor always means PLAIN, regardless of the
+     * layout directives.  LAYOUT_LEFT is 1 and LAYOUT_RIGHT is 2, exactly the
+     * values that used to be mistaken for HYPERLINK and BUTTON. */
+    for (i = 1; i <= 2; i++) {
+        ii = construct(vm, NJ_C_IMAGEITEM,
+                       "(Ljava/lang/String;L" NJ_C_IMAGE ";ILjava/lang/String;)V",
+                       (nj_value[]){ sref(str(vm, "pic")), sref(img),
+                                     iref(i), sref(str(vm, "alt")) });
+        OK(ii != NULL);
+        if (!ii) {
+            return;
+        }
+        mode = call_int(vm, ii, NJ_C_IMAGEITEM, "getAppearanceMode", "()I",
+                        NULL, &ok);
+        OK_MSG(mode == 0 && ok,
+               "four-arg ImageItem with layout %d must be PLAIN", i);
+    }
+    ii = construct(vm, NJ_C_IMAGEITEM,
+                   "(Ljava/lang/String;L" NJ_C_IMAGE ";ILjava/lang/String;I)V",
+                   (nj_value[]){ sref(str(vm, "pic")), sref(img), iref(0),
+                                 sref(str(vm, "alt")), iref(1) });
+    OK(ii != NULL);
+    if (ii) {
+        mode = call_int(vm, ii, NJ_C_IMAGEITEM, "getAppearanceMode", "()I",
+                        NULL, &ok);
+        OK(mode == 1 && ok);
+    }
+
+    spacer = construct(vm, NJ_C_SPACER, "(II)V",
+                       (nj_value[]){ iref(10), iref(4) });
+    OK(spacer != NULL);
+    if (!spacer) {
+        return;
+    }
+    got = call_ref(vm, spacer, NJ_C_SPACER, "getLabel",
+                   "()Ljava/lang/String;", NULL, &ok);
+    OK(got == NULL && ok);
+    cmd = construct(vm, NJ_C_COMMAND, "(Ljava/lang/String;II)V",
+                    (nj_value[]){ sref(str(vm, "OK")), iref(4), iref(1) });
+    OK(cmd != NULL);
+    if (!cmd) {
+        return;
+    }
+    a[0] = sref(cmd);
+    OK(nj_call(vm, spacer, NJ_C_SPACER, "addCommand", "(L" NJ_C_COMMAND ";)V",
+               a, NULL) != NJ_OK);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = sref(NULL);
+    OK(nj_call(vm, spacer, NJ_C_SPACER, "addCommand", "(L" NJ_C_COMMAND ";)V",
+               a, NULL) != NJ_OK);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = sref(cmd);
+    OK(nj_call(vm, spacer, NJ_C_SPACER, "setDefaultCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) != NJ_OK);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    a[0] = sref(str(vm, "no label"));
+    OK(nj_call(vm, spacer, NJ_C_SPACER, "setLabel", "(Ljava/lang/String;)V",
+               a, NULL) != NJ_OK);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+    got = call_ref(vm, spacer, NJ_C_SPACER, "getLabel",
+                   "()Ljava/lang/String;", NULL, &ok);
+    OK(got == NULL && ok);
+    a[0] = iref(-1);
+    a[1] = iref(4);
+    OK(nj_call(vm, spacer, NJ_C_SPACER, "setMinimumSize", "(II)V",
+               a, NULL) != NJ_OK);
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+}
+
 static void test_alert_timeout(nj_vm *vm, nj_port *port)
 {
     static const nj_builtin_method methods[] = {
@@ -5130,6 +5216,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_paint_idle_saturation(vm);
     test_customitem(vm);
     test_stringitem_font(vm);
+    test_imageitem_spacer(vm);
     /* Last: it swaps the port clock for a fake one, and the restore leaves the
      * modular clock one wrap ahead - harmless for everything above, so keep
      * this the final test of the round. */

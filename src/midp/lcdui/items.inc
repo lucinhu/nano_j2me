@@ -831,9 +831,9 @@ NJFN(ii_init)
     fput(vm, self, NJ_C_IMAGEITEM, "iiLayout", D_INT, layout);
     fput(vm, self, NJ_C_ITEM, "itLayout", D_INT, layout);
     rput(vm, self, NJ_C_IMAGEITEM, "iiAlt2", D_STR, NULL);
-    /* -1: no explicit appearance mode, so getAppearanceMode() derives it from
-     * the layout directives the way it always has. */
-    fput(vm, self, NJ_C_IMAGEITEM, "iiAppearance", D_INT, -1);
+    /* The four-argument constructor is equivalent to the five-argument
+     * constructor with appearanceMode = PLAIN. */
+    fput(vm, self, NJ_C_IMAGEITEM, "iiAppearance", D_INT, 0);
     rput(vm, self, NJ_C_ITEM, "itImage", D_IMAGE, img);
     return vm->exception ? NJ_ERR : NJ_OK;
 }
@@ -918,15 +918,17 @@ NJFN(ii_getAppearanceMode)
 {
     nj_s4 a = fget(vm, NJ_THIS(args), NJ_C_IMAGEITEM, "iiAppearance", D_INT);
 
-    if (a >= 0) {
-        ret->i = a;
-        return NJ_OK;
-    }
-    /* Built through the four-argument constructor: the appearance follows the
-     * layout directives, which is what this method has always answered. */
-    a = fget(vm, NJ_THIS(args), NJ_C_IMAGEITEM, "iiLayout", D_INT);
-    ret->i = (a == 1) ? 1 : ((a == 2) ? 2 : 0);
+    ret->i = a < 0 ? 0 : a;
     return NJ_OK;
+}
+
+/* Spacers are restricted from having commands and labels. */
+NJFN(spacer_forbidden)
+{
+    NJ_UNUSED(args);
+    NJ_UNUSED(ret);
+    return nj_throw(vm, "java/lang/IllegalStateException",
+                    "Spacer cannot have commands or a label");
 }
 
 NJFN(ii_njText)
