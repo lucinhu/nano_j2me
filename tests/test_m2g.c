@@ -3631,6 +3631,8 @@ static void test_m2g_url_trait_resolve(nj_vm *vm, nj_port *port)
           "xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" "
           "height=\"10\">"
           "<image id=\"im\" xlink:href=\"pics/a.png\" width=\"1\" height=\"1\"/>"
+          "<image id=\"im2\" xlink:href=\"pics/../up/./a.png\" width=\"1\" height=\"1\"/>"
+          "<image id=\"im3\" xlink:href=\"../sib/./a.png\" width=\"1\" height=\"1\"/>"
           "<use id=\"u\" xlink:href=\"#im\"/></svg>", fp);
     fclose(fp);
     if (port) port->fs_dir = "/";
@@ -3657,6 +3659,30 @@ static void test_m2g_url_trait_resolve(nj_vm *vm, nj_port *port)
                           args, &got);
             OK(st == NJ_OK && str_is(got, "file:///root/tmp/pics/a.png"),
                "getTraitNS resolves relative xlink:href to absolute URI");
+        }
+        el = doc ? doc_by_id(vm, doc, "im2") : NULL;
+        OK(el != NULL, "file URL nested-href image element found");
+        if (el) {
+            args[0].r = ns;
+            args[1].r = name;
+            got = NULL;
+            st = call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "getTraitNS",
+                          "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                          args, &got);
+            OK(st == NJ_OK && str_is(got, "file:///root/tmp/up/a.png"),
+               "getTraitNS collapses dot segments in resolved URI");
+        }
+        el = doc ? doc_by_id(vm, doc, "im3") : NULL;
+        OK(el != NULL, "file URL parent-relative image element found");
+        if (el) {
+            args[0].r = ns;
+            args[1].r = name;
+            got = NULL;
+            st = call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "getTraitNS",
+                          "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                          args, &got);
+            OK(st == NJ_OK && str_is(got, "file:///root/sib/a.png"),
+               "getTraitNS collapses parent-relative URI segments");
         }
         el = doc ? doc_by_id(vm, doc, "u") : NULL;
         OK(el != NULL, "file URL use element found");

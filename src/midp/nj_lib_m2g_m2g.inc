@@ -71,6 +71,82 @@ static void m2g_copy_c(char *dst, size_t cap, const char *src)
     dst[n] = 0;
 }
 
+/* RFC 3986 remove_dot_segments, for hierarchical URI paths. */
+static void m2g_uri_dot_segments(char *path)
+{
+    char *ip = path;
+    char *op = path;
+    while (*ip) {
+        if (ip[0] == '.' && ip[1] == '.' && ip[2] == '/') {
+            ip += 3;
+            continue;
+        }
+        if (ip[0] == '.' && ip[1] == '/') {
+            ip += 2;
+            continue;
+        }
+        if (ip[0] == '/' && ip[1] == '.' && ip[2] == '/') {
+            ip += 2;
+            continue;
+        }
+        if (ip[0] == '/' && ip[1] == '.' && ip[2] == '\0') {
+            *op++ = '/';
+            *op = '\0';
+            return;
+        }
+        if (ip[0] == '/' && ip[1] == '.' && ip[2] == '.' &&
+            (ip[3] == '/' || ip[3] == '\0')) {
+            int at_end = ip[3] == '\0';
+            ip += 3;
+            while (op > path && op[-1] != '/') op--;
+            if (op > path) op--;
+            if (at_end) {
+                *op++ = '/';
+                *op = '\0';
+                return;
+            }
+            continue;
+        }
+        if (ip[0] == '.' && ip[1] == '\0') return;
+        if (ip[0] == '.' && ip[1] == '.' && ip[2] == '\0') return;
+        if (*ip == '/') *op++ = *ip++;
+        while (*ip && *ip != '/') *op++ = *ip++;
+    }
+    *op = '\0';
+}
+
+static void m2g_uri_normalize(char *out, size_t cap)
+{
+    char path[2048];
+    size_t i = 0, start, end, plen, nlen, tail;
+    (void)cap;
+    if (!out || !out[0]) return;
+    if (m2g_uri_has_scheme(out)) {
+        while (out[i] && out[i] != ':') i++;
+        i++;
+        if (out[i] == '/' && out[i + 1] == '/') {
+            i += 2;
+            while (out[i] && out[i] != '/' && out[i] != '?' && out[i] != '#') i++;
+        }
+        if (out[i] != '/') return;
+        start = i;
+    } else {
+        if (out[0] != '/') return;
+        start = 0;
+    }
+    end = start;
+    while (out[end] && out[end] != '?' && out[end] != '#') end++;
+    plen = end - start;
+    if (plen == 0 || plen >= sizeof(path)) return;
+    memcpy(path, out + start, plen);
+    path[plen] = 0;
+    m2g_uri_dot_segments(path);
+    nlen = strlen(path);
+    tail = strlen(out + end);
+    memmove(out + start + nlen, out + end, tail + 1);
+    memcpy(out + start, path, nlen);
+}
+
 void m2g_uri_resolve(const char *base, const char *href,
                      char *out, size_t cap)
 {
@@ -81,7 +157,7 @@ void m2g_uri_resolve(const char *base, const char *href,
     if (!href) return;
     if (m2g_uri_has_scheme(href) || !base || !base[0]) {
         m2g_copy_c(out, cap, href);
-        return;
+        goto done;
     }
     if (href[0] == '#') {
         while (base[end] && base[end] != '#') end++;
@@ -90,7 +166,7 @@ void m2g_uri_resolve(const char *base, const char *href,
         out[end] = 0;
         for (i = 0u; href[i] && end + 1u < cap; i++) out[end++] = href[i];
         out[end] = 0;
-        return;
+        goto done;
     }
     if (href[0] == '/' && href[1] == '/') {
         const char *colon = NULL;
@@ -104,7 +180,7 @@ void m2g_uri_resolve(const char *base, const char *href,
         } else {
             m2g_copy_c(out, cap, href);
         }
-        return;
+        goto done;
     }
     if (href[0] == '/') {
         const char *colon = NULL;
@@ -126,7 +202,7 @@ void m2g_uri_resolve(const char *base, const char *href,
         } else {
             m2g_copy_c(out, cap, href);
         }
-        return;
+        goto done;
     }
     while (base[end] && base[end] != '?' && base[end] != '#') end++;
     for (i = 0u; i < end; i++) if (base[i] == '/') slash = base + i;
@@ -138,6 +214,8 @@ void m2g_uri_resolve(const char *base, const char *href,
     }
     for (i = 0; href[i] && n + 1 < cap; i++) out[n++] = href[i];
     out[n] = 0;
+done:
+    m2g_uri_normalize(out, cap);
 }
 
 static m2g_res *m2g_res_find(m2g_image *im, const char *uri)
