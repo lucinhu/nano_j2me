@@ -463,9 +463,8 @@ static nj_status m2g_read_string_file(nj_vm *vm, nj_ref s,
         }
         stream = nj_root(vm, stream);
         st = m2g_read_stream_all(vm, stream, out, outlen);
-        if (st == NJ_OK)
-            (void)nj_call(vm, stream, "java/io/InputStream", "close", "()V",
-                          NULL, NULL);
+        (void)nj_call(vm, stream, "java/io/InputStream", "close", "()V",
+                      NULL, NULL);
         nj_root_release(vm, mark);
         return st;
     }
@@ -478,12 +477,22 @@ static nj_status m2g_read_string_file(nj_vm *vm, nj_ref s,
         if (len == cap) {
             unsigned char *nb = (unsigned char *)nj_host_alloc(vm, (nj_size)(cap * 2u));
             nj_u4 i;
-            if (!nb) { fclose(fp); return nj_throw_oom(vm); }
+            if (!nb) {
+                nj_host_free(vm, buf);
+                fclose(fp);
+                return nj_throw_oom(vm);
+            }
             for (i = 0u; i < len; i++) nb[i] = buf[i];
+            nj_host_free(vm, buf);
             buf = nb;
             cap *= 2u;
         }
         buf[len++] = (unsigned char)c;
+    }
+    if (ferror(fp)) {
+        fclose(fp);
+        nj_host_free(vm, buf);
+        return nj_throw(vm, "java/io/IOException", "cannot read SVG file");
     }
     fclose(fp);
     *out = buf;

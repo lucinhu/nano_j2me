@@ -2675,6 +2675,47 @@ static void test_m2g_inline_style(nj_vm *vm)
        "style fill-rule still wins over presentation attribute");
 }
 
+static void test_m2g_file_loader(nj_vm *vm)
+{
+    const char *path = "m2g_tmp_large_bad.svg";
+    FILE *fp;
+    nj_u4 mark, first, second;
+    nj_value args[2], ret;
+    int i;
+    nj_status st;
+
+    fp = fopen(path, "wb");
+    OK(fp != NULL, "create temporary large SVG file");
+    if (!fp) return;
+    fputs("<svg xmlns=\"http://www.w3.org/2000/svg\">", fp);
+    for (i = 0; i < 12000; i++) fputc('x', fp);
+    fputs("</svg>", fp);
+    fclose(fp);
+
+    mark = nj_root_mark(vm);
+    args[0].r = nj_root(vm, nj_string_new(vm, path));
+    args[1].r = NULL;
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGImage", "createImage",
+                        "(Ljava/lang/String;Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/ScalableImage;",
+                        args, &ret);
+    OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+       "malformed large SVG file raises IOException");
+    nj_clear_exception(vm);
+    first = nj_host_live_count(vm);
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGImage", "createImage",
+                        "(Ljava/lang/String;Ljavax/microedition/m2g/ExternalResourceHandler;)Ljavax/microedition/m2g/ScalableImage;",
+                        args, &ret);
+    OK(st != NJ_OK && has_exc(vm, "java/io/IOException"),
+       "repeated malformed SVG file still raises IOException");
+    nj_clear_exception(vm);
+    second = nj_host_live_count(vm);
+    OK(first == second, "large SVG file loader does not leak host blocks");
+    nj_root_release(vm, mark);
+    remove(path);
+}
+
 int main(void)
 {
     nj_port port;
@@ -2952,6 +2993,7 @@ int main(void)
     test_m2g_animation(vm);
     test_m2g_smil_regressions(vm);
     test_m2g_inline_style(vm);
+    test_m2g_file_loader(vm);
     test_m2g_animator_timer(vm, &port);
     nj_vm_destroy(vm);
     printf("%d passed, %d failed\n", g_pass, g_fail);
