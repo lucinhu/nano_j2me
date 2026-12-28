@@ -271,7 +271,8 @@ static const nj_builtin_field m2g_svgimage_fields[] = {
     F("_cache", "[Ljava/lang/Object;", 0),
     F("_cacheN", "I", 0),
     F("_handler", "Ljavax/microedition/m2g/ExternalResourceHandler;", 0),
-    F("_base", "Ljava/lang/String;", 0)
+    F("_base", "Ljava/lang/String;", 0),
+    F("_anim", "Ljavax/microedition/m2g/SVGAnimator;", 0)
 };
 
 static const nj_builtin_method m2g_svganimator_methods[] = {

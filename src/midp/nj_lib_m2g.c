@@ -526,8 +526,8 @@ NJFN(m2g_path_close)
 #define POINTM(vm, o) ((m2g_point *)m2g_ptr((vm), (o)))
 #define RECTM(vm, o) ((m2g_rect *)m2g_ptr((vm), (o)))
 
-NJFN(m2g_pt_set_x) { m2g_point *p = POINTM(vm, NJ_THIS(args)); if (p) { p->x = NJ_ARG_FLOAT(args, 0); if (p->live) p->live->current_tx = p->x; } return NJ_OK; }
-NJFN(m2g_pt_set_y) { m2g_point *p = POINTM(vm, NJ_THIS(args)); if (p) { p->y = NJ_ARG_FLOAT(args, 0); if (p->live) p->live->current_ty = p->y; } return NJ_OK; }
+NJFN(m2g_pt_set_x) { m2g_point *p = POINTM(vm, NJ_THIS(args)); if (p) { p->x = NJ_ARG_FLOAT(args, 0); if (p->live) { p->live->current_tx = p->x; if (p->live->image) m2g_image_changed(vm, p->live->image); } } return NJ_OK; }
+NJFN(m2g_pt_set_y) { m2g_point *p = POINTM(vm, NJ_THIS(args)); if (p) { p->y = NJ_ARG_FLOAT(args, 0); if (p->live) { p->live->current_ty = p->y; if (p->live->image) m2g_image_changed(vm, p->live->image); } } return NJ_OK; }
 NJFN(m2g_pt_get_x) { m2g_point *p = POINTM(vm, NJ_THIS(args)); ret->f = p ? (p->live ? p->live->current_tx : p->x) : 0.0f; return NJ_OK; }
 NJFN(m2g_pt_get_y) { m2g_point *p = POINTM(vm, NJ_THIS(args)); ret->f = p ? (p->live ? p->live->current_ty : p->y) : 0.0f; return NJ_OK; }
 
@@ -872,6 +872,7 @@ static void m2g_after_dom_change(nj_vm *vm, m2g_node *target,
     if (m2g_subtree_has_animation(subtree))
         m2g_anim_rebuild(vm, target->doc);
     m2g_image_reconcile(vm, target->doc->image, owner);
+    m2g_image_changed(vm, target->doc->image);
 }
 
 NJFN(m2g_node_append_child)
@@ -992,3 +993,12 @@ NJFN(m2g_doc_create_element_ns)
 #include "nj_lib_m2g_api.inc"
 #include "nj_lib_m2g_m2g.inc"
 #include "nj_lib_m2g_classes.inc"
+
+void m2g_image_changed(nj_vm *vm, m2g_image *img)
+{
+    nj_ref anim;
+    if (!vm || !img || !img->owner) return;
+    anim = m2g_rget(vm, img->owner, CN_SVGIMAGE, "_anim", D_SVGANIMATOR);
+    if (!anim) return;
+    if (m2g_anim_state(vm, anim) == 2) m2g_anim_repaint(vm, anim);
+}

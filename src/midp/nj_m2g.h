@@ -238,6 +238,7 @@ void m2g_notify_external(nj_vm *vm, m2g_image *img, nj_ref image_obj,
                          nj_ref handler);
 void m2g_image_reconcile(nj_vm *vm, m2g_image *img, nj_ref image_obj);
 void m2g_image_on_href_change(nj_vm *vm, m2g_node *n);
+void m2g_image_changed(nj_vm *vm, m2g_image *img);
 m2g_res *m2g_image_lookup_res(nj_vm *vm, m2g_image *img, const char *href);
 
 #endif /* NJ_M2G_H */

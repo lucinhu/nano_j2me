@@ -1573,6 +1573,7 @@ static void xnotify_attr_changed(nj_vm *vm, m2g_node *n)
     if (!n || !n->doc || !n->doc->image) return;
     m2g_image_on_href_change(vm, n);
     if (m2g_node_is_animation(n)) m2g_anim_rebuild(vm, n->doc);
+    m2g_image_changed(vm, n->doc->image);
 }
 
 void m2g_node_set_attr(nj_vm *vm, m2g_node *n, const char *name,

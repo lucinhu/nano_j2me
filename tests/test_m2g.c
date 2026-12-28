@@ -14,6 +14,7 @@
 #include "nj2me/nj_port_headless.h"
 
 #include "nj_internal.h"
+#include "nj_midp.h"
 
 static int g_pass;
 static int g_fail;
@@ -33,6 +34,15 @@ static nj_ref new_svg_image_handler(nj_vm *vm, const char *xml,
                                     nj_ref handler);
 int nj_midp_image_size(nj_vm *vm, nj_ref image_obj, int *w, int *h);
 nj_u4 *nj_midp_image_pixels(nj_vm *vm, nj_ref image_obj);
+static int g_runner_calls;
+
+static nj_status test_runner_run(nj_vm *vm, nj_thread *th,
+                                 nj_value *args, nj_value *ret)
+{
+    (void)vm; (void)th; (void)args; (void)ret;
+    g_runner_calls++;
+    return NJ_OK;
+}
 
 static nj_status test_handler_request(nj_vm *vm, nj_thread *th,
                                       nj_value *args, nj_value *ret)
@@ -3151,6 +3161,152 @@ static void test_m2g_animator_timer(nj_vm *vm, nj_port *port)
     nj_root_release(vm, mark);
 }
 
+static void test_m2g_animator_repaint(nj_vm *vm, nj_port *port)
+{
+    static const char *paint_xml =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">"
+        "<rect x=\"0\" y=\"0\" width=\"5\" height=\"5\" fill=\"#ff0000\">"
+        "<animate attributeName=\"x\" from=\"0\" to=\"10\" dur=\"2s\"/>"
+        "</rect></svg>";
+    static const nj_builtin_method rm[] = {
+        {"run", "()V", NJ_ACC_PUBLIC}
+    };
+    static const nj_builtin_class rclass = {
+        "test/M2GRunner", "java/lang/Object", NJ_ACC_PUBLIC, NULL, 0,
+        rm, 1
+    };
+    nj_u4 mark = nj_root_mark(vm);
+    nj_ref img = NULL, anim = NULL, canvas = NULL, lcimg = NULL, gfx = NULL;
+    nj_ref runner = NULL;
+    nj_value a[5], ret;
+    nj_status st;
+    int i;
+    int was_running = vm->running;
+    nj_class *rkc;
+
+    img = new_svg_image(vm, paint_xml);
+    OK(img != NULL, "animator repaint fixture parses");
+    if (!img) { nj_root_release(vm, mark); return; }
+    img = nj_root(vm, img);
+    a[0].r = img; a[1].r = NULL;
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGAnimator",
+                        "createAnimator",
+                        "(Ljavax/microedition/m2g/SVGImage;)Ljavax/microedition/m2g/SVGAnimator;",
+                        a, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "animator repaint fixture animator");
+    if (st != NJ_OK || !ret.r) { nj_root_release(vm, mark); return; }
+    anim = nj_root(vm, ret.r);
+    st = call_ref(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                  "getTargetComponent", "()Ljava/lang/Object;", NULL, &canvas);
+    OK(st == NJ_OK && canvas != NULL, "animator repaint fixture canvas");
+    if (st != NJ_OK || !canvas) { nj_root_release(vm, mark); return; }
+    canvas = nj_root(vm, canvas);
+
+    /* Canvas paints must clear stale pixels before drawing the next frame. */
+    a[0].i = 20; a[1].i = 20;
+    ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/lcdui/Image", "createImage",
+                        "(II)Ljavax/microedition/lcdui/Image;", a, &ret);
+    OK(st == NJ_OK && ret.r != NULL, "animator repaint fixture LCDUI Image");
+    if (st == NJ_OK && ret.r) lcimg = nj_root(vm, ret.r);
+    if (lcimg) {
+        st = call_ref(vm, lcimg, "javax/microedition/lcdui/Image",
+                      "getGraphics", "()" D_GRFX, NULL, &gfx);
+        OK(st == NJ_OK && gfx != NULL, "animator repaint fixture Graphics");
+    }
+    if (lcimg && gfx) {
+        nj_u4 *px;
+        a[0].r = gfx;
+        st = nj_call(vm, canvas, "javax/microedition/lcdui/Canvas", "paint",
+                     "(Ljavax/microedition/lcdui/Graphics;)V", a, NULL);
+        OK(st == NJ_OK, "M2G Canvas.paint at t=0 succeeds");
+        px = nj_midp_image_pixels(vm, lcimg);
+        OK(px != NULL && (px[2 * 20 + 2] & 0xffffffu) == 0xff0000u,
+           "M2G Canvas.paint draws initial animation frame");
+        a[0].f = 1.0f;
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "incrementTime", "(F)V", a, NULL);
+        OK(st == NJ_OK, "SVGImage.incrementTime(1) succeeds");
+        a[0].r = gfx;
+        st = nj_call(vm, canvas, "javax/microedition/lcdui/Canvas", "paint",
+                     "(Ljavax/microedition/lcdui/Graphics;)V", a, NULL);
+        OK(st == NJ_OK, "M2G Canvas.paint at t=1 succeeds");
+        px = nj_midp_image_pixels(vm, lcimg);
+        OK(px != NULL && (px[2 * 20 + 2] & 0xffffffu) == 0xffffffu,
+           "M2G Canvas.paint clears the previous frame");
+        OK(px != NULL && (px[2 * 20 + 7] & 0xffffffu) == 0xff0000u,
+           "M2G Canvas.paint draws the animated rect at its new x");
+    }
+    nj_root_release(vm, mark);
+
+    /* A paused animator must render SVGImage updates and queue invokeLater. */
+    mark = nj_root_mark(vm);
+    img = new_svg_image(vm, paint_xml);
+    if (!img) { nj_root_release(vm, mark); return; }
+    img = nj_root(vm, img);
+    a[0].r = img; a[1].r = NULL; ret.r = NULL;
+    st = nj_call_static(vm, "javax/microedition/m2g/SVGAnimator",
+                        "createAnimator",
+                        "(Ljavax/microedition/m2g/SVGImage;)Ljavax/microedition/m2g/SVGAnimator;",
+                        a, &ret);
+    if (st == NJ_OK && ret.r) anim = nj_root(vm, ret.r);
+    OK(st == NJ_OK && anim != NULL, "paused fixture animator");
+    if (anim) {
+        canvas = NULL;
+        (void)call_ref(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                       "getTargetComponent", "()Ljava/lang/Object;", NULL,
+                       &canvas);
+        OK(canvas != NULL, "paused fixture canvas");
+    }
+    if (anim && canvas) {
+        canvas = nj_root(vm, canvas);
+        st = nj_midp_set_current(vm, canvas);
+        OK(st == NJ_OK, "paused fixture makes Canvas current");
+        vm->repaint_pending = 0;
+        vm->running = 1;
+        st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                     "play", "()V", NULL, NULL);
+        OK(st == NJ_OK, "paused fixture play");
+        st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                     "pause", "()V", NULL, NULL);
+        OK(st == NJ_OK, "paused fixture pause");
+        vm->repaint_pending = 0;
+        a[0].f = 0.25f;
+        st = nj_call(vm, img, "javax/microedition/m2g/SVGImage",
+                     "incrementTime", "(F)V", a, NULL);
+        OK(st == NJ_OK, "paused SVGImage.incrementTime succeeds");
+        OK(vm->repaint_pending != 0,
+           "paused SVGImage update requests Canvas repaint");
+        vm->repaint_pending = 0;
+        rkc = nj_class_create_builtin(vm, &rclass);
+        OK(rkc != NULL, "test Runnable class created");
+        if (rkc) rkc->methods[0].native = test_runner_run;
+        runner = rkc ? nj_object_new(vm, rclass.name) : NULL;
+        OK(runner != NULL, "test Runnable instance created");
+        if (runner) {
+            runner = nj_root(vm, runner);
+            g_runner_calls = 0;
+            a[0].r = runner;
+            st = nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                         "invokeLater", "(Ljava/lang/Runnable;)V", a, NULL);
+            OK(st == NJ_OK, "paused animator invokeLater accepted");
+            OK(g_runner_calls == 0,
+               "paused animator invokeLater does not run immediately");
+            for (i = 0; i < 500 && g_runner_calls == 0; i++) {
+                (void)nj_scheduler_step(vm);
+                if (port && port->sleep_ms) port->sleep_ms(port->ud, 1);
+            }
+            OK(g_runner_calls == 1,
+               "paused animator timer drains queued Runnable");
+        }
+        (void)nj_call(vm, anim, "javax/microedition/m2g/SVGAnimator",
+                      "stop", "()V", NULL, NULL);
+    }
+    vm->running = was_running;
+    nj_root_release(vm, mark);
+}
+
 static void test_m2g_anim_instances(nj_vm *vm)
 {
     const char *xml =
@@ -3858,6 +4014,7 @@ int main(void)
     test_m2g_xml_markup(vm);
     test_m2g_dom_validation(vm);
     test_m2g_animator_timer(vm, &port);
+    test_m2g_animator_repaint(vm, &port);
     nj_vm_destroy(vm);
     printf("%d passed, %d failed\n", g_pass, g_fail);
     nj_port_shutdown(&port);

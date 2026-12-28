@@ -593,6 +593,7 @@ NJFN(m2g_svgimage_set_width)
     if (im) {
         im->width = w;
         if (im->doc) im->doc->width = w;
+        m2g_image_changed(vm, im);
     }
     return NJ_OK;
 }
@@ -612,6 +613,7 @@ NJFN(m2g_svgimage_set_height)
     if (im) {
         im->height = h;
         if (im->doc) im->doc->height = h;
+        m2g_image_changed(vm, im);
     }
     return NJ_OK;
 }
@@ -656,6 +658,7 @@ NJFN(m2g_svgimage_request_completed)
     r->data = buf;
     r->len = len;
     r->complete = 1;
+    m2g_image_changed(vm, im);
     return NJ_OK;
 }
 
@@ -1412,6 +1415,7 @@ NJFN(m2g_svgimage_increment_time)
     if (im && im->doc) {
         im->doc->current_time += s;
         m2g_anim_update(vm, im->doc, im->doc->current_time);
+        m2g_image_changed(vm, im);
     }
     return NJ_OK;
 }
@@ -1505,6 +1509,25 @@ static nj_ref m2g_anim_listener(nj_vm *vm, nj_ref anim)
 static int m2g_anim_state(nj_vm *vm, nj_ref anim)
 {
     return m2g_iget(vm, anim, CN_ANIMIMPL, "_state");
+}
+
+static void m2g_anim_repaint(nj_vm *vm, nj_ref anim)
+{
+    nj_ref canvas = m2g_rget(vm, anim, CN_ANIMIMPL, "_canvas", D_OBJECT);
+    if (canvas)
+        (void)nj_call(vm, canvas, "javax/microedition/lcdui/Canvas",
+                      "repaint", "()V", NULL, NULL);
+}
+
+static int m2g_anim_queue_has(nj_vm *vm, nj_ref anim)
+{
+    nj_ref q = m2g_rget(vm, anim, CN_ANIMIMPL, "_queue",
+                        "Ljava/util/Vector;");
+    nj_value out;
+    if (!q) return 0;
+    if (nj_call(vm, q, "java/util/Vector", "size", "()I", NULL, &out) != NJ_OK)
+        return 0;
+    return out.i > 0;
 }
 
 /* Stop and detach the periodic timer used to drive animation playback. */
@@ -1649,6 +1672,7 @@ NJFN(m2g_svganimator_create1)
         m2g_rput(vm, anim, CN_ANIMIMPL, "_queue", "Ljava/util/Vector;", q);
     }
     m2g_rput(vm, canvas, CN_CANVASIMPL, "_anim", D_SVGANIMATOR, anim);
+    m2g_rput(vm, img, CN_SVGIMAGE, "_anim", D_SVGANIMATOR, anim);
     nj_root_release(vm, mark);
     ret->r = anim;
     return NJ_OK;
@@ -1681,7 +1705,8 @@ NJFN(m2g_anim_set_time_inc)
     float f = NJ_ARG_FLOAT(args, 0);
     if (!(f > 0.0f)) return nj_throw(vm, "java/lang/IllegalArgumentException", "invalid time increment");
     m2g_put_translate(vm, NJ_THIS(args), CN_ANIMIMPL, "_timeInc", f);
-    if (m2g_anim_state(vm, NJ_THIS(args)) == 1) {
+    if (m2g_anim_state(vm, NJ_THIS(args)) == 1 ||
+        m2g_anim_state(vm, NJ_THIS(args)) == 2) {
         nj_status st;
         m2g_anim_cancel_timer(vm, NJ_THIS(args));
         st = m2g_anim_start_timer(vm, NJ_THIS(args));
@@ -1703,7 +1728,7 @@ NJFN(m2g_anim_play)
     if (st == 1) return nj_throw(vm, "java/lang/IllegalStateException", "already playing");
     if (st != 0 && st != 2)
         return nj_throw(vm, "java/lang/IllegalStateException", "bad animator state");
-    {
+    if (st == 0) {
         nj_status s = m2g_anim_start_timer(vm, NJ_THIS(args));
         if (s != NJ_OK) return s;
     }
@@ -1715,7 +1740,6 @@ NJFN(m2g_anim_pause)
 {
     int st = m2g_anim_state(vm, NJ_THIS(args));
     if (st != 1) return nj_throw(vm, "java/lang/IllegalStateException", "not playing");
-    m2g_anim_cancel_timer(vm, NJ_THIS(args));
     m2g_iput(vm, NJ_THIS(args), CN_ANIMIMPL, "_state", 2);
     return NJ_OK;
 }
@@ -1743,6 +1767,7 @@ NJFN(m2g_anim_invoke)
     if (m2g_anim_state(vm, self) == 0)
         return nj_throw(vm, "java/lang/IllegalStateException", "animator is stopped");
     st = nj_call(vm, r, "java/lang/Runnable", "run", "()V", NULL, NULL);
+    if (st == NJ_OK) m2g_anim_repaint(vm, self);
     return st;
 }
 
@@ -1754,11 +1779,12 @@ NJFN(m2g_anim_invoke_later)
     if (!r) return nj_throw(vm, "java/lang/NullPointerException", "runnable is null");
     if (m2g_anim_state(vm, self) == 0)
         return nj_throw(vm, "java/lang/IllegalStateException", "animator is stopped");
-    if (m2g_anim_state(vm, self) == 2)
-        return nj_call(vm, r, "java/lang/Runnable", "run", "()V", NULL, NULL);
     q = m2g_rget(vm, self, CN_ANIMIMPL, "_queue", "Ljava/util/Vector;");
-    if (!q)
-        return nj_call(vm, r, "java/lang/Runnable", "run", "()V", NULL, NULL);
+    if (!q) {
+        st = nj_call(vm, r, "java/lang/Runnable", "run", "()V", NULL, NULL);
+        if (st == NJ_OK) m2g_anim_repaint(vm, self);
+        return st;
+    }
     {
         nj_value a;
         a.r = r;
@@ -1786,7 +1812,15 @@ NJFN(m2g_animtask_run)
     nj_ref img, canvas;
     nj_value a;
     nj_status st;
-    if (!anim || m2g_anim_state(vm, anim) != 1) return NJ_OK;
+    if (!anim) return NJ_OK;
+    if (m2g_anim_state(vm, anim) == 2) {
+        if (!m2g_anim_queue_has(vm, anim)) return NJ_OK;
+        st = m2g_anim_drain_queue(vm, anim);
+        if (st != NJ_OK) return st;
+        m2g_anim_repaint(vm, anim);
+        return NJ_OK;
+    }
+    if (m2g_anim_state(vm, anim) != 1) return NJ_OK;
     st = m2g_anim_drain_queue(vm, anim);
     if (st != NJ_OK) return st;
     img = m2g_anim_image(vm, anim);
@@ -1826,6 +1860,18 @@ NJFN(m2g_canvas_paint)
     if (!img) return NJ_OK;
     im = m2g_image_of(vm, img);
     if (!im) return NJ_OK;
+    {
+        nj_value a[5];
+        a[0].i = 0x00ffffff;
+        a[1].i = 0;
+        a[2].i = 0;
+        a[3].i = im->width;
+        a[4].i = im->height;
+        (void)nj_call(vm, g, "javax/microedition/lcdui/Graphics",
+                      "setColor", "(I)V", a, NULL);
+        (void)nj_call(vm, g, "javax/microedition/lcdui/Graphics",
+                      "fillRect", "(IIII)V", a + 1, NULL);
+    }
     m2g_render_image(vm, im, g, 0, 0, 1.0f);
     return NJ_OK;
 }

@@ -1244,7 +1244,10 @@ NJFN(m2g_svg_set_scale)
     m2g_doc *d = m2g_self_doc(vm, NJ_THIS(args));
     float v = NJ_ARG_FLOAT(args, 0);
     if (v == 0.0f) return m2g_dom(vm, DOM_INVALID_ACCESS_ERR, "scale must not be zero");
-    if (d) d->current_scale = v;
+    if (d) {
+        d->current_scale = v;
+        if (d->image) m2g_image_changed(vm, d->image);
+    }
     return NJ_OK;
 }
 
@@ -1258,7 +1261,10 @@ NJFN(m2g_svg_get_rotate)
 NJFN(m2g_svg_set_rotate)
 {
     m2g_doc *d = m2g_self_doc(vm, NJ_THIS(args));
-    if (d) d->current_rotate = NJ_ARG_FLOAT(args, 0);
+    if (d) {
+        d->current_rotate = NJ_ARG_FLOAT(args, 0);
+        if (d->image) m2g_image_changed(vm, d->image);
+    }
     return NJ_OK;
 }
 
@@ -1283,6 +1289,7 @@ NJFN(m2g_svg_set_time)
     if (d) {
         d->current_time = NJ_ARG_FLOAT(args, 0);
         m2g_anim_update(vm, d, d->current_time);
+        if (d->image) m2g_image_changed(vm, d->image);
     }
     return NJ_OK;
 }
