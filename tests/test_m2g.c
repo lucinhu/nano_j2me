@@ -3633,6 +3633,7 @@ static void test_m2g_url_trait_resolve(nj_vm *vm, nj_port *port)
           "<image id=\"im\" xlink:href=\"pics/a.png\" width=\"1\" height=\"1\"/>"
           "<image id=\"im2\" xlink:href=\"pics/../up/./a.png\" width=\"1\" height=\"1\"/>"
           "<image id=\"im3\" xlink:href=\"../sib/./a.png\" width=\"1\" height=\"1\"/>"
+          "<image id=\"im4\" xlink:href=\"?v=1\" width=\"1\" height=\"1\"/>"
           "<use id=\"u\" xlink:href=\"#im\"/></svg>", fp);
     fclose(fp);
     if (port) port->fs_dir = "/";
@@ -3683,6 +3684,19 @@ static void test_m2g_url_trait_resolve(nj_vm *vm, nj_port *port)
                           args, &got);
             OK(st == NJ_OK && str_is(got, "file:///root/sib/a.png"),
                "getTraitNS collapses parent-relative URI segments");
+        }
+        el = doc ? doc_by_id(vm, doc, "im4") : NULL;
+        OK(el != NULL, "file URL query-only href image element found");
+        if (el) {
+            args[0].r = ns;
+            args[1].r = name;
+            got = NULL;
+            st = call_ref(vm, el, "org/w3c/dom/svg/SVGElement", "getTraitNS",
+                          "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                          args, &got);
+            OK(st == NJ_OK &&
+               str_is(got, "file:///root/tmp/nj2me_m2g_ns.svg?v=1"),
+               "getTraitNS keeps the base path for a query-only href");
         }
         el = doc ? doc_by_id(vm, doc, "u") : NULL;
         OK(el != NULL, "file URL use element found");

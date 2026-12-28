@@ -159,6 +159,16 @@ void m2g_uri_resolve(const char *base, const char *href,
         m2g_copy_c(out, cap, href);
         goto done;
     }
+    if (href[0] == '\0' || href[0] == '?') {
+        while (base[end] && base[end] != '#' &&
+               (href[0] == '\0' || base[end] != '?')) end++;
+        if (end >= cap) end = cap - 1u;
+        for (i = 0u; i < end; i++) out[i] = base[i];
+        out[end] = 0;
+        for (i = 0u; href[i] && end + 1u < cap; i++) out[end++] = href[i];
+        out[end] = 0;
+        goto done;
+    }
     if (href[0] == '#') {
         while (base[end] && base[end] != '#') end++;
         if (end > cap - 1u) end = cap - 1u;
