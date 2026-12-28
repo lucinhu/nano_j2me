@@ -489,6 +489,8 @@ NJFN(tf_njHeight)
  */
 static nj_status cg_append_common(nj_vm *vm, nj_ref self, nj_ref str,
                                   nj_ref img);
+static nj_status cg_insert_common(nj_vm *vm, nj_ref self, nj_s4 at,
+                                  nj_ref str, nj_ref img);
 
 /* ChoiceGroup(String label, int choiceType) */
 static nj_status cg_init_common(nj_vm *vm, nj_ref self, nj_value *args,
@@ -511,6 +513,7 @@ static nj_status cg_init_common(nj_vm *vm, nj_ref self, nj_value *args,
     rput(vm, self, NJ_C_CHOICEGROUP, "cgStrings", D_STRARR, NULL);
     rput(vm, self, NJ_C_CHOICEGROUP, "cgImages", D_IMGARR, NULL);
     rput(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z", NULL);
+    rput(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR, NULL);
     rput(vm, self, NJ_C_CHOICEGROUP, "cgFont", D_FONT, NULL);
     fput(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT, 0);
     fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, -1);
@@ -562,20 +565,21 @@ NJFN(cg_init_arrays)
     return NJ_OK;
 }
 
-/* Grow the three parallel arrays so that `need` elements fit. */
+/* Grow the parallel arrays so that `need` elements fit. */
 static nj_status cg_ensure(nj_vm *vm, nj_ref self, int need)
 {
     nj_ref strs = rget(vm, self, NJ_C_CHOICEGROUP, "cgStrings", D_STRARR);
     nj_ref imgs = rget(vm, self, NJ_C_CHOICEGROUP, "cgImages", D_IMGARR);
     nj_ref sels = rget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z");
+    nj_ref fonts = rget(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR);
     nj_u4 cur = strs ? strs->length : 0u;
 
-    if ((nj_u4)need <= cur && strs && imgs && sels) {
+    if ((nj_u4)need <= cur && strs && imgs && sels && fonts) {
         return NJ_OK;
     }
     {
         nj_u4 cap = cur ? cur : 4u;
-        nj_ref ns, ni, nf;
+        nj_ref ns, ni, nf, nof;
         nj_u4 i;
         while (cap < (nj_u4)need) {
             cap *= 2u;
@@ -583,17 +587,20 @@ static nj_status cg_ensure(nj_vm *vm, nj_ref self, int need)
         ns = nj_object_array_new(vm, "java/lang/String", cap);
         ni = nj_object_array_new(vm, NJ_C_IMAGE, cap);
         nf = nj_array_new_of(vm, "[Z", cap);
-        if (!ns || !ni || !nf) {
+        nof = nj_object_array_new(vm, "javax/microedition/lcdui/Font", cap);
+        if (!ns || !ni || !nf || !nof) {
             return nj_throw_oom(vm);
         }
         for (i = 0u; i < cur; i++) {
             if (strs) { nj_array_set_ref(ns, i, nj_array_get_ref(strs, i)); }
             if (imgs) { nj_array_set_ref(ni, i, nj_array_get_ref(imgs, i)); }
             if (sels) { nf->u.bytes[i] = sels->u.bytes[i]; }
+            if (fonts) { nj_array_set_ref(nof, i, nj_array_get_ref(fonts, i)); }
         }
         rput(vm, self, NJ_C_CHOICEGROUP, "cgStrings", D_STRARR, ns);
         rput(vm, self, NJ_C_CHOICEGROUP, "cgImages", D_IMGARR, ni);
         rput(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z", nf);
+        rput(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR, nof);
     }
     return NJ_OK;
 }
@@ -604,24 +611,34 @@ static void cg_shift(nj_vm *vm, nj_ref self, int from, int to)
     nj_ref strs = rget(vm, self, NJ_C_CHOICEGROUP, "cgStrings", D_STRARR);
     nj_ref imgs = rget(vm, self, NJ_C_CHOICEGROUP, "cgImages", D_IMGARR);
     nj_ref sels = rget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z");
+    nj_ref fonts = rget(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR);
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
     int i;
 
-    if (!strs || !imgs || !sels || from == to) {
+    if (!strs || !imgs || !sels || !fonts || from == to) {
         return;
     }
     if (to > from) {
         for (i = n - 1; i >= from; i--) {
             nj_array_set_ref(strs, (nj_u4)(i + 1), nj_array_get_ref(strs, (nj_u4)i));
             nj_array_set_ref(imgs, (nj_u4)(i + 1), nj_array_get_ref(imgs, (nj_u4)i));
+            nj_array_set_ref(fonts, (nj_u4)(i + 1), nj_array_get_ref(fonts, (nj_u4)i));
             sels->u.bytes[i + 1] = sels->u.bytes[i];
         }
+        nj_array_set_ref(strs, (nj_u4)from, NULL);
+        nj_array_set_ref(imgs, (nj_u4)from, NULL);
+        nj_array_set_ref(fonts, (nj_u4)from, NULL);
+        sels->u.bytes[from] = 0;
     } else {
         for (i = from; i < n; i++) {
             nj_array_set_ref(strs, (nj_u4)(i - 1), nj_array_get_ref(strs, (nj_u4)i));
             nj_array_set_ref(imgs, (nj_u4)(i - 1), nj_array_get_ref(imgs, (nj_u4)i));
+            nj_array_set_ref(fonts, (nj_u4)(i - 1), nj_array_get_ref(fonts, (nj_u4)i));
             sels->u.bytes[i - 1] = sels->u.bytes[i];
         }
+        nj_array_set_ref(strs, (nj_u4)(n - 1), NULL);
+        nj_array_set_ref(imgs, (nj_u4)(n - 1), NULL);
+        nj_array_set_ref(fonts, (nj_u4)(n - 1), NULL);
         sels->u.bytes[n - 1] = 0;
     }
 }
@@ -630,40 +647,7 @@ static nj_status cg_append_common(nj_vm *vm, nj_ref self, nj_ref str,
                                   nj_ref img)
 {
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
-    nj_ref strs;
-    nj_ref imgs;
-
-    if (!str) {
-        return nj_throw(vm, "java/lang/NullPointerException", "text is null");
-    }
-    if (img && !fget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z")) {
-        /* nothing: ensure() allocates below */
-    }
-    if (img && fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT) == 3) {
-        return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "IMPLICIT ChoiceGroup cannot hold images");
-    }
-    if (cg_ensure(vm, self, (int)n + 1) != NJ_OK) {
-        return NJ_ERR;
-    }
-    strs = rget(vm, self, NJ_C_CHOICEGROUP, "cgStrings", D_STRARR);
-    imgs = rget(vm, self, NJ_C_CHOICEGROUP, "cgImages", D_IMGARR);
-    nj_array_set_ref(strs, (nj_u4)n, str);
-    nj_array_set_ref(imgs, (nj_u4)n, img);
-    fput(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT, n + 1);
-    if (fget(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT) < 0) {
-        fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, 0);
-    }
-    /* MIDP: in an EXCLUSIVE or IMPLICIT group the first element is selected. */
-    if (n == 0 && fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT) !=
-                  NJ_CHOICE_MULTIPLE) {
-        nj_ref sels = rget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z");
-        if (sels && sels->length > 0u) {
-            sels->u.bytes[0] = 1;
-        }
-        fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, 0);
-    }
-    return NJ_OK;
+    return cg_insert_common(vm, self, n, str, img);
 }
 
 static nj_status cg_append_result(nj_vm *vm, nj_ref self, nj_ref str,
@@ -694,8 +678,12 @@ static nj_status cg_insert_common(nj_vm *vm, nj_ref self, nj_s4 at, nj_ref str,
                                   nj_ref img)
 {
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
+    nj_s4 type = fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT);
+    nj_s4 idx;
     nj_ref strs;
     nj_ref imgs;
+    nj_ref sels;
+    nj_ref fonts;
 
     if (!str) {
         return nj_throw(vm, "java/lang/NullPointerException", "text is null");
@@ -710,15 +698,34 @@ static nj_status cg_insert_common(nj_vm *vm, nj_ref self, nj_s4 at, nj_ref str,
     if (cg_ensure(vm, self, (int)n + 1) != NJ_OK) {
         return NJ_ERR;
     }
+    idx = fget(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT);
     cg_shift(vm, self, (int)at, (int)at + 1);
     strs = rget(vm, self, NJ_C_CHOICEGROUP, "cgStrings", D_STRARR);
     imgs = rget(vm, self, NJ_C_CHOICEGROUP, "cgImages", D_IMGARR);
+    sels = rget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z");
+    fonts = rget(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR);
     nj_array_set_ref(strs, (nj_u4)at, str);
     nj_array_set_ref(imgs, (nj_u4)at, img);
+    nj_array_set_ref(fonts, (nj_u4)at, NULL);
+    sels->u.bytes[at] = 0;
     fput(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT, n + 1);
-    if (fget(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT) < 0) {
-        fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, 0);
+    if (n == 0) {
+        idx = 0;
+    } else if (idx < 0) {
+        idx = 0;
+    } else if (idx >= at) {
+        idx++;
     }
+    if (idx >= n + 1) {
+        idx = n;
+    }
+    if (type != NJ_CHOICE_MULTIPLE) {
+        /* The selected element travels with the shifted selection flag;
+         * an empty group selects the newly inserted first element. */
+        memset(sels->u.bytes, 0, sels->length);
+        sels->u.bytes[idx] = 1;
+    }
+    fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, idx);
     return NJ_OK;
 }
 
@@ -771,15 +778,41 @@ NJFN(cg_delete)
     nj_ref self = NJ_THIS(args);
     nj_s4 at = NJ_ARG_INT(args, 0);
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
+    nj_s4 type = fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT);
+    nj_s4 idx = fget(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT);
+    nj_ref sels;
 
     if (at < 0 || at >= n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
     cg_shift(vm, self, (int)at + 1, (int)at);
     fput(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT, n - 1);
-    if (fget(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT) >= n - 1) {
-        fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, n - 2);
+    if (n - 1 <= 0) {
+        idx = -1;
+    } else {
+        if (idx < 0) {
+            idx = 0;
+        } else if (idx > at) {
+            idx--;
+        } else if (idx == at) {
+            idx = (at < n - 1) ? at : (n - 2);
+        }
+        if (idx >= n - 1) {
+            idx = n - 2;
+        }
     }
+    sels = rget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z");
+    if (sels) {
+        if (type != NJ_CHOICE_MULTIPLE) {
+            memset(sels->u.bytes, 0, sels->length);
+            if (idx >= 0) {
+                sels->u.bytes[idx] = 1;
+            }
+        } else if (idx < 0) {
+            memset(sels->u.bytes, 0, sels->length);
+        }
+    }
+    fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, idx);
     return NJ_OK;
 }
 
@@ -789,6 +822,7 @@ NJFN(cg_deleteAll)
     nj_ref strs = rget(vm, self, NJ_C_CHOICEGROUP, "cgStrings", D_STRARR);
     nj_ref imgs = rget(vm, self, NJ_C_CHOICEGROUP, "cgImages", D_IMGARR);
     nj_ref sels = rget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z");
+    nj_ref fonts = rget(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR);
     nj_u4 i;
 
     if (strs) {
@@ -803,6 +837,11 @@ NJFN(cg_deleteAll)
     }
     if (sels) {
         memset(sels->u.bytes, 0, sels->length);
+    }
+    if (fonts) {
+        for (i = 0u; i < fonts->length; i++) {
+            nj_array_set_ref(fonts, i, NULL);
+        }
     }
     fput(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT, 0);
     fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, -1);
@@ -900,15 +939,15 @@ static nj_status cg_set_selected(nj_vm *vm, nj_ref self, nj_s4 at, int on)
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
     type = fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT);
-    if (type == NJ_CHOICE_EXCLUSIVE || type == NJ_CHOICE_POPUP) {
+    if (type != NJ_CHOICE_MULTIPLE) {
+        if (!on) {
+            return NJ_OK;
+        }
         nj_u4 i;
         for (i = 0u; i < sels->length; i++) {
             sels->u.bytes[i] = 0;
         }
         sels->u.bytes[at] = 1;
-    } else if (type == NJ_CHOICE_IMPLICIT && !on) {
-        return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "cannot deselect an IMPLICIT element");
     } else {
         sels->u.bytes[at] = on ? 1 : 0;
     }
@@ -950,40 +989,53 @@ NJFN(cg_setSelectedFlags)
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
     nj_s4 type = fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT);
     nj_u4 i;
-    int first = -1;
+    nj_s4 idx = -1;
 
     if (!flags) {
         return nj_throw(vm, "java/lang/NullPointerException", "flags is null");
     }
-    if (!sels) {
+    if (flags->length < (nj_u4)n) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "flags is shorter than the group");
+    }
+    if (n <= 0) {
+        fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, -1);
         return NJ_OK;
     }
-    for (i = 0u; i < (nj_u4)n && i < sels->length; i++) {
-        int on = (i < flags->length) ? (flags->u.bytes[i] ? 1 : 0) : 0;
-        sels->u.bytes[i] = (nj_u1)on;
-        if (on && first < 0) {
-            first = (int)i;
+    if (!sels) {
+        if (cg_ensure(vm, self, (int)n) != NJ_OK) {
+            return NJ_ERR;
         }
-        if (on && (type == NJ_CHOICE_EXCLUSIVE || type == NJ_CHOICE_POPUP)) {
-            nj_u4 k;
-            for (k = 0u; k < sels->length; k++) {
-                sels->u.bytes[k] = 0;
-            }
-            sels->u.bytes[i] = 1;
-            first = (int)i;
-            break;
-        }
-        if (on && type == NJ_CHOICE_IMPLICIT) {
-            nj_u4 k;
-            for (k = 0u; k < sels->length; k++) {
-                sels->u.bytes[k] = 0;
-            }
-            sels->u.bytes[i] = 1;
-            first = (int)i;
-            break;
-        }
+        sels = rget(vm, self, NJ_C_CHOICEGROUP, "cgSelected", "[Z");
     }
-    fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, first);
+    if (!sels) {
+        return NJ_ERR;
+    }
+    if (type == NJ_CHOICE_MULTIPLE) {
+        for (i = 0u; i < (nj_u4)n; i++) {
+            sels->u.bytes[i] = flags->u.bytes[i] ? 1u : 0u;
+        }
+        for (i = (nj_u4)n; i < sels->length; i++) {
+            sels->u.bytes[i] = 0u;
+        }
+        idx = fget(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT);
+        if (idx < 0 || idx >= n) {
+            idx = 0;
+        }
+    } else {
+        for (i = 0u; i < (nj_u4)n; i++) {
+            if (flags->u.bytes[i]) {
+                idx = (nj_s4)i;
+                break;
+            }
+        }
+        if (idx < 0) {
+            idx = 0;
+        }
+        memset(sels->u.bytes, 0, sels->length);
+        sels->u.bytes[idx] = 1u;
+    }
+    fput(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT, idx);
     return NJ_OK;
 }
 
@@ -999,6 +1051,10 @@ NJFN(cg_getSelectedFlags)
     if (!flags) {
         return nj_throw(vm, "java/lang/NullPointerException", "flags is null");
     }
+    if (flags->length < (nj_u4)n) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "flags is shorter than the group");
+    }
     for (i = 0; i < n; i++) {
         int on = 0;
         if (sels && (nj_u4)i < sels->length) {
@@ -1008,6 +1064,9 @@ NJFN(cg_getSelectedFlags)
             flags->u.bytes[i] = (nj_u1)on;
         }
         count += on;
+    }
+    for (i = n; (nj_u4)i < flags->length; i++) {
+        flags->u.bytes[i] = 0u;
     }
     ret->i = count;
     return NJ_OK;
@@ -1020,16 +1079,18 @@ NJFN(cg_getSelectedIndex)
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
     nj_s4 i;
 
-    if ((fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT) == NJ_CHOICE_EXCLUSIVE ||
-         fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT) == NJ_CHOICE_POPUP) && sels) {
-        int count = 0, last = -1;
-        for (i = 0; i < n && (nj_u4)i < sels->length; i++) {
-            if (sels->u.bytes[i]) { count++; last = (int)i; }
-        }
-        ret->i = (count == 1) ? last : -1;
+    if (fget(vm, self, NJ_C_CHOICEGROUP, "cgType", D_INT) ==
+            NJ_CHOICE_MULTIPLE || n <= 0 || !sels) {
+        ret->i = -1;
         return NJ_OK;
     }
-    ret->i = fget(vm, self, NJ_C_CHOICEGROUP, "cgIndex", D_INT);
+    for (i = 0; i < n && (nj_u4)i < sels->length; i++) {
+        if (sels->u.bytes[i]) {
+            ret->i = i;
+            return NJ_OK;
+        }
+    }
+    ret->i = -1;
     return NJ_OK;
 }
 
@@ -1041,8 +1102,12 @@ NJFN(cg_getFitPolicy)
 
 NJFN(cg_setFitPolicy)
 {
-    fput(vm, NJ_THIS(args), NJ_C_CHOICEGROUP, "cgFit", D_INT,
-         NJ_ARG_INT(args, 0) ? 1 : 0);
+    nj_s4 policy = NJ_ARG_INT(args, 0);
+    if (policy < 0 || policy > 2) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid fit policy");
+    }
+    fput(vm, NJ_THIS(args), NJ_C_CHOICEGROUP, "cgFit", D_INT, policy);
     return NJ_OK;
 }
 
@@ -1052,14 +1117,22 @@ NJFN(cg_setFont)
     nj_s4 at = NJ_ARG_INT(args, 0);
     nj_ref f = NJ_ARG_REF(args, 1);
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
+    nj_ref fonts;
 
-    if (!f) {
-        return nj_throw(vm, "java/lang/NullPointerException", "font is null");
-    }
-    if (at < -1 || at >= n) {
+    if (at < 0 || at >= n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
-    rput(vm, self, NJ_C_CHOICEGROUP, "cgFont", D_FONT, f);
+    fonts = rget(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR);
+    if (!fonts || (nj_u4)at >= fonts->length) {
+        if (cg_ensure(vm, self, (int)n) != NJ_OK) {
+            return NJ_ERR;
+        }
+        fonts = rget(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR);
+    }
+    if (!fonts) {
+        return NJ_ERR;
+    }
+    nj_array_set_ref(fonts, (nj_u4)at, f);
     return NJ_OK;
 }
 
@@ -1068,11 +1141,26 @@ NJFN(cg_getFont)
     nj_ref self = NJ_THIS(args);
     nj_s4 at = NJ_ARG_INT(args, 0);
     nj_s4 n = fget(vm, self, NJ_C_CHOICEGROUP, "cgCount", D_INT);
+    nj_ref fonts;
+    nj_ref f;
 
-    if (at < -1 || at >= n) {
+    if (at < 0 || at >= n) {
         return nj_throw(vm, "java/lang/IndexOutOfBoundsException", NULL);
     }
-    ret->r = rget(vm, self, NJ_C_CHOICEGROUP, "cgFont", D_FONT);
+    fonts = rget(vm, self, NJ_C_CHOICEGROUP, "cgFonts", D_FONTARR);
+    f = (fonts && (nj_u4)at < fonts->length)
+            ? nj_array_get_ref(fonts, (nj_u4)at) : NULL;
+    if (!f) {
+        f = rgets(vm, NJ_C_FONT, "sDefault", D_FONT);
+        if (!f) {
+            f = font_intern(vm, 0, 0, 0);
+            if (!f) {
+                return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+            }
+            rputs(vm, NJ_C_FONT, "sDefault", D_FONT, f);
+        }
+    }
+    ret->r = f;
     return NJ_OK;
 }
 

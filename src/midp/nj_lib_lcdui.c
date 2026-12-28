@@ -904,6 +904,7 @@ static const nj_builtin_field choicegroup_fields[] = {
     FLD("cgStrings",  D_STRARR, 0),
     FLD("cgImages",   D_IMGARR, 0),
     FLD("cgSelected", "[Z",     0),
+    FLD("cgFonts",    D_FONTARR, 0),
     FLD("cgFont",     D_FONT,   0),
     FLD("cgCount",    D_INT,    0),
     FLD("cgIndex",    D_INT,    0),

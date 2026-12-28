@@ -2438,6 +2438,346 @@ static void test_widgets(nj_vm *vm)
             }
         }
 
+        /* ---- ChoiceGroup selection, flags, construction, fonts ---- */
+        {
+            nj_ref cm = construct(vm, NJ_C_CHOICEGROUP, "(Ljava/lang/String;I)V",
+                                  (nj_value[]){ sref(str(vm, "Multi")),
+                                                iref(2) });
+            nj_ref ce = construct(vm, NJ_C_CHOICEGROUP, "(Ljava/lang/String;I)V",
+                                  (nj_value[]){ sref(str(vm, "Exclusive")),
+                                                iref(1) });
+            nj_ref cf = construct(vm, NJ_C_CHOICEGROUP, "(Ljava/lang/String;I)V",
+                                  (nj_value[]){ sref(str(vm, "Fonts")),
+                                                iref(2) });
+            nj_ref def = call_static_ref(vm, NJ_C_FONT, "getDefaultFont",
+                                         "()L" NJ_C_FONT ";", NULL, &ok);
+            nj_ref custom;
+            nj_ref flags;
+            int i;
+            OK(cm != NULL && ce != NULL && cf != NULL && def != NULL);
+            if (cm) {
+                for (i = 0; i < 3; i++) {
+                    char name[8];
+                    snprintf(name, sizeof(name), "m%d", i);
+                    a[0] = sref(str(vm, name));
+                    OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "append",
+                                "(Ljava/lang/String;)I", a, &ok) == i && ok);
+                }
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == -1 && ok);
+                a[0] = iref(0);
+                a[1] = iref(1);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "setSelectedIndex", "(IZ)V",
+                           a, NULL) == NJ_OK);
+                a[0] = iref(2);
+                a[1] = iref(1);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "setSelectedIndex", "(IZ)V",
+                           a, NULL) == NJ_OK);
+                a[0] = iref(0);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "isSelected", "(I)Z", a,
+                            &ok) == 1 && ok);
+                a[0] = iref(1);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "isSelected", "(I)Z", a,
+                            &ok) == 0 && ok);
+                a[0] = iref(2);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "isSelected", "(I)Z", a,
+                            &ok) == 1 && ok);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == -1 && ok);
+                a[0] = iref(0);
+                a[1] = iref(0);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "setSelectedIndex", "(IZ)V",
+                           a, NULL) == NJ_OK);
+                flags = nj_new_array(vm, NULL, 4u, NJ_ARRAY_T_BOOLEAN);
+                flags->u.bytes[3] = 1;
+                a[0] = sref(flags);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 1 && ok);
+                OK(nj_array_get_int(flags, 0u) == 0 &&
+                   nj_array_get_int(flags, 1u) == 0 &&
+                   nj_array_get_int(flags, 2u) == 1 &&
+                   nj_array_get_int(flags, 3u) == 0);
+                flags = nj_new_array(vm, NULL, 4u, NJ_ARRAY_T_BOOLEAN);
+                flags->u.bytes[0] = 1;
+                flags->u.bytes[1] = 1;
+                flags->u.bytes[3] = 1;
+                a[0] = sref(flags);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) == NJ_OK);
+                flags = nj_new_array(vm, NULL, 3u, NJ_ARRAY_T_BOOLEAN);
+                a[0] = sref(flags);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 2 && ok);
+                OK(nj_array_get_int(flags, 0u) == 1 &&
+                   nj_array_get_int(flags, 1u) == 1 &&
+                   nj_array_get_int(flags, 2u) == 0);
+                flags = nj_new_array(vm, NULL, 2u, NJ_ARRAY_T_BOOLEAN);
+                a[0] = sref(flags);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 0 && !ok);
+                OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+                a[0] = sref(flags);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+                a[0] = sref(NULL);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 0 && !ok);
+                OK(exc_is(vm, "java/lang/NullPointerException"));
+                a[0] = sref(NULL);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/NullPointerException"));
+                a[0] = iref(0);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "delete", "(I)V",
+                           a, NULL) == NJ_OK);
+                a[0] = iref(0);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "isSelected", "(I)Z", a,
+                            &ok) == 1 && ok);
+                a[0] = iref(1);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "isSelected", "(I)Z", a,
+                            &ok) == 0 && ok);
+                a[0] = iref(0);
+                a[1] = sref(str(vm, "x"));
+                a[2] = sref(NULL);
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "insert",
+                           "(ILjava/lang/String;L" NJ_C_IMAGE ";)V",
+                           a, NULL) == NJ_OK);
+                a[0] = iref(1);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "isSelected", "(I)Z",
+                            a, &ok) == 1 && ok);
+                a[0] = iref(0);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "isSelected", "(I)Z",
+                            a, &ok) == 0 && ok);
+                a[0] = iref(0);
+                {
+                    nj_ref got = call_ref(vm, cm, NJ_C_CHOICEGROUP, "getString",
+                                          "(I)Ljava/lang/String;", a, &ok);
+                    OK(got != NULL && ok && nj_string_equals_utf8(got, "x"));
+                }
+                OK(nj_call(vm, cm, NJ_C_CHOICEGROUP, "deleteAll", "()V",
+                           NULL, NULL) == NJ_OK);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "size", "()I",
+                            NULL, &ok) == 0 && ok);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == -1 && ok);
+                flags = nj_new_array(vm, NULL, 1u, NJ_ARRAY_T_BOOLEAN);
+                flags->u.bytes[0] = 1;
+                a[0] = sref(flags);
+                OK(call_int(vm, cm, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 0 && ok);
+                OK(nj_array_get_int(flags, 0u) == 0);
+            }
+            if (ce) {
+                static const char *names[] = { "one", "two", "three" };
+                for (i = 0; i < 3; i++) {
+                    a[0] = sref(str(vm, names[i]));
+                    OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "append",
+                                "(Ljava/lang/String;)I", a, &ok) == i && ok);
+                }
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 0 && ok);
+                a[0] = iref(1);
+                a[1] = iref(0);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "setSelectedIndex", "(IZ)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 0 && ok);
+                a[0] = iref(1);
+                a[1] = iref(1);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "setSelectedIndex", "(IZ)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 1 && ok);
+                flags = nj_new_array(vm, NULL, 3u, NJ_ARRAY_T_BOOLEAN);
+                a[0] = sref(flags);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 0 && ok);
+                flags = nj_new_array(vm, NULL, 3u, NJ_ARRAY_T_BOOLEAN);
+                flags->u.bytes[0] = 1;
+                flags->u.bytes[1] = 1;
+                a[0] = sref(flags);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 0 && ok);
+                flags = nj_new_array(vm, NULL, 3u, NJ_ARRAY_T_BOOLEAN);
+                flags->u.bytes[2] = 1;
+                a[0] = sref(flags);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 2 && ok);
+                a[0] = iref(0);
+                a[1] = sref(str(vm, "zero"));
+                a[2] = sref(NULL);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "insert",
+                           "(ILjava/lang/String;L" NJ_C_IMAGE ";)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 3 && ok);
+                a[0] = iref(0);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "delete", "(I)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 2 && ok);
+                a[0] = iref(2);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "delete", "(I)V",
+                           a, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 1 && ok);
+                flags = nj_new_array(vm, NULL, 2u, NJ_ARRAY_T_BOOLEAN);
+                a[0] = sref(flags);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 1 && ok);
+                OK(nj_array_get_int(flags, 0u) == 0 &&
+                   nj_array_get_int(flags, 1u) == 1);
+                flags = nj_new_array(vm, NULL, 3u, NJ_ARRAY_T_BOOLEAN);
+                a[0] = sref(flags);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 1 && ok);
+                OK(nj_array_get_int(flags, 2u) == 0);
+                flags = nj_new_array(vm, NULL, 1u, NJ_ARRAY_T_BOOLEAN);
+                a[0] = sref(flags);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 0 && !ok);
+                OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+                a[0] = sref(flags);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+                a[0] = sref(NULL);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedFlags", "([Z)I",
+                            a, &ok) == 0 && !ok);
+                OK(exc_is(vm, "java/lang/NullPointerException"));
+                a[0] = sref(NULL);
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "setSelectedFlags", "([Z)V",
+                           a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/NullPointerException"));
+                OK(nj_call(vm, ce, NJ_C_CHOICEGROUP, "deleteAll", "()V",
+                           NULL, NULL) == NJ_OK);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == -1 && ok);
+                a[0] = sref(str(vm, "fresh"));
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "append",
+                            "(Ljava/lang/String;)I", a, &ok) == 0 && ok);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "getSelectedIndex", "()I",
+                            NULL, &ok) == 0 && ok);
+                a[0] = iref(0);
+                OK(call_int(vm, ce, NJ_C_CHOICEGROUP, "isSelected", "(I)Z",
+                            a, &ok) == 1 && ok);
+            }
+            if (cf) {
+                a[0] = sref(str(vm, "a"));
+                OK(call_int(vm, cf, NJ_C_CHOICEGROUP, "append",
+                            "(Ljava/lang/String;)I", a, &ok) == 0 && ok);
+                a[0] = sref(str(vm, "b"));
+                OK(call_int(vm, cf, NJ_C_CHOICEGROUP, "append",
+                            "(Ljava/lang/String;)I", a, &ok) == 1 && ok);
+                custom = call_static_ref(vm, NJ_C_FONT, "getFont",
+                                         "(III)L" NJ_C_FONT ";",
+                                         (nj_value[]){ iref(32), iref(1),
+                                                       iref(16) }, &ok);
+                OK(custom != NULL && custom != def && ok);
+                a[0] = iref(0);
+                OK(call_ref(vm, cf, NJ_C_CHOICEGROUP, "getFont",
+                            "(I)L" NJ_C_FONT ";", a, &ok) == def && ok);
+                a[0] = iref(-1);
+                OK(call_ref(vm, cf, NJ_C_CHOICEGROUP, "getFont",
+                            "(I)L" NJ_C_FONT ";", a, &ok) == NULL && !ok);
+                OK(exc_is(vm, "java/lang/IndexOutOfBoundsException"));
+                a[0] = iref(2);
+                OK(call_ref(vm, cf, NJ_C_CHOICEGROUP, "getFont",
+                            "(I)L" NJ_C_FONT ";", a, &ok) == NULL && !ok);
+                OK(exc_is(vm, "java/lang/IndexOutOfBoundsException"));
+                a[0] = iref(0);
+                a[1] = sref(custom);
+                OK(nj_call(vm, cf, NJ_C_CHOICEGROUP, "setFont",
+                           "(IL" NJ_C_FONT ";)V", a, NULL) == NJ_OK);
+                a[0] = iref(0);
+                OK(call_ref(vm, cf, NJ_C_CHOICEGROUP, "getFont",
+                            "(I)L" NJ_C_FONT ";", a, &ok) == custom && ok);
+                a[0] = iref(1);
+                OK(call_ref(vm, cf, NJ_C_CHOICEGROUP, "getFont",
+                            "(I)L" NJ_C_FONT ";", a, &ok) == def && ok);
+                a[0] = iref(0);
+                a[1] = sref(NULL);
+                OK(nj_call(vm, cf, NJ_C_CHOICEGROUP, "setFont",
+                           "(IL" NJ_C_FONT ";)V", a, NULL) == NJ_OK);
+                a[0] = iref(0);
+                OK(call_ref(vm, cf, NJ_C_CHOICEGROUP, "getFont",
+                            "(I)L" NJ_C_FONT ";", a, &ok) == def && ok);
+                a[0] = iref(-1);
+                a[1] = sref(custom);
+                OK(nj_call(vm, cf, NJ_C_CHOICEGROUP, "setFont",
+                           "(IL" NJ_C_FONT ";)V", a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/IndexOutOfBoundsException"));
+                a[0] = iref(2);
+                a[1] = sref(custom);
+                OK(nj_call(vm, cf, NJ_C_CHOICEGROUP, "setFont",
+                           "(IL" NJ_C_FONT ";)V", a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/IndexOutOfBoundsException"));
+                for (i = 0; i < 3; i++) {
+                    a[0] = iref(i);
+                    OK(nj_call(vm, cf, NJ_C_CHOICEGROUP, "setFitPolicy", "(I)V",
+                               a, NULL) == NJ_OK);
+                    OK(call_int(vm, cf, NJ_C_CHOICEGROUP, "getFitPolicy", "()I",
+                                NULL, &ok) == i && ok);
+                }
+                a[0] = iref(-1);
+                OK(nj_call(vm, cf, NJ_C_CHOICEGROUP, "setFitPolicy", "(I)V",
+                           a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+                a[0] = iref(3);
+                OK(nj_call(vm, cf, NJ_C_CHOICEGROUP, "setFitPolicy", "(I)V",
+                           a, NULL) != NJ_OK);
+                OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+            }
+            /* Constructor array/type validation. */
+            {
+                nj_ref ss = nj_object_array_new(vm, "java/lang/String", 2u);
+                nj_ref ii = nj_object_array_new(vm, NJ_C_IMAGE, 1u);
+                nj_ref cc;
+                nj_array_set_ref(ss, 0u, str(vm, "s0"));
+                nj_array_set_ref(ss, 1u, str(vm, "s1"));
+                (void)construct(vm, NJ_C_CHOICEGROUP,
+                    "(Ljava/lang/String;I[Ljava/lang/String;[L" NJ_C_IMAGE ";)V",
+                    (nj_value[]){ sref(str(vm, "Bad")), iref(1),
+                                  sref(ss), sref(ii) });
+                OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+                (void)construct(vm, NJ_C_CHOICEGROUP,
+                    "(Ljava/lang/String;I[Ljava/lang/String;[L" NJ_C_IMAGE ";)V",
+                    (nj_value[]){ sref(str(vm, "Bad")), iref(1),
+                                  sref(NULL), sref(NULL) });
+                OK(exc_is(vm, "java/lang/NullPointerException"));
+                cc = construct(vm, NJ_C_CHOICEGROUP,
+                    "(Ljava/lang/String;I[Ljava/lang/String;[L" NJ_C_IMAGE ";)V",
+                    (nj_value[]){ sref(str(vm, "Popup")), iref(4),
+                                  sref(ss), sref(NULL) });
+                OK(cc != NULL);
+                if (cc) {
+                    OK(call_int(vm, cc, NJ_C_CHOICEGROUP, "size", "()I",
+                                NULL, &ok) == 2 && ok);
+                    OK(call_int(vm, cc, NJ_C_CHOICEGROUP, "getSelectedIndex",
+                                "()I", NULL, &ok) == 0 && ok);
+                    a[0] = iref(0);
+                    OK(call_int(vm, cc, NJ_C_CHOICEGROUP, "isSelected", "(I)Z",
+                                a, &ok) == 1 && ok);
+                    a[0] = iref(1);
+                    OK(call_int(vm, cc, NJ_C_CHOICEGROUP, "isSelected", "(I)Z",
+                                a, &ok) == 0 && ok);
+                }
+                nj_array_set_ref(ss, 1u, NULL);
+                (void)construct(vm, NJ_C_CHOICEGROUP,
+                    "(Ljava/lang/String;I[Ljava/lang/String;[L" NJ_C_IMAGE ";)V",
+                    (nj_value[]){ sref(str(vm, "Bad")), iref(1),
+                                  sref(ss), sref(NULL) });
+                OK(exc_is(vm, "java/lang/NullPointerException"));
+            }
+        }
+
         tf = construct(vm, NJ_C_TEXTFIELD, "(Ljava/lang/String;Ljava/lang/String;II)V",
                        (nj_value[]){ sref(str(vm, "Name")), sref(str(vm, "abc")),
                                      iref(8), iref(0) });

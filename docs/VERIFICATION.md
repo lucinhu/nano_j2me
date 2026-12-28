@@ -29,6 +29,29 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 ChoiceGroup selection, flags and per-element fonts
+
+- **VERIFIED** `test_lcdui` runs **13,092 assertions in each of three
+  create/run/destroy rounds, 0 failures**. The new ChoiceGroup block
+  exercises MULTIPLE independent flags and `getSelectedIndex() == -1`,
+  single-choice exclusive selection and ignored `false` updates, invalid
+  indexes, null/short/oversized flags arrays, insert/delete/deleteAll
+  selection and cursor movement, constructor validation, per-element fonts
+  with null reset/default fallback, and fit-policy 0..2 validation.
+- Implementation: `ChoiceGroup` now stores per-element fonts in `cgFonts`
+  and selection flags in `cgSelected`; append and insert share one path,
+  selection/font arrays move with the element arrays, and selection
+  runtime/UI state is kept consistent across insertion, deletion and
+  deletion of all elements. `setFont`/`getFont` allow null and reject
+  indexes outside 0..size-1; `setFitPolicy` accepts only the three
+  documented policies.
+- Full build succeeds. `ctest --test-dir build` reports **235/238**; the
+  three failures are the pre-existing unprovisioned
+  `check_reference_frame*` tests. The ASan build of `test_lcdui` passes
+  (13,092 assertions, 0 failures), and the 119.jar headless 5-frame smoke
+  run completes (Doom.Doom, 1,156 host blocks released).
+- Details: [ChoiceGroup selection and fonts](notes/2026-12-29-choicegroup-api.md).
+
 ## 2026-12-29 List selection, flags and per-element fonts
 
 - **VERIFIED** `test_lcdui` runs **12,765 assertions in each of three
