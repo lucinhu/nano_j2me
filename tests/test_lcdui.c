@@ -4583,6 +4583,53 @@ static void test_item_command_listener(nj_vm *vm)
     }
 }
 
+/* StringItem.setFont(null) resets to the implementation default and
+ * getFont() always returns an actual Font, never null. */
+static void test_stringitem_font(nj_vm *vm)
+{
+    nj_ref si;
+    nj_ref def;
+    nj_ref custom;
+    nj_ref got;
+    nj_value a[1];
+    int ok = 0;
+
+    si = construct(vm, NJ_C_STRINGITEM,
+                   "(Ljava/lang/String;Ljava/lang/String;)V",
+                   (nj_value[]){ sref(str(vm, "label")),
+                                 sref(str(vm, "text")) });
+    OK(si != NULL);
+    if (!si) {
+        return;
+    }
+    def = call_static_ref(vm, NJ_C_FONT, "getDefaultFont",
+                          "()L" NJ_C_FONT ";", NULL, &ok);
+    OK(def != NULL && ok);
+    got = call_ref(vm, si, NJ_C_STRINGITEM, "getFont",
+                   "()L" NJ_C_FONT ";", NULL, &ok);
+    OK_MSG(got != NULL && ok && got == def,
+           "StringItem.getFont() before setFont returns default");
+
+    custom = call_static_ref(vm, NJ_C_FONT, "getFont",
+                             "(III)L" NJ_C_FONT ";",
+                             (nj_value[]){ iref(32), iref(1), iref(16) }, &ok);
+    OK(custom != NULL && custom != def && ok);
+    a[0] = sref(custom);
+    OK(nj_call(vm, si, NJ_C_STRINGITEM, "setFont",
+               "(L" NJ_C_FONT ";)V", a, NULL) == NJ_OK);
+    got = call_ref(vm, si, NJ_C_STRINGITEM, "getFont",
+                   "()L" NJ_C_FONT ";", NULL, &ok);
+    OK_MSG(got == custom && ok, "StringItem.getFont() returns setFont value");
+
+    a[0] = sref(NULL);
+    OK(nj_call(vm, si, NJ_C_STRINGITEM, "setFont",
+               "(L" NJ_C_FONT ";)V", a, NULL) == NJ_OK);
+    got = call_ref(vm, si, NJ_C_STRINGITEM, "getFont",
+                   "()L" NJ_C_FONT ";", NULL, &ok);
+    OK_MSG(got == def && ok,
+           "StringItem.setFont(null) resets to default");
+}
+
 static void test_alert_timeout(nj_vm *vm, nj_port *port)
 {
     static const nj_builtin_method methods[] = {
@@ -5082,6 +5129,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_callserially_once_per_frame(vm);
     test_paint_idle_saturation(vm);
     test_customitem(vm);
+    test_stringitem_font(vm);
     /* Last: it swaps the port clock for a fake one, and the restore leaves the
      * modular clock one wrap ahead - harmless for everything above, so keep
      * this the final test of the round. */

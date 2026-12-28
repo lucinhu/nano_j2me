@@ -641,7 +641,20 @@ NJFN(si_init_mode)
 
 NJFN(si_getFont)
 {
-    ret->r = rget(vm, NJ_THIS(args), NJ_C_STRINGITEM, "siFont", D_FONT);
+    nj_ref self = NJ_THIS(args);
+    nj_ref f = rget(vm, self, NJ_C_STRINGITEM, "siFont", D_FONT);
+
+    if (!f) {
+        f = rgets(vm, NJ_C_FONT, "sDefault", D_FONT);
+        if (!f) {
+            f = font_intern(vm, 0, 0, 0);
+            if (!f) {
+                return vm->exception ? NJ_ERR : nj_throw_oom(vm);
+            }
+            rputs(vm, NJ_C_FONT, "sDefault", D_FONT, f);
+        }
+    }
+    ret->r = f;
     return NJ_OK;
 }
 
@@ -649,9 +662,6 @@ NJFN(si_setFont)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref f = NJ_ARG_REF(args, 0);
-    if (!f) {
-        return nj_throw(vm, "java/lang/NullPointerException", "font is null");
-    }
     rput(vm, self, NJ_C_STRINGITEM, "siFont", D_FONT, f);
     return NJ_OK;
 }

@@ -29,6 +29,23 @@ repeated unless the code changed the path the verification used.
 (frames, logs and stitched screenshots are bulk); the row names the
 directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 StringItem preferred-font fallback
+
+- **VERIFIED** `test_lcdui` runs **13,116 assertions in each of three
+  create/run/destroy rounds, 0 failures**. The new StringItem block proves
+  that `getFont()` reports the implementation default before any font is
+  set, returns the application font after `setFont(custom)`, and returns
+  the default again after `setFont(null)`.
+- Implementation: `setFont(null)` no longer throws `NullPointerException`;
+  `getFont()` falls back to `Font.getDefaultFont()` (shared `sDefault`
+  cache) instead of exposing a null field.
+- Full build succeeds. `ctest --test-dir build` reports **235/238**; the
+  three failures are the pre-existing unprovisioned
+  `check_reference_frame*` tests. The ASan build of `test_lcdui` passes
+  (13,116 assertions, 0 failures), and the 119.jar headless 5-frame smoke
+  run completes (Doom.Doom, 1,156 host blocks released).
+- Details: [StringItem preferred font](notes/2026-12-29-stringitem-font.md).
+
 ## 2026-12-29 ChoiceGroup selection, flags and per-element fonts
 
 - **VERIFIED** `test_lcdui` runs **13,092 assertions in each of three
