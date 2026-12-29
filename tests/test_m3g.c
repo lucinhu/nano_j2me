@@ -5971,6 +5971,32 @@ int main(void)
     }
 
     {
+        static const float square[16] = {
+             90, 100, 110, 120, 202, 228, 254, 280,
+            314, 356, 398, 440, 426, 484, 542, 600
+        };
+        nj_ref t = make(vm, CLS("Transform"));
+        nj_ref m = nj_array_new(vm, "F", 16);
+        nj_value a[1];
+
+        check(t && m, "allocate a transform for self-multiplication");
+        if (t && m) {
+            for (int j = 0; j < 16; ++j) {
+                ((float *)m->u.bytes)[j] = (float)(j + 1);
+            }
+            a[0].r = m;
+            call(vm, t, CLS("Transform"), "set", "([F)V", a, NULL);
+            a[0].r = t;
+            call(vm, t, CLS("Transform"), "postMultiply",
+                 "(L" CLS("Transform") ";)V", a, NULL);
+            a[0].r = m;
+            call(vm, t, CLS("Transform"), "get", "([F)V", a, NULL);
+            check(memcmp(m->u.bytes, square, sizeof(square)) == 0,
+                  "postMultiply(this) reads both operands before overwriting them");
+        }
+    }
+
+    {
         nj_ref t = make(vm, CLS("Transform"));
         nj_ref v;
         nj_value a[4], n;   /* the transform natives take three floats */

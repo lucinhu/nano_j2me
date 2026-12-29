@@ -1761,26 +1761,31 @@ static nj_ref mat_new(nj_vm *vm)
 
 static void mat_mul(const float *a, const float *b, float *out)
 {
-    float r[NJ_MF];
-    int i, k;
-
-    /* Accumulate one row at a time. Share each left operand across four
-     * columns without changing the summation order or breaking in-place use. */
-    for (i = 0; i < 4; i++) {
+    /* Either operand can also be the destination, including A *= A.
+     * Snapshot B once. Each row of A is consumed before it is replaced,
+     * so no output scratch or final copy is needed. On RV32 unrolling
+     * the inner loop keeps B in registers across the four rows. */
+    const float right[NJ_MF] = {
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    };
+    for (int i = 0; i < 16; i += 4) {
         float x = 0.0f, y = 0.0f, z = 0.0f, w = 0.0f;
-        for (k = 0; k < 4; k++) {
-            float v = a[i * 4 + k];
-            x += v * b[k * 4];
-            y += v * b[k * 4 + 1];
-            z += v * b[k * 4 + 2];
-            w += v * b[k * 4 + 3];
+#if defined(__riscv) && defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC unroll 4
+#endif
+        for (int k = 0; k < 4; ++k) {
+            float v = a[i + k];
+            x += v * right[k * 4];
+            y += v * right[k * 4 + 1];
+            z += v * right[k * 4 + 2];
+            w += v * right[k * 4 + 3];
         }
-        r[i * 4] = x;
-        r[i * 4 + 1] = y;
-        r[i * 4 + 2] = z;
-        r[i * 4 + 3] = w;
+        out[i] = x;
+        out[i + 1] = y;
+        out[i + 2] = z;
+        out[i + 3] = w;
     }
-    memcpy(out, r, sizeof(r));
 }
 
 static void mat_identity(float *m)
