@@ -458,6 +458,34 @@ static void expect_format_error(const char *bin_name, nj_u4 clip)
     free(bin);
 }
 
+/* Fixed literals cross the 8/9-bit boundary at 144. Six nine-bit
+ * literals leave exactly seven bits for the final end-of-block code. */
+static void test_fixed_boundaries(void)
+{
+    static const nj_u1 input[] = { 0x63, 0xe8, 0x9f, 0x70, 0xfc, 0xe4, 0xfd, 0x2f, 0xff, 0x01 };
+    static const nj_u1 expected[] = { 0x00, 0x8f, 0x90, 0xc7, 0xc9, 0xdf, 0xf4, 0xff };
+    /* Reserved length codes 286/287 and distance codes 30/31. */
+    static const nj_u1 invalid[][3] = {
+        { 0x1b, 0x03 },
+        { 0x1b, 0x07 },
+        { 0x73, 0x04, 0x3e },
+        { 0x73, 0x04, 0x7e },
+    };
+    nj_u1 buf[sizeof(expected)];
+    nj_u4 n = sizeof(buf);
+    unsigned i;
+    CHECK(nj_inflate_raw(input, sizeof(input), buf, &n) == NJ_OK);
+    CHECK(n == sizeof(expected) && memcmp(buf, expected, n) == 0);
+    for (i = 1; i < sizeof(input); ++i) {
+        n = sizeof(buf);
+        CHECK(nj_inflate_raw(input, i, buf, &n) == NJ_ERR_FORMAT);
+    }
+    for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        n = sizeof(buf);
+        CHECK(nj_inflate_raw(invalid[i], sizeof(invalid[i]), buf, &n) == NJ_ERR_FORMAT);
+    }
+}
+
 static void test_inflate(void)
 {
     nj_u4 len = 0;
@@ -1304,6 +1332,7 @@ int main(int argc, char **argv)
     test_checksums();
     section("inflate (raw / zlib / fixed / stored / adversarial)");
     test_inflate();
+    test_fixed_boundaries();
     section("inflate zlib envelope (headers, adler32)");
     test_zlib_envelope();
     section("zip listing and extraction");

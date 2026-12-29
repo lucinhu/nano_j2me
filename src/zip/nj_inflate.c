@@ -23,7 +23,7 @@
  *    buffers: this parser is fed untrusted game JARs.
  *
  * The Huffman decoder is written from scratch and uses the canonical
- * (per-length count + sorted symbol) representation.  Each table also builds
+ * (per-length count + sorted symbol) representation.  Each dynamic table builds
  * a 256-entry (512-byte) lookup table for codes of at most eight bits; longer
  * codes and incomplete-table corners fall back to the bit-by-bit walk, so no
  * allocation and no 32 KB table is needed.
@@ -217,6 +217,27 @@ static void bits_align(nj_bits *b)
 /* Canonical Huffman decoder                                           */
 /* ------------------------------------------------------------------ */
 
+/* Reverse the low byte of a little-endian bit window into code order.
+ * Shared by the fixed decoder and the dynamic short-code table builder. */
+static const nj_u1 s_reverse8[256] = {
+      0, 128,  64, 192,  32, 160,  96, 224,  16, 144,  80, 208,  48, 176, 112, 240,
+      8, 136,  72, 200,  40, 168, 104, 232,  24, 152,  88, 216,  56, 184, 120, 248,
+      4, 132,  68, 196,  36, 164, 100, 228,  20, 148,  84, 212,  52, 180, 116, 244,
+     12, 140,  76, 204,  44, 172, 108, 236,  28, 156,  92, 220,  60, 188, 124, 252,
+      2, 130,  66, 194,  34, 162,  98, 226,  18, 146,  82, 210,  50, 178, 114, 242,
+     10, 138,  74, 202,  42, 170, 106, 234,  26, 154,  90, 218,  58, 186, 122, 250,
+      6, 134,  70, 198,  38, 166, 102, 230,  22, 150,  86, 214,  54, 182, 118, 246,
+     14, 142,  78, 206,  46, 174, 110, 238,  30, 158,  94, 222,  62, 190, 126, 254,
+      1, 129,  65, 193,  33, 161,  97, 225,  17, 145,  81, 209,  49, 177, 113, 241,
+      9, 137,  73, 201,  41, 169, 105, 233,  25, 153,  89, 217,  57, 185, 121, 249,
+      5, 133,  69, 197,  37, 165, 101, 229,  21, 149,  85, 213,  53, 181, 117, 245,
+     13, 141,  77, 205,  45, 173, 109, 237,  29, 157,  93, 221,  61, 189, 125, 253,
+      3, 131,  67, 195,  35, 163,  99, 227,  19, 147,  83, 211,  51, 179, 115, 243,
+     11, 139,  75, 203,  43, 171, 107, 235,  27, 155,  91, 219,  59, 187, 123, 251,
+      7, 135,  71, 199,  39, 167, 103, 231,  23, 151,  87, 215,  55, 183, 119, 247,
+     15, 143,  79, 207,  47, 175, 111, 239,  31, 159,  95, 223,  63, 191, 127, 255,
+};
+
 /*
  * A code is described by the number of codes of each bit length plus the
  * symbols ordered by (length, symbol) -- the canonical ordering of RFC 1951
@@ -237,10 +258,8 @@ typedef struct {
  * the lengths are over-subscribed or out of range.  An alphabet whose lengths
  * are all zero is "complete" but decodes nothing; decode() fails cleanly on it.
  *
- * Incompleteness is not automatically an error: the fixed distance code of
- * RFC 1951 3.2.6 (30 codes of 5 bits) is deliberately incomplete, and so is
- * the degenerate single-symbol distance code that encoders emit for blocks
- * without matches.  Each caller applies its own policy.
+ * A dynamic block with no matches can have a single one-bit distance
+ * code. The caller checks this separately from over-subscription.
  */
 static int huff_build(nj_huff *h, const nj_u1 *lens, int n)
 {
@@ -287,32 +306,19 @@ static int huff_build(nj_huff *h, const nj_u1 *lens, int n)
         }
     }
 
-    /* Build the direct lookup table from the canonical first codes.  DEFLATE
-     * reads code bits LSB-first, so index bits are the reverse of the
-     * canonical (MSB-first) code value. */
+    /* Only short codes enter the direct table. count[0] is the
+     * number of absent symbols, not a prefix of the first code. */
     code = 0;
     index = 0;
-    for (len = 1; len <= NJ_HUFF_MAXBITS; len++) {
-        code = (code + (int)h->count[len - 1]) << 1;
-        if (len <= NJ_FAST_BITS) {
-            int j;
-            for (j = 0; j < (int)h->count[len]; j++) {
-                unsigned value = (unsigned)(code + j);
-                unsigned rev = 0u;
-                unsigned k;
-                int bit;
-                unsigned step = 1u << len;
-                for (bit = 0; bit < len; bit++) {
-                    rev = (rev << 1) | (value & 1u);
-                    value >>= 1;
-                }
-                for (k = rev; k < NJ_FAST_SIZE; k += step) {
-                    h->fast[k] = (nj_u2)(((unsigned)len << 9) |
-                                         (unsigned)h->sym[index + j]);
-                }
-            }
+    for (len = 1; len <= NJ_FAST_BITS; len++) {
+        unsigned step = 1u << len;
+        int j;
+        for (j = 0; j < (int)h->count[len]; j++) {
+            unsigned k = s_reverse8[code++] >> (8 - len);
+            nj_u2 entry = (nj_u2)(((unsigned)len << 9) | h->sym[index++]);
+            for (; k < NJ_FAST_SIZE; k += step) h->fast[k] = entry;
         }
-        index += (int)h->count[len];
+        code <<= 1;
     }
     return left;
 }
@@ -479,11 +485,43 @@ static int block_stored(nj_dec *d)
     return 0;
 }
 
+/* RFC 1951 section 3.2.6. Fixed blocks are common in small PNGs and
+ * JAR entries. Decode the four code ranges directly, without rebuilding a
+ * pair of identical tables for each resource. The final end-of-block code
+ * may have only seven bits left, so look ahead without padding the input. */
+static int fixed_literal(nj_bits *b)
+{
+    unsigned code;
+    int sym, n;
+    while (b->cnt < 9 && b->pos < b->len) {
+        b->buf |= (nj_u4)b->src[b->pos++] << b->cnt;
+        b->cnt += 8;
+    }
+    code = s_reverse8[b->buf & 255u];
+    if (code < 48u) {
+        n = 7;
+        sym = 256 + (int)(code >> 1);
+    } else if (code < 192u) {
+        n = 8;
+        sym = (int)code - 48;
+    } else if (code < 200u) {
+        n = 8;
+        sym = 280 + (int)code - 192;
+    } else {
+        n = 9;
+        sym = 144 + 2 * ((int)code - 200) + (int)((b->buf >> 8) & 1u);
+    }
+    if (b->cnt < n) return -1;
+    b->buf >>= n;
+    b->cnt -= n;
+    return sym;
+}
+
 /* Decode a Huffman-coded block (fixed or dynamic tables). */
 static int block_codes(nj_dec *d, const nj_huff *lit, const nj_huff *dist)
 {
     for (;;) {
-        int sym = huff_decode(&d->b, lit);
+        int sym = lit ? huff_decode(&d->b, lit) : fixed_literal(&d->b);
         if (sym < 0) {
             return -1;
         }
@@ -506,7 +544,7 @@ static int block_codes(nj_dec *d, const nj_huff *lit, const nj_huff *dist)
             if (d->b.err) {
                 return -1;
             }
-            dsym = huff_decode(&d->b, dist);
+            dsym = dist ? huff_decode(&d->b, dist) : (s_reverse8[bits_get(&d->b, 5)] >> 3);
             if (dsym < 0 || dsym >= NJ_DIST_MAX) {
                 return -1;              /* bad or missing distance code */
             }
@@ -519,34 +557,6 @@ static int block_codes(nj_dec *d, const nj_huff *lit, const nj_huff *dist)
             }
         }
     }
-}
-
-/* Fixed (pre-agreed) Huffman tables of RFC 1951 3.2.6.  The literal/length
- * code is complete; the distance code intentionally is not (30 of the 32
- * five-bit patterns are used), so its build result is ignored on purpose. */
-static void tables_fixed(nj_huff *lit, nj_huff *dist)
-{
-    nj_u1 lens[NJ_LITLEN_MAX];
-    int i;
-
-    for (i = 0; i < 144; i++) {
-        lens[i] = 8;
-    }
-    for (; i < 256; i++) {
-        lens[i] = 9;
-    }
-    for (; i < 280; i++) {
-        lens[i] = 7;
-    }
-    for (; i < 288; i++) {
-        lens[i] = 8;
-    }
-    (void)huff_build(lit, lens, NJ_LITLEN_MAX);
-
-    for (i = 0; i < NJ_DIST_MAX; i++) {
-        lens[i] = 5;
-    }
-    (void)huff_build(dist, lens, NJ_DIST_MAX);
 }
 
 /* Read the dynamic block header and build both tables. */
@@ -668,12 +678,10 @@ static nj_status inflate_core(const nj_u1 *src, nj_u4 src_len,
                 return NJ_ERR_FORMAT;
             }
         } else if (type == 1 || type == 2) {
-            if (type == 1) {
-                tables_fixed(&lit, &dist);
-            } else if (tables_dynamic(&d.b, &lit, &dist) != 0) {
+            if (type == 2 && tables_dynamic(&d.b, &lit, &dist) != 0) {
                 return NJ_ERR_FORMAT;
             }
-            if (block_codes(&d, &lit, &dist) != 0) {
+            if (block_codes(&d, type == 2 ? &lit : NULL, type == 2 ? &dist : NULL) != 0) {
                 return NJ_ERR_FORMAT;
             }
         } else {
