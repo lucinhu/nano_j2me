@@ -41,7 +41,13 @@ static void sw_color_line(float v, float dx, float ia, int last, nj_s4 *c, nj_s4
 }
 
 /* Return -1 before writing anything if the exact sampler is needed. */
-static int sw_span_fast_texture(const m3g_span *p, int repeat)
+/* Only the untinted repeat shader targets RGB565 unconditionally.
+ * Specialize its inner loop without checking the destination format
+ * or advancing unused Gouraud accumulators for every sample. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+static inline int sw_fast_texture_impl(const m3g_span *p, int repeat)
 {
     const m3g_sw *sw = p->sw;
     int last = p->xr - p->xl, w = sw->tex_w, h = sw->tex_h;
@@ -60,6 +66,8 @@ static int sw_span_fast_texture(const m3g_span *p, int repeat)
         if (p->alpha_ramp) sw_color_line(p->ra, p->dxa, p->ia, last, &a, &da);
     }
 
+    int format = repeat ? NJ_PIXFMT_RGB565 : p->format;
+    int stride = repeat ? 2 : p->bpp;
     m3g_z zi = p->zi;
     nj_u1 *dst = p->drow;
     for (int left = 0; left <= last; left += 8) {
@@ -72,7 +80,7 @@ static int sw_span_fast_texture(const m3g_span *p, int repeat)
         nj_s4 du = n ? (next.u - u) / n : 0;
         nj_s4 dv = n ? (next.v - v) / n : 0;
         int stop = n == 8 ? left + 8 : last + 1;
-        for (int i = left; i < stop; ++i, dst += p->bpp, u += du, v += dv,
+        for (int i = left; i < stop; ++i, dst += stride, u += du, v += dv,
              r += dr, g += dg, b += db, a += da) {
             nj_s4 key = p->depth_constant ? p->constant_key : m3g_z_next(&zi, i);
             if (key <= 0 || (p->dtest && key < p->z[p->o + i])) continue;
@@ -91,11 +99,22 @@ static int sw_span_fast_texture(const m3g_span *p, int repeat)
             }
             if (p->dwrite) p->z[p->o + i] = key;
             if ((c >> 24) != 255u)
-                c = sw_blend_alpha_argb(c, m3g_pixel_read(dst, p->format));
-            m3g_pixel_write(dst, p->format, c);
+                c = sw_blend_alpha_argb(c, m3g_pixel_read(dst, format));
+            m3g_pixel_write(dst, format, c);
             drawn = 1;
         }
         start = next;
     }
     return drawn;
+}
+
+static int sw_fast_repeat565(const m3g_span *p)
+{
+    return sw_fast_texture_impl(p, 1);
+}
+
+static int sw_span_fast_texture(const m3g_span *p, int repeat)
+{
+    if (repeat) return sw_fast_repeat565(p);
+    return sw_fast_texture_impl(p, 0);
 }
