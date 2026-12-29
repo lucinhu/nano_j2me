@@ -484,9 +484,18 @@ static NJ_NOINLINE nj_status interp_op_anewarray(nj_vm *vm, nj_method *m,
     return NJ_OK;
 }
 
+/* A constant pool belongs to its declaring class. Only remember exact
+ * matches against registered classes, never objects or temporary CP slots.
+ * The sites expire when this interpreter activation returns. */
+typedef struct {
+    const nj_class *owner, *exact;
+    nj_u2 index;
+} interp_type_site;
+
 static NJ_NOINLINE nj_status interp_op_typecheck(nj_vm *vm, nj_method *m,
                                                  nj_u2 idx, nj_ref o,
-                                                 int is_cast, nj_s4 *res_out)
+                                                 int is_cast, nj_s4 *res_out,
+                                                 interp_type_site *site)
 {
     const char *cn;
     nj_class *c;
@@ -496,11 +505,23 @@ static NJ_NOINLINE nj_status interp_op_typecheck(nj_vm *vm, nj_method *m,
                                : "instanceof operand is not an object reference");
         return NJ_ERR;
     }
+    if (site->exact && site->owner == m->owner && site->index == idx &&
+        o->cls == site->exact) {
+        if (!is_cast) *res_out = 1;
+        return NJ_OK;
+    }
     cn = nj_cp_class_name(m->owner, idx);
     c = cn ? nj_class_resolve(vm, cn) : NULL;
     if (!c) {
         (void)nj_throw(vm, "java/lang/NoClassDefFoundError", cn);
         return NJ_ERR;
+    }
+    if (o->cls == c) {
+        /* A hook can supply an unregistered class on a miss. */
+        if (!vm->class_hook || nj_class_find(vm, cn) == c)
+            *site = (interp_type_site){m->owner, c, idx};
+        if (!is_cast) *res_out = 1;
+        return NJ_OK;
     }
     if (is_cast) {
         if (!nj_class_is_assignable(o->cls, c)) {
@@ -1703,6 +1724,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
     const char *throw_cls = NULL, *throw_msg = NULL;
     nj_value *stack_limit;   /* cached fr->stack_limit; refreshed by RELOAD() */
     nj_u4 insns_ = 0u;       /* bytecodes dispatched by this activation */
+    interp_type_site type_sites[4] = {{0}};
 #if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
     interp_int_field int_fields[8] = {{0}};
     interp_leaf leaves[LEAF_COUNT] = {{0}};
@@ -3590,7 +3612,7 @@ L_loop_edge:
             nj_u2 idx = U2();
             nj_ref o = sp[-1].r;
             if (o) {
-                if (interp_op_typecheck(vm, m, idx, o, 1, NULL) != NJ_OK) {
+                if (interp_op_typecheck(vm, m, idx, o, 1, NULL, &type_sites[idx & 3u]) != NJ_OK) {
                     SAVE();
                     goto do_unwind;
                 }
@@ -3600,7 +3622,7 @@ L_loop_edge:
             nj_u2 idx = U2();
             nj_ref o = (--sp)->r;
             nj_s4 res = 0;
-            if (o && interp_op_typecheck(vm, m, idx, o, 0, &res) != NJ_OK) {
+            if (o && interp_op_typecheck(vm, m, idx, o, 0, &res, &type_sites[idx & 3u]) != NJ_OK) {
                 SAVE();
                 goto do_unwind;
             }

@@ -40,6 +40,35 @@ static void guards(nj_vm *vm, nj_method m, nj_value *args, const char *wrong_des
     m.owner->state = NJ_CLASS_READY;
 }
 
+static void check_type_site(nj_vm *vm)
+{
+    static const nj_u1 bytes[] = {0, 0, 2, 0, 4};
+    nj_u4 cp[] = {0, (1u << 4) | NJ_CP_CLASS, 0, (3u << 4) | NJ_CP_CLASS, 0};
+    const char *names[] = {NULL, NULL, "[I", NULL, "java/lang/Object"};
+    const char *others[] = {NULL, NULL, "[B", NULL, "[I"};
+    nj_class owner = {.cp_info=cp, .cp_count=5, .cp_utf8=names,
+                      .data=bytes, .data_len=sizeof(bytes)};
+    nj_class other = owner;
+    nj_method m = {.owner=&owner};
+    nj_ref ints = nj_int_array_new(vm, 2), buf = nj_byte_array_new(vm, 2);
+    interp_type_site site = {0};
+    nj_s4 result = -1;
+    CHECK(ints && buf);
+    other.cp_utf8 = others;
+    CHECK(interp_op_typecheck(vm, &m, 1, ints, 1, NULL, &site) == NJ_OK);
+    CHECK(site.exact == ints->cls && site.owner == &owner);
+    CHECK(interp_op_typecheck(vm, &m, 1, ints, 0, &result, &site) == NJ_OK && result == 1);
+    CHECK(interp_op_typecheck(vm, &m, 1, buf, 0, &result, &site) == NJ_OK && !result);
+    CHECK(interp_op_typecheck(vm, &m, 1, buf, 1, NULL, &site) == NJ_ERR);
+    nj_clear_exception(vm);
+    m.owner = &other;
+    CHECK(interp_op_typecheck(vm, &m, 1, ints, 0, &result, &site) == NJ_OK && !result);
+    CHECK(interp_op_typecheck(vm, &m, 1, buf, 0, &result, &site) == NJ_OK && result == 1);
+    CHECK(interp_op_typecheck(vm, &m, 3, buf, 0, &result, &site) == NJ_OK && !result);
+    m.owner = &owner;
+    CHECK(interp_op_typecheck(vm, &m, 3, ints, 0, &result, &site) == NJ_OK && result == 1);
+}
+
 int main(void)
 {
     static const nj_u1 fixed[] = {0x1a,0x85,0x1b,0x85,0x69,0x10,16,0x7b,0x88,0xac};
@@ -71,6 +100,7 @@ int main(void)
     CHECK(nj_port_headless(&port) == NJ_OK);
     vm = nj_vm_create(&port, 1024u * 1024u);
     CHECK(vm && vm->cp_cache_size);
+    check_type_site(vm);
     guards(vm, mul, a, "(J)I");
     guards(vm, from, a, "(F)F");
     guards(vm, to, a, "(I)I");
