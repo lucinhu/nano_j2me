@@ -900,56 +900,21 @@ static int jr_hd_magnified(const m3g_sw *sw, const float xy[6], const float st[6
     return 1;
 }
 
-static void jr_emit(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
-                    const jr_vtx *v2)
+/* The HD and per-triangle paths have a large working set. Keep it
+ * off the software batch path, including during early culling. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void jr_emit_single(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
+                           const jr_vtx *v2, m3g_command *cmd)
 {
-    m3g_command local;
-    m3g_batch *batch = r->batch;
-    m3g_command *cmd = batch ? &batch->commands[batch->count] : &local;
     float *xy = cmd->xy, *st = cmd->st, *inv = cmd->inv;
     double *depth = cmd->depth;
     nj_u4 *rgb = cmd->rgb, *rgb2 = cmd->rgb2;
-
-    xy[0] = v0->xy[0]; xy[1] = v0->xy[1];
-    xy[2] = v1->xy[0]; xy[3] = v1->xy[1];
-    xy[4] = v2->xy[0]; xy[5] = v2->xy[1];
-    if (batch) {
-        /* Cull before the software-double viewport transform. The
-         * accelerator collector and the HD pass have their own rules. */
-        float area = (xy[2]-xy[0])*(xy[5]-xy[1]) - (xy[4]-xy[0])*(xy[3]-xy[1]);
-        int back = (!r->sw.winding || r->sw.winding == M3G_SW_CCW) ? area > 0 : area < 0;
-        if (!isfinite(area) || area == 0.0f ||
-            ((!r->sw.cull || r->sw.cull == M3G_SW_BACK) && back) ||
-            (r->sw.cull == M3G_SW_FRONT && !back)) return;
-        float left = (float)r->sw.vx - 1.0f, top = (float)r->sw.vy - 1.0f;
-        float right = (float)(r->sw.vx + r->sw.vw), bottom = (float)(r->sw.vy + r->sw.vh);
-        if ((xy[0] <= left && xy[2] <= left && xy[4] <= left) ||
-            (xy[0] >= right && xy[2] >= right && xy[4] >= right) ||
-            (xy[1] <= top && xy[3] <= top && xy[5] <= top) ||
-            (xy[1] >= bottom && xy[3] >= bottom && xy[5] >= bottom)) return;
-    }
-    st[0] = v0->st[0]; st[1] = v0->st[1];
-    st[2] = v1->st[0]; st[3] = v1->st[1];
-    st[4] = v2->st[0]; st[5] = v2->st[1];
-    inv[0] = v0->inv; inv[1] = v1->inv; inv[2] = v2->inv;
-    if (r->sw.depth_near == 0.0f && r->sw.depth_far == 1.0f) {
-        depth[0] = m3g_z_unit(v0->ndc_z);
-        depth[1] = m3g_z_unit(v1->ndc_z);
-        depth[2] = m3g_z_unit(v2->ndc_z);
-    } else {
-        double near = r->sw.depth_near;
-        double span = (double)r->sw.depth_far - near;
-        depth[0] = near + m3g_z_unit(v0->ndc_z) * span;
-        depth[1] = near + m3g_z_unit(v1->ndc_z) * span;
-        depth[2] = near + m3g_z_unit(v2->ndc_z) * span;
-    }
-    rgb[0] = v0->rgb; rgb[1] = v1->rgb; rgb[2] = v2->rgb;
-    rgb2[0] = v0->rgb2; rgb2[1] = v1->rgb2; rgb2[2] = v2->rgb2;
-    if (batch) {
-        if (++batch->count == M3G_BATCH_SIZE)
-            r->drawn += sw_batch_flush(r->vm, batch);
-        return;
-    }
+#if !NJ_ENABLE_FSR2
+    (void)v1;
+    (void)v2;
+#endif
     if (r->sw.surf) {
         /* How many texels does one pixel cover?  The triangle's screen area
            and its area in texture space answer that, and the answer picks the
@@ -1029,24 +994,110 @@ static void jr_emit(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
     }
 }
 
-/* The projection's depth half-spaces, in camera coordinates. Using the
- * actual z and w rows also handles parallel and caller-supplied projections. */
-/* Clip before rasterisation: jr_project divides clip coordinates by w. Clipping a
- * convex polygon against one plane adds at most one vertex, so a triangle
- * needs at most four vertices after near and five after far. Both workspaces
- * are bounded stack arrays; jr_blend interpolates attributes and reprojects
- * every new camera-space intersection. */
+static void jr_emit(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
+                    const jr_vtx *v2)
+{
+    m3g_command local;
+    m3g_batch *batch = r->batch;
+    m3g_command *cmd = batch ? &batch->commands[batch->count] : &local;
+    float *xy = cmd->xy, *st = cmd->st, *inv = cmd->inv;
+    double *depth = cmd->depth;
+    nj_u4 *rgb = cmd->rgb, *rgb2 = cmd->rgb2;
+
+    xy[0] = v0->xy[0]; xy[1] = v0->xy[1];
+    xy[2] = v1->xy[0]; xy[3] = v1->xy[1];
+    xy[4] = v2->xy[0]; xy[5] = v2->xy[1];
+    if (batch) {
+        /* Cull before the software-double viewport transform. The
+         * accelerator collector and the HD pass have their own rules. */
+        float area = (xy[2]-xy[0])*(xy[5]-xy[1]) - (xy[4]-xy[0])*(xy[3]-xy[1]);
+        int back = (!r->sw.winding || r->sw.winding == M3G_SW_CCW) ? area > 0 : area < 0;
+        if (!isfinite(area) || area == 0.0f ||
+            ((!r->sw.cull || r->sw.cull == M3G_SW_BACK) && back) ||
+            (r->sw.cull == M3G_SW_FRONT && !back)) return;
+        float left = (float)r->sw.vx - 1.0f, top = (float)r->sw.vy - 1.0f;
+        float right = (float)(r->sw.vx + r->sw.vw), bottom = (float)(r->sw.vy + r->sw.vh);
+        if ((xy[0] <= left && xy[2] <= left && xy[4] <= left) ||
+            (xy[0] >= right && xy[2] >= right && xy[4] >= right) ||
+            (xy[1] <= top && xy[3] <= top && xy[5] <= top) ||
+            (xy[1] >= bottom && xy[3] >= bottom && xy[5] >= bottom)) return;
+    }
+    st[0] = v0->st[0]; st[1] = v0->st[1];
+    st[2] = v1->st[0]; st[3] = v1->st[1];
+    st[4] = v2->st[0]; st[5] = v2->st[1];
+    inv[0] = v0->inv; inv[1] = v1->inv; inv[2] = v2->inv;
+    if (r->sw.depth_near == 0.0f && r->sw.depth_far == 1.0f) {
+        depth[0] = m3g_z_unit(v0->ndc_z);
+        depth[1] = m3g_z_unit(v1->ndc_z);
+        depth[2] = m3g_z_unit(v2->ndc_z);
+    } else {
+        double near = r->sw.depth_near;
+        double span = (double)r->sw.depth_far - near;
+        depth[0] = near + m3g_z_unit(v0->ndc_z) * span;
+        depth[1] = near + m3g_z_unit(v1->ndc_z) * span;
+        depth[2] = near + m3g_z_unit(v2->ndc_z) * span;
+    }
+    rgb[0] = v0->rgb; rgb[1] = v1->rgb; rgb[2] = v2->rgb;
+    rgb2[0] = v0->rgb2; rgb2[1] = v1->rgb2; rgb2[2] = v2->rgb2;
+    if (batch) {
+        if (++batch->count == M3G_BATCH_SIZE)
+            r->drawn += sw_batch_flush(r->vm, batch);
+        return;
+    }
+    jr_emit_single(r, v0, v1, v2, cmd);
+}
+
+/* Clip in camera space and keep original vertices by reference.
+ * The first plane crosses at most two edges, leaving at most four
+ * vertices. Allow four further crossings if a malformed projection
+ * or rounding classifies alternating corners on opposite sides. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void jr_clip_triangle(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
+                             const jr_vtx *v2)
+{
+    const jr_vtx *poly[2][6];
+    jr_vtx cuts[6];
+    int n = 3, used = 0;
+    poly[0][0] = v0; poly[0][1] = v1; poly[0][2] = v2;
+    for (int plane = 0; plane < 2; ++plane) {
+        const jr_vtx *const *src = poly[plane];
+        const jr_vtx **dst = poly[1 - plane];
+        int count = 0;
+        for (int k = 0; k < n; ++k) {
+            const jr_vtx *a = src[k], *b = src[k + 1 == n ? 0 : k + 1];
+            float d0 = a->clip[plane], d1 = b->clip[plane];
+            int in0 = d0 >= 0.0f, in1 = d1 >= 0.0f;
+            if (in0) dst[count++] = a;
+            if (in0 != in1) {
+                float t = d0 / (d0 - d1);
+                if (t < 0.0f) t = 0.0f;
+                if (t > 1.0f) t = 1.0f;
+                jr_blend(r, a, b, t, &cuts[used]);
+                dst[count++] = &cuts[used++];
+            }
+        }
+        n = count;
+        if (n < 3) return;
+    }
+    for (int k = 2; k < n; ++k)
+        jr_emit(r, poly[0][0], poly[0][k - 1], poly[0][k]);
+}
+
 static void jr_triangle_v(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
                           const jr_vtx *v2)
 {
-    jr_vtx poly[2][5], flat[3];
-    int n = 3, plane, k;
+    jr_vtx flat[3];
+    int k;
 
     /* FLAT uses the original third vertex, even if clipping replaces it.
-     * Keep the existing RGB shading unchanged; this fixes alpha only. */
-    if (r->flat_alpha && (((v0->rgb ^ v2->rgb) | (v1->rgb ^ v2->rgb) |
-                          (v0->rgb2 ^ v2->rgb) | (v1->rgb2 ^ v2->rgb) |
-                          (v2->rgb2 ^ v2->rgb)) >> 24)) {
+     * Without a colour array, jr_fetch takes the same alpha from the
+     * default colour or material for every vertex on both sides. */
+    if (r->flat_alpha && r->col &&
+        (((v0->rgb ^ v2->rgb) | (v1->rgb ^ v2->rgb) |
+          (v0->rgb2 ^ v2->rgb) | (v1->rgb2 ^ v2->rgb) |
+          (v2->rgb2 ^ v2->rgb)) >> 24)) {
         nj_u4 a = v2->rgb & 0xFF000000u;
 
         flat[0] = *v0; flat[1] = *v1; flat[2] = *v2;
@@ -1075,37 +1126,7 @@ static void jr_triangle_v(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
     if (v0->clip[0] < 0.0f && v1->clip[0] < 0.0f && v2->clip[0] < 0.0f)
         return;
 #endif
-    poly[0][0] = *v0; poly[0][1] = *v1; poly[0][2] = *v2;
-    for (plane = 0; plane < 2; plane++) {
-        const jr_vtx *src = poly[plane];
-        jr_vtx *dst = poly[1 - plane];
-        int count = 0;
-
-        for (k = 0; k < n; k++) {
-            int j = (k + 1) % n;
-            float d0 = src[k].clip[plane];
-            float d1 = src[j].clip[plane];
-            int in0 = d0 >= 0.0f, in1 = d1 >= 0.0f;
-
-            if (in0) {
-                dst[count++] = src[k];
-            }
-            if (in0 != in1) {
-                float t = d0 / (d0 - d1);
-
-                if (t < 0.0f) { t = 0.0f; }
-                if (t > 1.0f) { t = 1.0f; }
-                jr_blend(r, &src[k], &src[j], t, &dst[count++]);
-            }
-        }
-        n = count;
-        if (n < 3) {
-            return;
-        }
-    }
-    for (k = 2; k < n; k++) {
-        jr_emit(r, &poly[0][0], &poly[0][k - 1], &poly[0][k]);
-    }
+    jr_clip_triangle(r, v0, v1, v2);
 }
 
 /* Post-transform reuse across strips and indexed triangle lists. The
