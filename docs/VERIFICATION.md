@@ -29,6 +29,25 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 List select command semantics
+
+- **VERIFIED** `test_lcdui` runs **14,421 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_list_select_command` covers the
+  default `List.SELECT_COMMAND`, no invocation on an empty IMPLICIT List,
+  custom select command addition and dispatch, `null` disabling,
+  restoration with `SELECT_COMMAND`, `removeCommand()` clearing the select
+  action, and the non-IMPLICIT no-op.
+- Implementation: `setSelectCommand()` accepts `null`, ignores non-IMPLICIT
+  Lists, and adds non-default commands through `addCommand()`. A new
+  `List.removeCommand()` override clears the select action when its command
+  is removed. Selection dispatch now uses the configured command and only
+  fires for a non-empty IMPLICIT List with a selection and listener.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (14,421 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [List select command](notes/2026-12-29-list-select-command.md).
+
 ## 2026-12-29 TextField/TextBox API semantics
 
 - **VERIFIED** `test_lcdui` runs **14,343 assertions per round, 0 failures**

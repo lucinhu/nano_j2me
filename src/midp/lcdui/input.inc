@@ -220,10 +220,20 @@ static int form_customitem_key(nj_vm *vm, nj_ref form, const char *method,
 static int screen_activate(nj_vm *vm, nj_ref d)
 {
     if (isa(vm, d, NJ_C_LIST)) {
-        /* For an IMPLICIT List the select action is the List's own command. */
-        nj_ref sel = rgets(vm, NJ_C_LIST, "SELECT_COMMAND", D_CMD);
+        /*
+         * Only an IMPLICIT List has a select action.  With no elements the
+         * selection does not exist, so the command must not be invoked.
+         */
+        nj_ref sel;
         nj_ref listener = rget(vm, d, NJ_C_DISPLAYABLE, F_D_LISTENER, D_CL);
-        if (sel && listener) {
+        if (fget(vm, d, NJ_C_LIST, "lsType", D_INT) != NJ_CHOICE_IMPLICIT ||
+            fget(vm, d, NJ_C_FORM, "fmCount", D_INT) <= 0 ||
+            fget(vm, d, NJ_C_LIST, "lsIndex", D_INT) < 0 ||
+            !listener) {
+            return 0;
+        }
+        sel = rget(vm, d, NJ_C_LIST, "lsSelect", D_CMD);
+        if (sel) {
             return command_dispatch(vm, d, sel);
         }
         return 0;

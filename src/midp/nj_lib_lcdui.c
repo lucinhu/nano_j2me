@@ -1119,6 +1119,7 @@ static const nj_builtin_method list_methods[] = {
     M("getFitPolicy", "()I", 0),
     M("setFont", "(IL" NJ_C_FONT ";)V", 0),
     M("getFont", "(I)L" NJ_C_FONT ";", 0),
+    M("removeCommand", "(L" NJ_C_COMMAND ";)V", 0),
     M("setSelectCommand", "(L" NJ_C_COMMAND ";)V", 0),
     M("getSelectCommand", "()L" NJ_C_COMMAND ";", 0)
 };
@@ -1749,6 +1750,7 @@ const nj_native_entry nj_lib_lcdui_table[] = {
     { NJ_C_LIST, "isSelected", "(I)Z", list_isSelected },
     { NJ_C_LIST, "setSelectedFlags", "([Z)V", list_setSelectedFlags },
     { NJ_C_LIST, "set", "(ILjava/lang/String;L" NJ_C_IMAGE ";)V", list_set },
+    { NJ_C_LIST, "removeCommand", "(L" NJ_C_COMMAND ";)V", list_removeCommand },
     { NJ_C_LIST, "setSelectCommand", "(L" NJ_C_COMMAND ";)V", list_setSelectCommand },
     { NJ_C_LIST, "getSelectedFlags", "([Z)I", list_getSelectedFlags },
     { NJ_C_LIST, "setFitPolicy", "(I)V", list_setFitPolicy },

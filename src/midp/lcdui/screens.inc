@@ -1088,28 +1088,49 @@ NJFN(list_set)
     return NJ_OK;
 }
 
-/* setSelectCommand(Command): only an IMPLICIT List has a select action. */
+/*
+ * setSelectCommand(Command): only an IMPLICIT List has a select action.
+ * Passing null disables the select action; any other command besides the
+ * predefined SELECT_COMMAND is added to the List like addCommand() first.
+ */
 NJFN(list_setSelectCommand)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref c = NJ_ARG_REF(args, 0);
+    nj_ref selected;
 
-    if (!c) {
-        return nj_throw(vm, "java/lang/NullPointerException", "command is null");
-    }
     if (fget(vm, self, NJ_C_LIST, "lsType", D_INT) != NJ_CHOICE_IMPLICIT) {
-        return nj_throw(vm, "java/lang/IllegalStateException",
-                        "only an IMPLICIT List has a select command");
+        return NJ_OK;
+    }
+    selected = rgets(vm, NJ_C_LIST, "SELECT_COMMAND", D_CMD);
+    if (c && c != selected && !cmd_has(vm, self, c)) {
+        nj_status st = d_addCommand(vm, th, args, ret);
+        if (st != NJ_OK) {
+            return st;
+        }
     }
     /*
-     * The type is NOT checked.  JSR 118 says the select command should be of
-     * type ITEM, but a real phone accepted 贪吃蛇经典版_4515's Command of type
-     * OK here, and refusing it killed the MIDlet in its constructor - three
-     * frames and a dead run, which is a certain failure, against a soft key
-     * that shows a slightly odd label, which is cosmetic.  When those are the
-     * two outcomes, take the cosmetic one.
+     * The command type is not checked.  JSR 118 says the select command
+     * should be of type ITEM, but several devices treat other types as a soft
+     * key to the same action instead of rejecting them.
      */
     rput(vm, self, NJ_C_LIST, "lsSelect", D_CMD, c);
+    return NJ_OK;
+}
+
+NJFN(list_removeCommand)
+{
+    nj_ref self = NJ_THIS(args);
+    nj_ref c = NJ_ARG_REF(args, 0);
+    nj_status st;
+
+    st = d_removeCommand(vm, th, args, ret);
+    if (st != NJ_OK) {
+        return st;
+    }
+    if (c && rget(vm, self, NJ_C_LIST, "lsSelect", D_CMD) == c) {
+        rput(vm, self, NJ_C_LIST, "lsSelect", D_CMD, NULL);
+    }
     return NJ_OK;
 }
 

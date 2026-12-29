@@ -6027,6 +6027,142 @@ static void test_display_api(nj_vm *vm)
     OK(call_int(vm, display, NJ_C_DISPLAY, "vibrate", "(I)Z", a, &ok) == 0 && ok);
 }
 
+static int ls_listener_calls;
+static nj_ref ls_listener_command;
+static nj_ref ls_listener_screen;
+
+static nj_status ls_capture_command(nj_vm *vm, nj_thread *th, nj_value *args,
+                                    nj_value *ret)
+{
+    (void)th;
+    (void)ret;
+    ls_listener_calls++;
+    ls_listener_command = NJ_ARG_REF(args, 0);
+    ls_listener_screen = NJ_ARG_REF(args, 1);
+    return vm->exception ? NJ_ERR : NJ_OK;
+}
+
+/* List.setSelectCommand() and its removeCommand() side effect. */
+static void test_list_select_command(nj_vm *vm)
+{
+    static const nj_builtin_method methods[] = {
+        { "commandAction",
+          "(L" NJ_C_COMMAND ";L" NJ_C_DISPLAYABLE ";)V", NJ_ACC_PUBLIC }
+    };
+    static const nj_builtin_class fixture = {
+        "test/ListSelectListener", "java/lang/Object", NJ_ACC_PUBLIC,
+        NULL, 0u, methods, 1u
+    };
+    nj_class *cls = nj_class_create_builtin(vm, &fixture);
+    nj_ref listener;
+    nj_ref list;
+    nj_ref other;
+    nj_ref command;
+    nj_ref select;
+    nj_ref default_select;
+    nj_value a[1];
+    int ok = 0;
+
+    OK(cls != NULL);
+    if (!cls) {
+        return;
+    }
+    cls->methods[0].native = ls_capture_command;
+    listener = nj_object_new(vm, "test/ListSelectListener");
+    list = construct(vm, NJ_C_LIST, "(Ljava/lang/String;I)V",
+                     (nj_value[]){ sref(str(vm, "Menu")), iref(3) });
+    other = construct(vm, NJ_C_LIST, "(Ljava/lang/String;I)V",
+                      (nj_value[]){ sref(str(vm, "Exclusive")), iref(1) });
+    command = construct(vm, NJ_C_COMMAND, "(Ljava/lang/String;II)V",
+                        (nj_value[]){ sref(str(vm, "Open")), iref(4),
+                                      iref(1) });
+    OK(listener != NULL && list != NULL && other != NULL && command != NULL);
+    if (!listener || !list || !other || !command) {
+        return;
+    }
+    a[0] = sref(listener);
+    OK(nj_call(vm, list, NJ_C_DISPLAYABLE, "setCommandListener",
+               "(L" NJ_C_COMMANDLISTENER ";)V", a, NULL) == NJ_OK);
+    default_select = call_ref(vm, list, NJ_C_LIST, "getSelectCommand",
+                              "()L" NJ_C_COMMAND ";", NULL, &ok);
+    OK(default_select != NULL && ok);
+
+    /* An IMPLICIT List always has a selection action and an empty List must
+     * not invoke it. */
+    a[0] = sref(command);
+    OK(nj_call(vm, list, NJ_C_LIST, "setSelectCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    select = call_ref(vm, list, NJ_C_LIST, "getSelectCommand",
+                      "()L" NJ_C_COMMAND ";", NULL, &ok);
+    OK(select == command && ok);
+    OK(nj_midp_set_current(vm, list) == NJ_OK);
+    ls_listener_calls = 0;
+    (void)nj_midp_key(vm, NJ_KEY_FIRE, 1);
+    OK_MSG(ls_listener_calls == 0, "empty IMPLICIT List invoked select");
+
+    /* Once it has elements, custom select commands are delivered and
+     * setSelectCommand() adds them to the List's commands. */
+    a[0] = sref(str(vm, "one"));
+    OK(call_int(vm, list, NJ_C_LIST, "append", "(Ljava/lang/String;)I",
+                a, &ok) == 0 && ok);
+    a[0] = sref(str(vm, "two"));
+    OK(call_int(vm, list, NJ_C_LIST, "append", "(Ljava/lang/String;)I",
+                a, &ok) == 1 && ok);
+    ls_listener_calls = 0;
+    ls_listener_command = NULL;
+    ls_listener_screen = NULL;
+    OK(nj_midp_key(vm, NJ_KEY_FIRE, 1) == 1);
+    OK(ls_listener_calls == 1 && ls_listener_command == command &&
+       ls_listener_screen == list);
+
+    /* null disables the select action. */
+    a[0] = sref(NULL);
+    OK(nj_call(vm, list, NJ_C_LIST, "setSelectCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    select = call_ref(vm, list, NJ_C_LIST, "getSelectCommand",
+                      "()L" NJ_C_COMMAND ";", NULL, &ok);
+    OK(select == NULL && ok);
+    ls_listener_calls = 0;
+    (void)nj_midp_key(vm, NJ_KEY_FIRE, 1);
+    OK_MSG(ls_listener_calls == 0, "List invoked select after disabling it");
+
+    /* SELECT_COMMAND restores the default action without being added as an
+     * ordinary command. */
+    a[0] = sref(default_select);
+    OK(nj_call(vm, list, NJ_C_LIST, "setSelectCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    select = call_ref(vm, list, NJ_C_LIST, "getSelectCommand",
+                      "()L" NJ_C_COMMAND ";", NULL, &ok);
+    OK(select == default_select && ok);
+    ls_listener_calls = 0;
+    ls_listener_command = NULL;
+    OK(nj_midp_key(vm, NJ_KEY_FIRE, 1) == 1);
+    OK(ls_listener_calls == 1 && ls_listener_command == default_select);
+
+    /* Removing the select command clears the select action. */
+    a[0] = sref(command);
+    OK(nj_call(vm, list, NJ_C_LIST, "setSelectCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    a[0] = sref(command);
+    OK(nj_call(vm, list, NJ_C_LIST, "removeCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    select = call_ref(vm, list, NJ_C_LIST, "getSelectCommand",
+                      "()L" NJ_C_COMMAND ";", NULL, &ok);
+    OK(select == NULL && ok);
+    ls_listener_calls = 0;
+    (void)nj_midp_key(vm, NJ_KEY_FIRE, 1);
+    OK_MSG(ls_listener_calls == 0, "removed select command still ran");
+
+    /* A non-IMPLICIT List has no select action and setSelectCommand() is a
+     * no-op (not an exception and no command addition). */
+    a[0] = sref(command);
+    OK(nj_call(vm, other, NJ_C_LIST, "setSelectCommand",
+               "(L" NJ_C_COMMAND ";)V", a, NULL) == NJ_OK);
+    select = call_ref(vm, other, NJ_C_LIST, "getSelectCommand",
+                      "()L" NJ_C_COMMAND ";", NULL, &ok);
+    OK(select == NULL && ok);
+}
+
 static void test_alert_timeout(nj_vm *vm, nj_port *port)
 {
     static const nj_builtin_method methods[] = {
@@ -6708,6 +6844,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_imageitem_snapshot(vm);
     test_alert_image_snapshot(vm);
     test_display_api(vm);
+    test_list_select_command(vm);
     /* Last: it swaps the port clock for a fake one, and the restore leaves the
      * modular clock one wrap ahead - harmless for everything above, so keep
      * this the final test of the round. */
