@@ -88,7 +88,8 @@ typedef struct {
     float latt[NJ_M3G_LIGHTS][3];
     float lspot_angle[NJ_M3G_LIGHTS];
     float lspot_exp[NJ_M3G_LIGHTS];
-    int lit;
+    enum { JR_LIGHT_NONE, JR_LIGHT_VERTEX, JR_LIGHT_CONSTANT } lit;
+    nj_u4 lit_colour;             /* material alpha and constant lit RGB */
     int twosided;                 /* PolygonMode asked for two-sided lighting */
     int material, flat_alpha;     /* alpha source and pre-clip provoking vertex */
     nj_u4 emi, amb, spc;          /* the material's other colours */
@@ -202,14 +203,14 @@ static int jr_vertex(m3g_jr *r, nj_u4 v, float xy[2], float *inv, float st[2],
     int have_normal = 0;
     float nx = 0.0f, ny = 0.0f, nz = 0.0f;
 
-    if (r->posed_nrm && r->posed_n > 0 &&
+    if (r->lit == JR_LIGHT_VERTEX && r->posed_nrm && r->posed_n > 0 &&
         (nj_s4)((nj_u4)r->pfirst + v) < r->posed_n) {
         const float *pn = r->posed_nrm +
             ((nj_size)r->pfirst + (nj_size)v) * 3u;
 
         nx = pn[0]; ny = pn[1]; nz = pn[2];
         have_normal = 1;
-    } else if (r->lit && r->nrm && v < (nj_u4)r->ncount &&
+    } else if (r->lit == JR_LIGHT_VERTEX && r->nrm && v < (nj_u4)r->ncount &&
                r->ncomp >= 3) {
         const nj_s2 *q = r->nrm +
             ((nj_size)r->nfirst + (nj_size)v) * (nj_size)r->ncomp;
@@ -498,6 +499,27 @@ static void jr_lit(m3g_jr *r, const float pe[3], const float ne[3],
     out[2] = acc[2] < 0.0f ? 0.0f : (acc[2] > 255.0f ? 255.0f : acc[2]);
 }
 
+/* With only ambient lights and no vertex colour tracking, both faces
+ * have the same colour for the entire draw. Keep the original lighting
+ * order and rounding, including emission and the material's alpha. */
+static void jr_prepare_lighting(m3g_jr *r)
+{
+    nj_s4 i;
+    float zero[3] = {0.0f, 0.0f, 0.0f}, col[3];
+
+    r->lit = JR_LIGHT_VERTEX;
+    if (r->vcolor) return;
+    for (i = 0; i < r->nlights; i++) {
+        if (r->lmode[i] && r->lmode[i] != 128u) return;
+    }
+    jr_lit(r, zero, zero, 0u, col);
+    r->lit_colour = (r->dif & 0xFF000000u) |
+                    ((nj_u4)(col[0] + 0.5f) << 16) |
+                    ((nj_u4)(col[1] + 0.5f) << 8) |
+                    (nj_u4)(col[2] + 0.5f);
+    r->lit = JR_LIGHT_CONSTANT;
+}
+
 /*
  * One vertex, ready to rasterise: its screen position, its texture
  * coordinates, its camera-space position and normal (what the lighting and
@@ -548,9 +570,14 @@ static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
         return 0;
     }
     jr_clip_distances(r->proj, o);
+    if (r->lit == JR_LIGHT_CONSTANT) {
+        o->rgb = r->lit_colour;
+        o->rgb2 = r->twosided ? o->rgb : o->rgb & 0xFF000000u;
+        return 1;
+    }
     vc = jr_vertex_colour(r, v);
     alpha = (r->material && !r->vcolor ? r->dif : vc) & 0xFF000000u;
-    if (r->lit) {
+    if (r->lit == JR_LIGHT_VERTEX) {
         jr_lit(r, o->pe, o->ne, vc, col);
         /*
          * Two-sided lighting: a back-facing polygon is lit by the same lights
@@ -1594,7 +1621,8 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
      * normals or lights this renderer keeps the surface's unlit colours.
      * World rendering collects Light nodes separately from addLight calls.
      */
-    r.lit = (mat != 0 && r.nrm != NULL && r.ncomp >= 3 && r.nlights > 0);
+    if (mat && r.nrm && r.ncomp >= 3 && r.nlights > 0)
+        jr_prepare_lighting(&r);
     r.fog = 0;
     if (app) {
         nj_ref fog = m3g_ref(vm, app, NJ_HF_M3G_APPEAR_FOG);

@@ -4493,6 +4493,66 @@ static void test_two_sided_lighting(nj_vm *vm)
           "two-sided lighting shades the back face white");
     check(on_lit > off_lit + 15000,
           "enabling two-sided lighting is what changed the pixels");
+
+    /* Keep the back face and switch to two ambient lights. Red and green
+     * combine with blue emission under a half-transparent diffuse alpha.
+     * Colour tracking and a directional light each require per-vertex work. */
+    {
+        nj_ref second = make(vm, CLS("Light"));
+        nj_ref cm = make(vm, CLS("CompositingMode"));
+        int pass;
+
+        check(second && cm, "ambient light and alpha compositing allocate");
+        if (!second || !cm) return;
+        a[0].i = 128; /* AMBIENT */
+        call(vm, light, CLS("Light"), "setMode", "(I)V", a, NULL);
+        call(vm, second, CLS("Light"), "setMode", "(I)V", a, NULL);
+        a[0].i = 0xFF0000;
+        call(vm, light, CLS("Light"), "setColor", "(I)V", a, NULL);
+        a[0].i = 0x00FF00;
+        call(vm, second, CLS("Light"), "setColor", "(I)V", a, NULL);
+        a[0].r = second; a[1].r = 0;
+        call(vm, c.g3d, CLS("Graphics3D"), "addLight",
+             "(L" CLS("Light") ";L" CLS("Transform") ";)I", a, &r);
+        a[0].i = 1024; a[1].i = 0xFFFFFF;
+        call(vm, mat, CLS("Material"), "setColor", "(II)V", a, NULL);
+        a[0].i = 2048; a[1].i = (nj_s4)0x80FFFFFFu;
+        call(vm, mat, CLS("Material"), "setColor", "(II)V", a, NULL);
+        a[0].i = 4096; a[1].i = 0x0000FF;
+        call(vm, mat, CLS("Material"), "setColor", "(II)V", a, NULL);
+        a[0].i = (nj_s4)0xFF0000FFu;
+        call(vm, vb, CLS("VertexBuffer"), "setDefaultColor", "(I)V", a, NULL);
+        a[0].i = 64; /* ALPHA */
+        call(vm, cm, CLS("CompositingMode"), "setBlending", "(I)V", a, NULL);
+        a[0].r = cm;
+        call(vm, app, CLS("Appearance"), "setCompositingMode",
+             "(L" CLS("CompositingMode") ";)V", a, NULL);
+        for (pass = 0; pass < 3; pass++) {
+            nj_u4 pixel;
+
+            a[0].i = pass == 1;
+            call(vm, mat, CLS("Material"), "setVertexColorTrackingEnable",
+                 "(Z)V", a, NULL);
+            if (pass == 2) {
+                a[0].i = 129; /* +Z directional light misses this back face */
+                call(vm, second, CLS("Light"), "setMode", "(I)V", a, NULL);
+            }
+            a[0].r = c.bg;
+            call(vm, c.g3d, CLS("Graphics3D"), "clear",
+                 "(L" CLS("Background") ";)V", a, NULL);
+            a[0].r = vb; a[1].r = ib; a[2].r = app; a[3].r = 0; a[4].i = 0;
+            call(vm, c.g3d, CLS("Graphics3D"), "render",
+                 "(L" CLS("VertexBuffer") ";L" CLS("IndexBuffer") ";L"
+                 CLS("Appearance") ";L" CLS("Transform") ";I)V", a, NULL);
+            pixel = i2d_canvas_pixel(&c, 40, 220);
+            if (pass == 0)
+                check(pixel == 0x808080u, "ambient lights preserve diffuse alpha on the back face");
+            if (pass == 1)
+                check(pixel == 0x0000FFu, "tracked vertex colour leaves only blue emission");
+            if (pass == 2)
+                check(pixel == 0x800080u, "mixed lighting tests the back face normal");
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ */
