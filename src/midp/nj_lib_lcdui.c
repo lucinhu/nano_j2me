@@ -1229,9 +1229,9 @@ static const nj_builtin_field display_fields[] = {
     FLD("dpImeConstraints", D_INT, 0),
     FLD("dpImeMax", D_INT, 0),
     FLD("sDisplay",   D_DISPLAYS, NJ_ACC_STATIC),
-    FLD("LIST_ELEMENT",  D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
-    FLD("TEXT_ELEMENT",  D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
-    FLD("IMAGE_ELEMENT", D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("LIST_ELEMENT",       D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("CHOICE_GROUP_ELEMENT", D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
+    FLD("ALERT",              D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
     /* The six parts of the screen getColor() can be asked about. */
     FLD("COLOR_BACKGROUND",             D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
     FLD("COLOR_FOREGROUND",             D_INT, NJ_ACC_STATIC | NJ_ACC_FINAL),
@@ -1259,7 +1259,7 @@ static const nj_builtin_method display_methods[] = {
     M("numAlphaLevels", "()I", NJ_ACC_STATIC),
     M("numAlphaLevels", "()I", 0),
     M("flashBacklight", "(I)Z", NJ_ACC_STATIC),
-    M("flashBacklight", "(I)V", 0),
+    M("flashBacklight", "(I)Z", 0),
     M("vibrate",     "(I)Z", NJ_ACC_STATIC),
     M("vibrate",     "(I)Z", 0),
     M("getBestImageWidth",  "(I)I", 0),
@@ -1809,7 +1809,6 @@ const nj_native_entry nj_lib_lcdui_table[] = {
     { NJ_C_DISPLAY, "numColors", "()I", disp_numColors },
     { NJ_C_DISPLAY, "numAlphaLevels", "()I", disp_numAlphaLevels },
     { NJ_C_DISPLAY, "flashBacklight", "(I)Z", disp_flashBacklight },
-    { NJ_C_DISPLAY, "flashBacklight", "(I)V", disp_flashBacklight },
     { NJ_C_DISPLAY, "isColor", "()Z", disp_isColor },
     { NJ_C_DISPLAY, "numColors", "()I", disp_numColors },
     { NJ_C_DISPLAY, "numAlphaLevels", "()I", disp_numAlphaLevels },
@@ -2102,9 +2101,9 @@ nj_status nj_lcdui_late_init(nj_vm *vm)
     lcdui_const_int(vm, NJ_C_DATEFIELD, "DATE_TIME", 3);
 
     /* ---- Display ---- */
-    lcdui_const_int(vm, NJ_C_DISPLAY, "LIST_ELEMENT",  0);
-    lcdui_const_int(vm, NJ_C_DISPLAY, "TEXT_ELEMENT",  1);
-    lcdui_const_int(vm, NJ_C_DISPLAY, "IMAGE_ELEMENT", 2);
+    lcdui_const_int(vm, NJ_C_DISPLAY, "LIST_ELEMENT",       1);
+    lcdui_const_int(vm, NJ_C_DISPLAY, "CHOICE_GROUP_ELEMENT", 2);
+    lcdui_const_int(vm, NJ_C_DISPLAY, "ALERT",              3);
     lcdui_const_int(vm, NJ_C_DISPLAY, "COLOR_BACKGROUND",             0);
     lcdui_const_int(vm, NJ_C_DISPLAY, "COLOR_FOREGROUND",             1);
     lcdui_const_int(vm, NJ_C_DISPLAY, "COLOR_HIGHLIGHTED_BACKGROUND", 2);

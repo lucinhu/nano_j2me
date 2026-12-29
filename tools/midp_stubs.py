@@ -262,7 +262,7 @@ CLASSES = {
             "public void callSerially(Runnable)",
             "public boolean isColor()",
             "public int numColors()", "public int numAlphaLevels()",
-            "public void flashBacklight(int)",
+            "public boolean flashBacklight(int)",
             "public boolean vibrate(int)",
             "public int getBestImageWidth(int)", "public int getBestImageHeight(int)",
         ],

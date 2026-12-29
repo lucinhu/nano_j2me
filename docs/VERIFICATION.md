@@ -26,8 +26,28 @@ repeated unless the code changed the path the verification used.
 * **SUPERSEDED** rows stay, with a pointer to the newer row. Verification that
   quietly disappears is how a stale claim gets re-checked a month later.
 * Evidence under `.local-tools/debug-runs/` is deliberately not committed
-(frames, logs and stitched screenshots are bulk); the row names the
-directory, and the commit carries the text that quotes it.
+  (frames, logs and stitched screenshots are bulk); the row names the
+  directory, and the commit carries the text that quotes it.
+
+## 2026-12-29 Display API validation and method signature
+
+- **VERIFIED** `test_lcdui` runs **13,881 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_constants` covers the official
+  `LIST_ELEMENT=1`, `CHOICE_GROUP_ELEMENT=2`, `ALERT=3` values;
+  `test_display_api` covers invalid image-query types, `setCurrentItem`
+  null/unowned/Alert-owned failures and Form switching, the minimum alpha
+  level of 2, negative backlight/vibration durations, and the boolean
+  backlight/vibration results.
+- Implementation: corrected the Display constant table and initialization,
+  validated `getBestImageWidth/Height` image types, made `setCurrentItem`
+  reject unowned and Alert-owned Items, made `numAlphaLevels` return at
+  least 2, changed the instance `flashBacklight` and stub declaration from
+  `(I)V` to `(I)Z`, and added negative-duration validation.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,881 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Display API validation](notes/2026-12-29-display-api-validation.md).
 
 ## 2026-12-29 Alert image snapshots and null title/type
 

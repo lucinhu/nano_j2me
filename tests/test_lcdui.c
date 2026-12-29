@@ -1677,7 +1677,9 @@ static void test_constants(nj_vm *vm)
         { "javax/microedition/lcdui/Item",     "LAYOUT_EXPAND", 2048 },
         { "javax/microedition/lcdui/Item",     "LAYOUT_VSHRINK", 4096 },
         { "javax/microedition/lcdui/Item",     "LAYOUT_VEXPAND", 8192 },
-        { "javax/microedition/lcdui/Display",  "LIST_ELEMENT", 0 }
+        { "javax/microedition/lcdui/Display",  "LIST_ELEMENT",       1 },
+        { "javax/microedition/lcdui/Display",  "CHOICE_GROUP_ELEMENT", 2 },
+        { "javax/microedition/lcdui/Display",  "ALERT",              3 }
     };
     unsigned i;
 
@@ -5295,6 +5297,117 @@ static void test_alert_image_snapshot(nj_vm *vm)
     OK(got == NULL && ok);
 }
 
+static void test_display_api(nj_vm *vm)
+{
+    nj_ref display = nj_midp_display(vm);
+    nj_ref form, gauge, gauge2, alert;
+    nj_value a[2];
+    int ok = 0;
+    int i;
+
+    OK(display != NULL);
+    if (!display) {
+        return;
+    }
+
+    /* Image type constants are the MIDP 2.0 values, and only 1..3 are valid. */
+    for (i = 1; i <= 3; i++) {
+        a[0] = iref(i);
+        OK(call_int(vm, display, NJ_C_DISPLAY, "getBestImageWidth",
+                    "(I)I", a, &ok) >= 0 && ok);
+        a[0] = iref(i);
+        OK(call_int(vm, display, NJ_C_DISPLAY, "getBestImageHeight",
+                    "(I)I", a, &ok) >= 0 && ok);
+    }
+    {
+        static const nj_s4 bad[] = {0, 4, -1, 99};
+        for (i = 0; i < (int)(sizeof bad / sizeof bad[0]); i++) {
+            a[0] = iref(bad[i]);
+            (void)call_int(vm, display, NJ_C_DISPLAY, "getBestImageWidth",
+                           "(I)I", a, &ok);
+            OK(!ok && exc_is(vm, "java/lang/IllegalArgumentException"));
+            a[0] = iref(bad[i]);
+            (void)call_int(vm, display, NJ_C_DISPLAY, "getBestImageHeight",
+                           "(I)I", a, &ok);
+            OK(!ok && exc_is(vm, "java/lang/IllegalArgumentException"));
+        }
+    }
+
+    /* setCurrentItem: null -> NPE, unowned/Alert-owned -> ISE,
+       Form-owned -> switches to that Form. */
+    gauge = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+                      (nj_value[]){ sref(NULL), iref(0), iref(10), iref(0) });
+    OK(gauge != NULL);
+    if (!gauge) {
+        return;
+    }
+    a[0] = sref(gauge);
+    OK(nj_call(vm, display, NJ_C_DISPLAY, "setCurrentItem",
+               "(L" NJ_C_ITEM ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/IllegalStateException"));
+
+    form = construct(vm, NJ_C_FORM, "(Ljava/lang/String;)V",
+                     (nj_value[]){ sref(str(vm, "Display item form")) });
+    OK(form != NULL);
+    if (form) {
+        a[0] = sref(str(vm, "before item"));
+        OK(call_int(vm, form, NJ_C_FORM, "append",
+                    "(Ljava/lang/String;)I", a, &ok) == 0 && ok);
+        a[0] = sref(gauge);
+        OK(call_int(vm, form, NJ_C_FORM, "append", "(L" NJ_C_ITEM ";)I",
+                    a, &ok) == 1 && ok);
+        a[0] = sref(gauge);
+        OK(nj_call(vm, display, NJ_C_DISPLAY, "setCurrentItem",
+                   "(L" NJ_C_ITEM ";)V", a, NULL) == NJ_OK);
+        OK(nj_midp_current(vm) == form);
+        {
+            nj_field *fi = nj_field_lookup(vm, NJ_C_FORM, "fmIndex", "I", 0);
+            OK(fi != NULL && nj_field_read_int(vm, form, fi) == 1);
+        }
+        (void)nj_midp_set_current(vm, NULL);
+    }
+
+    gauge2 = construct(vm, NJ_C_GAUGE, "(Ljava/lang/String;ZII)V",
+                       (nj_value[]){ sref(NULL), iref(0), iref(10), iref(0) });
+    alert = construct(vm, NJ_C_ALERT, "(Ljava/lang/String;)V",
+                      (nj_value[]){ sref(str(vm, "Display item alert")) });
+    OK(gauge2 != NULL && alert != NULL);
+    if (gauge2 && alert) {
+        a[0] = sref(gauge2);
+        OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+                   "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+        a[0] = sref(gauge2);
+        OK(nj_call(vm, display, NJ_C_DISPLAY, "setCurrentItem",
+                   "(L" NJ_C_ITEM ";)V", a, NULL) == NJ_ERR);
+        OK(exc_is(vm, "java/lang/IllegalStateException"));
+        a[0] = sref(NULL);
+        OK(nj_call(vm, alert, NJ_C_ALERT, "setIndicator",
+                   "(L" NJ_C_GAUGE ";)V", a, NULL) == NJ_OK);
+    }
+    a[0] = sref(NULL);
+    OK(nj_call(vm, display, NJ_C_DISPLAY, "setCurrentItem",
+               "(L" NJ_C_ITEM ";)V", a, NULL) == NJ_ERR);
+    OK(exc_is(vm, "java/lang/NullPointerException"));
+    (void)nj_midp_set_current(vm, NULL);
+
+    /* MIDP requires at least two alpha levels even without alpha blending,
+       and negative backlight/vibration durations are illegal. */
+    OK(call_int(vm, display, NJ_C_DISPLAY, "numAlphaLevels", "()I",
+                NULL, &ok) >= 2 && ok);
+    a[0] = iref(-1);
+    (void)call_int(vm, display, NJ_C_DISPLAY, "flashBacklight", "(I)Z",
+                   a, &ok);
+    OK(!ok && exc_is(vm, "java/lang/IllegalArgumentException"));
+    a[0] = iref(-1);
+    (void)call_int(vm, display, NJ_C_DISPLAY, "vibrate", "(I)Z", a, &ok);
+    OK(!ok && exc_is(vm, "java/lang/IllegalArgumentException"));
+    a[0] = iref(0);
+    OK(call_int(vm, display, NJ_C_DISPLAY, "flashBacklight", "(I)Z",
+                a, &ok) == 0 && ok);
+    a[0] = iref(0);
+    OK(call_int(vm, display, NJ_C_DISPLAY, "vibrate", "(I)Z", a, &ok) == 0 && ok);
+}
+
 static void test_alert_timeout(nj_vm *vm, nj_port *port)
 {
     static const nj_builtin_method methods[] = {
@@ -5974,6 +6087,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_imageitem_spacer(vm);
     test_imageitem_snapshot(vm);
     test_alert_image_snapshot(vm);
+    test_display_api(vm);
     /* Last: it swaps the port clock for a fake one, and the restore leaves the
      * modular clock one wrap ahead - harmless for everything above, so keep
      * this the final test of the round. */

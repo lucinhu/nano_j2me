@@ -457,9 +457,10 @@ NJFN(disp_setCurrent_alert)
 }
 
 /*
- * setCurrentItem(Item): the screen the item belongs to becomes current and the
- * built-in renderer focuses that row.  It is a hint, so an item that is not on
- * any screen is simply ignored.
+ * setCurrentItem(Item): the Form the item belongs to becomes current and the
+ * built-in renderer focuses that row.  An Item that is not owned by a
+ * container, or that is owned by an Alert, is an IllegalStateException per
+ * the MIDP 2.0 contract (it is no longer silently ignored).
  */
 NJFN(disp_setCurrentItem)
 {
@@ -469,12 +470,17 @@ NJFN(disp_setCurrentItem)
     if (!item) {
         return nj_throw(vm, "java/lang/NullPointerException", "item is null");
     }
+    if (fget(vm, item, NJ_C_ITEM, "itAlert", D_BOOL)) {
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is owned by an Alert");
+    }
     owner = rget(vm, item, NJ_C_ITEM, "itOwner", D_FORM);
     if (!owner) {
         owner = rget(vm, item, NJ_C_ITEM, "itOwner", NJ_C_DISPLAYABLE);
     }
     if (!owner) {
-        return NJ_OK;
+        return nj_throw(vm, "java/lang/IllegalStateException",
+                        "item is not owned by a container");
     }
     {
         nj_ref items = rget(vm, owner, NJ_C_FORM, "fmItems", D_ITEMARR);
@@ -524,14 +530,20 @@ NJFN(disp_numColors)
 
 NJFN(disp_numAlphaLevels)
 {
-    ret->i = (vm->midp_flags & NJ_MIDP_SUPPORTS_ALPHA) ? 256 : 1;
+    /* MIDP 2.0 requires at least 2 (full transparency and full opacity). */
+    ret->i = (vm->midp_flags & NJ_MIDP_SUPPORTS_ALPHA) ? 256 : 2;
     return NJ_OK;
 }
 
 NJFN(disp_flashBacklight)
 {
-    NJ_UNUSED(args);
-    return NJ_OK;   /* no backlight on a desktop port */
+    nj_s4 ms = NJ_ARG_INT(args, 0);
+    if (ms < 0) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "negative duration");
+    }
+    ret->i = 0;   /* no backlight hook on the current ports */
+    return NJ_OK;
 }
 
 NJFN(disp_vibrate)
@@ -543,6 +555,9 @@ NJFN(disp_vibrate)
     }
     if (vm->port && vm->port->vibrate) {
         vm->port->vibrate(vm->port->ud, (int)ms);
+        ret->i = 1;
+    } else {
+        ret->i = 0;
     }
     return NJ_OK;
 }
@@ -551,8 +566,11 @@ NJFN(disp_getBestImageWidth)
 {
     nj_s4 lvl = NJ_ARG_INT(args, 0);
     nj_surface *s = nj_midp_screen(vm);
+    if (lvl < 1 || lvl > 3) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid image type");
+    }
     ret->i = s ? s->width : (nj_s4)NJ_SCREEN_WIDTH;
-    NJ_UNUSED(lvl);
     return NJ_OK;
 }
 
@@ -560,8 +578,11 @@ NJFN(disp_getBestImageHeight)
 {
     nj_s4 lvl = NJ_ARG_INT(args, 0);
     nj_surface *s = nj_midp_screen(vm);
+    if (lvl < 1 || lvl > 3) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "invalid image type");
+    }
     ret->i = s ? s->height : (nj_s4)NJ_SCREEN_HEIGHT;
-    NJ_UNUSED(lvl);
     return NJ_OK;
 }
 
