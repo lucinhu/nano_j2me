@@ -5018,6 +5018,8 @@ static inline int m3g_half_enabled(const nj_vm *vm)
            !vm->render_quality.fsr2;
 }
 
+enum { M3G_HALF_SOLID = 1, M3G_HALF_IMAGE };
+
 static int m3g_can_reduce_world(nj_vm *vm, nj_ref bg)
 {
     if (!m3g_half_enabled(vm)) return 0;
@@ -5025,10 +5027,13 @@ static int m3g_can_reduce_world(nj_vm *vm, nj_ref bg)
     if (vm->port->gfx_triangles || vm->port->gfx_raster || vm->m3g_journal)
         return 0;
 #endif
-    /* The in-place pass needs a uniform initial colour and depth. */
-    return !bg || (nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_cclear", "Z")) &&
-                   nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_dclear", "Z")) &&
-                   !nj_rget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_img", "L" NJ_C_IMAGE2D ";")));
+    /* Preserve draws from earlier passes whenever a plane is not cleared.
+     * A cleared image background can be sampled after viewport validation. */
+    if (!bg) return M3G_HALF_SOLID;
+    if (!nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_cclear", "Z")) ||
+        !nj_iget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_dclear", "Z"))) return 0;
+    return nj_rget(vm, bg, m3g_fof(vm, NJ_C_BG, "_nj_img", "L" NJ_C_IMAGE2D ";"))
+               ? M3G_HALF_IMAGE : M3G_HALF_SOLID;
 }
 
 /* Mesh nodes a render draws from a stack array before growing to host memory:
@@ -11823,7 +11828,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                         r.posed_nrm = posed_nrm;
                         r.posed_n = posed_n;
                     }
-                    if (half && !m3g_half_setup(&pass, &r)) {
+                    if (half && !m3g_half_setup(&pass, &r, half == M3G_HALF_IMAGE)) {
                         m3g_half_finish(&pass, vm->port);
                         half = 0;
                     }

@@ -535,6 +535,74 @@ static int stripe_clear(void *ud, const nj_surface *s, int x, int y, int w, int 
         memset((nj_u1 *)s->pixels + y * s->stride + x * s->bpp, y & 1 ? 255 : 0, w * s->bpp);
     return 1;
 }
+/* A repeated 4x4 tile makes every corner of a 2x2 cell distinct. Its
+ * crop maps one texel to one display pixel on the full-size viewport. */
+static void world_image(int format)
+{
+    target t;
+    nj_value a[4];
+    init(&t, format);
+    nj_ref world = make(&t, C("World"));
+    nj_ref mesh = nj_root(t.vm, nj_object_new(t.vm, C("Mesh")));
+    nj_ref image = nj_root(t.vm, nj_object_new(t.vm, C("Image2D")));
+    nj_ref data = nj_root(t.vm, nj_byte_array_new(t.vm, 4 * 4 * 3));
+    CHECK(mesh && image && data);
+    nj_u1 *rgb = nj_array_data(data);
+    for (int i = 0; i < 16; ++i) {
+        rgb[3*i] = (nj_u1)((i % 4) * 64);
+        rgb[3*i + 1] = (nj_u1)((i / 4) * 64);
+        rgb[3*i + 2] = 255;
+    }
+    a[0].i = 99; a[1].i = a[2].i = 4; a[3].r = data;
+    CHECK(nj_call_special(t.vm, image, C("Image2D"), "<init>", "(III[B)V", a, NULL) == NJ_OK);
+    a[0].r = image;
+    call(&t, t.bg, C("Background"), "setImage", "(L" C("Image2D") ";)V", a);
+    a[0].i = a[1].i = 33; /* REPEAT */
+    call(&t, t.bg, C("Background"), "setImageMode", "(II)V", a);
+    a[0].i = a[1].i = 0; a[2].i = W; a[3].i = H;
+    call(&t, t.bg, C("Background"), "setCrop", "(IIII)V", a);
+    a[0].r = t.bg;
+    call(&t, world, C("World"), "setBackground", "(L" C("Background") ";)V", a);
+    geometry(&t, -8, 4);
+    texture(&t, 0xffff0000u, 0xffff0000u);
+    a[0].r = t.vb; a[1].r = t.ib; a[2].r = t.app;
+    CHECK(nj_call_special(t.vm, mesh, C("Mesh"), "<init>",
+                          "(L" C("VertexBuffer") ";L" C("IndexBuffer") ";L" C("Appearance") ";)V",
+                          a, NULL) == NJ_OK);
+    a[0].r = mesh;
+    call(&t, world, C("Group"), "addChild", "(L" C("Node") ";)V", a);
+    viewport(&t, 0, 0, W, H);
+    /* Check native, reduced, depth-preserving and colour-preserving passes.
+     * The latter two must retain the full grid. RGB888 always does. */
+    for (int pass = 0; pass < 4; ++pass) {
+        int reduced = pass == 1 && format != NJ_PIXFMT_RGB888;
+        t.port.m3g_half_resolution = pass != 0;
+        integer(&t, t.bg, C("Background"), "setDepthClearEnable", "(Z)V", pass != 2);
+        integer(&t, t.bg, C("Background"), "setColorClearEnable", "(Z)V", pass != 3);
+        if (pass == 2) depth(&t)[1] = 1234;
+        if (pass == 3) {
+            /* A disabled colour clear must not even sample the new crop. */
+            a[0].i = a[1].i = 1; a[2].i = W; a[3].i = H;
+            call(&t, t.bg, C("Background"), "setCrop", "(IIII)V", a);
+        }
+        a[0].r = world;
+        call(&t, t.g3d, C("Graphics3D"), "render", "(L" C("World") ";)V", a);
+        const nj_s4 *z = depth(&t);
+        CHECK(z[1] == (pass == 2 ? 1234 : 0));
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            int covered = x >= W/4 && x < 3*W/4 && y >= H/4 && y < 3*H/4;
+            unsigned u = (x | reduced) & 3, v = (y | reduced) & 3;
+            nj_u4 expected = 0xff0000ffu | (u << 22) | (v << 14);
+            if (covered) expected = 0xffff0000u;
+            if (format == NJ_PIXFMT_RGB565) expected = replica(pack(expected));
+            CHECK(pixel(&t, x, y) == expected);
+            if (y*W + x != 1) CHECK((z[y*W + x] != 0) == covered);
+        }
+        guards(&t);
+    }
+    destroy(&t);
+}
+
 static void cases(int format)
 {
     target t, r;
@@ -916,6 +984,7 @@ static void cases(int format)
     guards(&r);
     destroy(&t);
     destroy(&r);
+    world_image(format);
     if (format != NJ_PIXFMT_RGB888) gouraud_textures(format);
     printf("PASS native M3G target format=%d: texture, depth, blend modes, alpha test, "
            "translated/empty clip, viewport and padded stride\n",

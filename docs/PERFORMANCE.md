@@ -618,9 +618,11 @@ field. This switch is independent of `NJ_M3G_FAST_DEPTH` and
 both reductions below. LCDUI drawing stays at its normal resolution.
 
 * A software `render(World)` can shade one sample per 2×2 block after a
-  solid colour and depth clear. The viewport must cover the entire RGB565
-  or ARGB8888 target, with even dimensions of at least 64×64. Image
-  backgrounds and hardware raster callbacks disable this pass. The renderer
+  colour and depth clear. The viewport must cover the entire RGB565 or
+  ARGB8888 target, with even dimensions of at least 64×64. For image
+  backgrounds the renderer samples the lower-right pixel of each 2×2 cell
+  after applying the crop and repeat modes. Fine background detail can be
+  lost. Hardware raster callbacks disable this pass. The renderer
   expands colour and depth in place before drawing sprites or returning to
   the caller. Thin geometry may disappear and diagonal edges look coarser.
 * With `NJ_M3G_FAST_PATHS=1`, depth-disabled RGB565 draws can reuse an

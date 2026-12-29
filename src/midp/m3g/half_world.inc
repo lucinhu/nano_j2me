@@ -132,11 +132,29 @@ static void m3g_half_finish(m3g_half_pass *p, const nj_port *port)
 }
 
 #ifndef NJ_M3G_HALF_RESOLVE_ONLY
-/* Only a solid colour and depth clear makes the quarter an exact seed.
- * Partial viewports, image backgrounds and mixed CPU/GPU passes keep the
- * original framebuffer. A fresh setup gets full dimensions from the
- * frame cache. Consecutive instances reuse the already scaled setup. */
-static int m3g_half_setup(m3g_half_pass *p, m3g_jr *r)
+/* Sample the result of clear(), including any BORDER gaps, crop and
+ * repeat. Pick the lower-right pixel of each 2x2 cell. Reading rows
+ * 1, 3, ... while writing rows 0, 1, ... never overwrites a future input.
+ * The clear has already initialized all depth samples uniformly. */
+static void m3g_half_background(const m3g_half_pass *p)
+{
+    for (int y = 0; y < p->height; ++y) {
+        const nj_u1 *row = p->pixels + (nj_size)(2 * y + 1) * p->stride;
+        nj_u1 *out = p->pixels + (nj_size)y * p->stride;
+        if (p->rgb565) {
+            for (int x = 0; x < p->width; ++x)
+                memcpy(out + 2 * x, row + 4 * x + 2, 2);
+        } else {
+            for (int x = 0; x < p->width; ++x)
+                memcpy(out + 4 * x, row + 8 * x + 4, 4);
+        }
+    }
+}
+
+/* Partial viewports and mixed CPU/GPU passes keep the original framebuffer.
+ * A fresh setup gets full dimensions from the frame cache. Consecutive
+ * instances reuse the already scaled setup. */
+static int m3g_half_setup(m3g_half_pass *p, m3g_jr *r, int image)
 {
     const nj_surface *s = r->sw.surf;
     if (!s || !r->sw.z || sw_texture_aliases_target(&r->sw)) return 0;
@@ -146,6 +164,7 @@ static int m3g_half_setup(m3g_half_pass *p, m3g_jr *r)
             r->sw.vw != r->vw || r->sw.vh != r->vh ||
             r->vw < 64 || r->vh < 64 || ((r->vw | r->vh) & 1) ||
             (s->format != NJ_PIXFMT_RGB565 && s->format != NJ_PIXFMT_ARGB8888) ||
+            s->stride / (s->format == NJ_PIXFMT_RGB565 ? 2 : 4) < s->width ||
             (nj_u8)s->height * (nj_u8)s->stride > (nj_u8)PTRDIFF_MAX) return 0;
         p->pixels = (nj_u1 *)s->pixels;
         p->depth = r->sw.z;
@@ -154,6 +173,7 @@ static int m3g_half_setup(m3g_half_pass *p, m3g_jr *r)
         p->stride = s->stride;
         p->pitch = s->width;
         p->rgb565 = s->format == NJ_PIXFMT_RGB565;
+        if (image) m3g_half_background(p);
     }
     r->vw = r->sw.vw = p->width;
     r->vh = r->sw.vh = p->height;
