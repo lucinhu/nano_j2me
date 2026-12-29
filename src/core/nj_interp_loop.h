@@ -273,10 +273,131 @@ static unsigned nj_loop_decode(nj_vm *vm, const nj_method *m, nj_u4 first,
     return n - (unsigned)conditional;
 }
 
+#if NJ_ENABLE_HOT_FIELDS
+/* Image.getRGB is often followed by an int[] fill or alpha mask:
+ *
+ *   for (i = ...; i < image.getWidth() * image.getHeight(); ++i)
+ *       pixels[i] &= constant;             // or pixels[i] = constant
+ *
+ * The image is a local or a field. The array is a field. Only use
+ * already linked field layouts and the exact cached built-in getters. Stop
+ * before the first failing array index and at the normal quantum boundary.
+ * The regular interpreter executes the exit test or raises the exception. */
+static unsigned nj_loop_index(const nj_u1 *p)
+{
+    return ((unsigned)p[0] << 8) | p[1];
+}
+
+static int nj_loop_dimension(const nj_vm *vm, const nj_method *m,
+                             const nj_u1 *p, nj_class *image, const char *name)
+{
+    const nj_cpentry *e = nj_bc_cp_peek(vm, m->owner, nj_loop_index(p));
+    const nj_method *getter;
+    if (!e || e->kind != NJ_LINK_METHOD_INST || e->recv_cls != image ||
+        !e->ic_target || e->ic_target != e->target) return 0;
+    getter = (const nj_method *)e->ic_target;
+    return getter->owner == image && !getter->code && getter->native &&
+           getter->max_stack == 0 && getter->max_locals == 1 &&
+           (getter->flags & (NJ_ACC_NATIVE | NJ_ACC_STATIC | NJ_ACC_SYNCHRONIZED)) == NJ_ACC_NATIVE &&
+           strcmp(getter->name, name) == 0 && strcmp(getter->desc, "()I") == 0;
+}
+
+static nj_u4 nj_loop_image_pixels(nj_vm *vm, const nj_thread *th,
+                                   const nj_frame *fr,
+                                   nj_u4 first, nj_u4 end, nj_u4 budget)
+{
+    const nj_method *m = fr->m;
+    const nj_u1 *p = m->code + first, *limit = m->code + end, *q, *src, *dst;
+    const nj_field *fa, *fw, *fh;
+    nj_ref self, img, arr;
+    nj_u4 value, bound, i, count, per;
+    nj_u4 *pixels;
+    unsigned len, index, mask, access, operand;
+    if (end - first < 30u || *limit != 0xa7) return 0;
+    if (p[0] == 0x15) { len = 2; index = p[1]; }
+    else if (p[0] >= 0x1b && p[0] <= 0x1d) { len = 1; index = p[0] - 0x1au; }
+    else return 0;
+    if (!index || index >= m->max_locals) return 0;
+    /* iload i; (aload_n [getfield image]; invokevirtual) x2; imul; if_icmpge */
+    src = p + len;
+    if (src[0] < 0x2a || src[0] > 0x2d) return 0;
+    access = src[1] == 0xb4 ? 4u : 1u;
+    if (src[access] != 0xb6 || memcmp(src, src + access + 3, access + 1)) return 0;
+    q = src + 2u * (access + 3u);
+    if (q[0] != 0x68 || q[1] != 0xa2 || nj_loop_index(q + 2) != (unsigned)(limit - q) + 2u)
+        return 0;
+
+    /* aload_0; getfield pixels; iload i; [same sequence; iaload]; ldc[_w] */
+    dst = q + 4;
+    if (dst[0] != 0x2a || dst[1] != 0xb4 || memcmp(dst + 4, p, len)) return 0;
+    q = dst + 4 + len;
+    mask = *q == 0x2a;
+    if (mask) {
+        if (limit - q < 5 + (int)len || memcmp(q, dst, 4 + len) || q[4 + len] != 0x2e)
+            return 0;
+        q += 5 + len;
+    }
+    if (limit - q < 6 + (int)mask || (*q != 0x12 && *q != 0x13)) return 0;
+    operand = *q == 0x12 ? q[1] : nj_loop_index(q + 1);
+    q += *q == 0x12 ? 2 : 3;
+    if (limit - q != 4 + (int)mask || (mask && *q != 0x7e)) return 0;
+    q += mask;
+    if (q[0] != 0x4f || q[1] != 0x84 || q[2] != index || q[3] != 1) return 0;
+    if (!nj_bc_numeric_constant(m, operand, &value) ||
+        (m->owner->cp_info[operand] & 15u) != NJ_CP_INTEGER) return 0;
+
+    fw = vm->hot_field[NJ_HF_IMG_W];
+    fh = vm->hot_field[NJ_HF_IMG_H];
+    if (!fw || !fh || th->nframes >= NJ_MAX_FRAMES ||
+        th->stack_end - fr->stack < 7 || m->max_stack < 3u + mask) return 0;
+    fa = nj_bc_instance_field(vm, m->owner, nj_loop_index(dst + 2));
+    self = fr->locals[0].r;
+    if (!fa || fa->ptype != NJ_PT_OBJECT || !self || !nj_heap_owns_object_fast(vm, self) ||
+        self->kind != NJ_OBJ_PLAIN || self->cls != fa->owner ||
+        self->size < fa->owner->instance_size) return 0;
+    if (access == 4u) {
+        const nj_field *fi = nj_bc_instance_field(vm, m->owner, nj_loop_index(src + 2));
+        if (src[0] != 0x2a || !fi || fi->ptype != NJ_PT_OBJECT || fi->owner != self->cls)
+            return 0;
+        img = nj_field_read_ref_fast(vm, self, fi);
+    } else {
+        unsigned local = src[0] - 0x2au;
+        if (local == index || local >= m->max_locals) return 0;
+        img = fr->locals[local].r;
+    }
+    arr = nj_field_read_ref_fast(vm, self, fa);
+    if (!img || !nj_heap_owns_object_fast(vm, img) || img->kind != NJ_OBJ_PLAIN ||
+        img->cls != fw->owner || img->cls != fh->owner || img->size < img->cls->instance_size ||
+        !arr || !nj_heap_owns_object_fast(vm, arr) || arr->kind != NJ_OBJ_ARRAY ||
+        arr->aflags != NJ_ARRAY_T_INT || !arr->u.bytes) return 0;
+    if (!nj_loop_dimension(vm, m, src + access + 1, img->cls, "getWidth") ||
+        !nj_loop_dimension(vm, m, src + 2 * access + 4, img->cls, "getHeight")) return 0;
+
+    bound = (nj_u4)nj_field_read_int_fast(vm, img, fw) *
+            (nj_u4)nj_field_read_int_fast(vm, img, fh);
+    i = fr->locals[index].bits;
+    if ((nj_s4)bound <= 0 || i >= bound || i >= arr->length) return 0;
+    count = (bound < arr->length ? bound : arr->length) - i;
+    /* Include the back edge. The local-image form omits two getfields. */
+    per = (mask ? 21u : 16u) - (access == 1u ? 2u : 0u);
+    if (count > budget / per) count = budget / per;
+    pixels = (nj_u4 *)arr->u.bytes + i;
+    if (mask) {
+        for (nj_u4 k = 0; k < count; ++k) pixels[k] &= value;
+    } else {
+        for (nj_u4 k = 0; k < count; ++k) pixels[k] = value;
+    }
+    fr->locals[index].bits = i + count;
+    vm->native_calls += (nj_u8)count * 2u;
+    return count * per;
+}
+#endif
+
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
-static nj_u4 nj_run_loop(nj_vm *vm, const nj_frame *fr, nj_u4 end, nj_u4 *pc,
+static nj_u4 nj_run_loop(nj_vm *vm, const nj_thread *th, const nj_frame *fr,
+                         nj_u4 end, nj_u4 *pc,
                          nj_u4 budget)
 {
     nj_loop_plan plan;
@@ -285,6 +406,14 @@ static nj_u4 nj_run_loop(nj_vm *vm, const nj_frame *fr, nj_u4 end, nj_u4 *pc,
     unsigned n;
     const nj_loop_op *u, *limit;
     if (fr->stack != r + fr->m->max_locals) return 0;
+#if NJ_ENABLE_HOT_FIELDS
+    if (end - first >= 30u && end - first <= 41u) {
+        nj_u4 pixels = nj_loop_image_pixels(vm, th, fr, first, end, budget);
+        if (pixels) return pixels;
+    }
+#else
+    (void)th;
+#endif
     n = nj_loop_decode(vm, fr->m, first, end, r, &plan);
     if (!n) return 0;
     limit = plan.ops + plan.count;

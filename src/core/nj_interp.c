@@ -2740,7 +2740,7 @@ L_loop_edge:
                     visits = 0u;
                 }
                 if ((++visits & 63u) == 4u) {
-                    nj_u4 ran = nj_run_loop(vm, fr, op_pc, &pc, quantum - 1u);
+                    nj_u4 ran = nj_run_loop(vm, th, fr, op_pc, &pc, quantum - 1u);
                     quantum -= ran;
                     insns_ += ran;
                 }
