@@ -228,22 +228,26 @@ static unsigned jit_method_bucket(const nj_method *m)
     return (unsigned)h & (JIT_METHOD_BUCKETS - 1u);
 }
 
-/* Rebuild the affected bucket before removal; clearing a bit directly could
- * hide another entry with the same method hash or low PC bits. */
-static void jit_method_remove(struct nj_jit *jit, const nj_jit_entry *remove)
+/* Native links only target code in the same method. Its bucket therefore
+ * contains all possible predecessors as well as every entry contributing
+ * to its PC filter. Rebuild the mask even on hash and low-PC collisions. */
+static void jit_method_remove(struct nj_jit *jit, nj_jit_entry *remove)
 {
-    unsigned bucket = jit_method_bucket(remove->method), i;
+    unsigned bucket = jit_method_bucket(remove->method);
+    nj_s2 *link = &jit->code_heads[bucket];
     nj_u4 mask = 0;
-    for (i = 0; i < NJ_JIT_CACHE_ENTRIES; ++i) {
-        nj_jit_entry *e = &jit->entries[i];
+    while (*link) {
+        nj_jit_entry *e = &jit->entries[*link - 1u];
 #if NJ_JIT_RV32_CHAIN_ACTIVE
-        /* This scan precedes both free/reuse and a zero-progress refusal.
-         * No native block is running and published code stays immutable. */
         if (e->link == remove) e->link = NULL;
 #endif
-        if (e != remove && e->code && !jit->code_refused[i] &&
-            jit_method_bucket(e->method) == bucket)
+        if (e == remove) {
+            *link = e->bucket_next;
+            e->bucket_next = 0;
+        } else {
             mask |= (nj_u4)1u << (e->pc & 31u);
+            link = &e->bucket_next;
+        }
     }
     jit->code_methods[bucket] = mask;
 }
@@ -457,7 +461,7 @@ static NJ_JIT_COLD_CALL nj_jit_entry *jit_compile(struct nj_jit *jit, nj_u2 *cel
     e = &jit->entries[set * NJ_JIT_CACHE_WAYS + way];
     slot = (nj_u4)(e - jit->entries);
     if (e->code) {
-        jit_method_remove(jit, e);
+        if (e->bucket_next >= 0) jit_method_remove(jit, e);
         jit_map_forget(jit, e->method, e->pc);
         port->code_free(port->ud, e->code, e->block.size);
         jit->stats.code_bytes -= e->block.size;
@@ -483,12 +487,16 @@ static NJ_JIT_COLD_CALL nj_jit_entry *jit_compile(struct nj_jit *jit, nj_u2 *cel
         jit->stats.declined_blocks++;
         return NULL;
     }
-    jit->code_refused[slot] = 0;
-    jit->code_methods[jit_method_bucket(m)] |= (nj_u4)1u << (pc & 31u);
     e->method = m;
-    e->pc = pc;
+    e->pc = (nj_u2)pc;
     e->block = block;
     e->code = code;
+    {
+        unsigned bucket = jit_method_bucket(m);
+        e->bucket_next = jit->code_heads[bucket];
+        jit->code_heads[bucket] = (nj_s2)(slot + 1u);
+        jit->code_methods[bucket] |= (nj_u4)1u << (pc & 31u);
+    }
     if (cell) *cell = (nj_u2)(JIT_CELL_COMPILED | (nj_u2)slot);
     jit->stats.compiled_blocks++;
     jit->stats.code_bytes += block.size;
@@ -672,13 +680,12 @@ NJ_JIT_COLD_CALL int nj_jit_probe_slow(struct nj_jit *jit, const nj_frame *fr,
     ticket->entry = NULL;
     ticket->cell = NULL;
     if (jit->mode == NJ_JIT_MODE_EXECUTE && jit->allocation_backoff) {
-        nj_u4 slot;
         nj_jit_entry *e;
         --jit->allocation_backoff;
         if (jit->allocation_backoff == 0u) jit_probe_full_update(jit);
-        e = jit_entry_find(jit, m, pc, &slot);
+        e = jit_entry_find(jit, m, pc, NULL);
         if (!e) return 0;
-        if (jit->code_refused[slot]) {
+        if (e->bucket_next < 0) {
             JIT_DETAIL(jit, negative_hits);
             return 0;
         }
@@ -864,9 +871,12 @@ static nj_u4 jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
         /* The same guard failed before the block completed a single bytecode:
          * pinning the site to the interpreter avoids compile/fault churn. */
         if (completed == 0u) {
-            jit->code_refused[e - jit->entries] = 1;
+#if NJ_JIT_RV32_CHAIN_ACTIVE
+            e->link = NULL;
+#endif
             jit_method_remove(jit, e);
-            /* A linked successor has no ticket. Its code_refused bit also
+            e->bucket_next = -1;
+            /* A linked successor has no ticket. Its refusal marker also
              * rejects it when its map cell is next probed or reconstructed. */
             if (!prefix && ticket->cell) *ticket->cell = JIT_CELL_REFUSED;
         }
@@ -889,10 +899,9 @@ static nj_u4 jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
         /* Connect only an observed exit to already published code. A miss
          * goes back through normal heat, budget and allocation policy. */
         if (chain && e->block.link_exit == which + 1u && !e->link) {
-            nj_u4 slot;
             nj_u4 target = nj_jit_follow_goto(e->method, *pc);
-            nj_jit_entry *next = jit_entry_find(jit, e->method, target, &slot);
-            if (next && !jit->code_refused[slot]) e->link = next;
+            nj_jit_entry *next = jit_entry_find(jit, e->method, target, NULL);
+            if (next && next->bucket_next >= 0) e->link = next;
         }
 #endif
         return prefix + completed;

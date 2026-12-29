@@ -72,7 +72,11 @@ typedef struct nj_jit_block {
 
 typedef struct nj_jit_entry {
     const nj_method *method;
-    nj_u4 pc;
+    /* Only mapped methods compile; their code_len fits in 16 bits. */
+    nj_u2 pc;
+    /* Slot + 1 within this method bucket, zero at the end. A negative
+     * value pins a refused entry even if the probe map is recycled. */
+    nj_s2 bucket_next;
     void *code;
 #if NJ_JIT_RV32_CHAIN_ACTIVE
     struct nj_jit_entry *link; /* data only, cleared before target retirement */
@@ -338,13 +342,13 @@ struct nj_jit {
     nj_u2 method_heads[JIT_METHOD_BUCKETS];
     nj_u2 cells[JIT_ARENA_CELLS];
     nj_u1 code_next[JIT_CODE_SETS];
-    /* Refusals must survive map recycling and tickets without a map cell. */
-    nj_u1 code_refused[NJ_JIT_CACHE_ENTRIES];
     nj_u4 arena_used;
     nj_u4 usage_tick;
     void *backend_scratch;
     nj_size backend_scratch_size;
     nj_u1 compile_buf[NJ_JIT_MAX_CODE_BYTES];
+    /* Separate from method_heads: code can outlive the bytecode map. */
+    nj_s2 code_heads[JIT_METHOD_BUCKETS];
 };
 
 /* A delegated external engine or probe-only session must see every call. */
@@ -406,7 +410,7 @@ static inline int nj_jit_probe_hit(struct nj_jit *jit, const nj_frame *fr, nj_u4
     nj_u2 v = *cell;
     nj_jit_entry *e = &jit->entries[v & JIT_CELL_SLOT_MASK];
     if (!e->code || e->method != fr->m || e->pc != pc) return -1;
-    if (jit->code_refused[v & JIT_CELL_SLOT_MASK]) {
+    if (e->bucket_next < 0) {
         *cell = JIT_CELL_REFUSED;
         JIT_DETAIL(jit, negative_hits);
         return 0;

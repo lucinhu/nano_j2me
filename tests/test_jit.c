@@ -657,6 +657,36 @@ static void probe_contract(void)
     nj_port_shutdown(&port);
 }
 
+/* Compare the active code index against an independent full table walk.
+ * A recycled probe map must not lose its published code or vice versa. */
+static void check_code_buckets(const nj_vm *vm)
+{
+    const struct nj_jit *jit = vm->jit;
+    unsigned char seen[NJ_JIT_CACHE_ENTRIES] = {0};
+    unsigned bucket, i;
+    for (bucket = 0; bucket < JIT_METHOD_BUCKETS; ++bucket) {
+        nj_s2 link = jit->code_heads[bucket];
+        nj_u4 mask = 0;
+        while (link) {
+            const nj_jit_entry *e;
+            uintptr_t h;
+            i = link - 1u;
+            CHECK(i < NJ_JIT_CACHE_ENTRIES && !seen[i]);
+            seen[i] = 1;
+            e = &jit->entries[i];
+            CHECK(e->code && e->method && e->bucket_next >= 0);
+            h = (uintptr_t)e->method >> 3;
+            CHECK(((h ^ (h >> 8) ^ (h >> 16) ^ (h >> 24)) &
+                   (JIT_METHOD_BUCKETS - 1u)) == bucket);
+            mask |= (nj_u4)1u << (e->pc & 31u);
+            link = e->bucket_next;
+        }
+        CHECK(mask == jit->code_methods[bucket]);
+    }
+    for (i = 0; i < NJ_JIT_CACHE_ENTRIES; ++i)
+        CHECK(seen[i] == (jit->entries[i].code && jit->entries[i].bucket_next >= 0));
+}
+
 /* A frame hint may admit false positives, but must retain every executable
  * site after code replacements, map recycling and allocation failure. */
 static void frame_probe_masks(void)
@@ -732,6 +762,7 @@ static void frame_probe_masks(void)
         }
     }
     CHECK(filtered != 0);
+    check_code_buckets(vm);
     if (NJ_JIT_CACHE_ENTRIES > 1) CHECK(retained != 0);
     CHECK(attempts == saved_attempts && frees == saved_frees);
     CHECK(nj_jit_set_mode(vm, NJ_JIT_MODE_PROBE_ONLY) == NJ_OK);
@@ -1022,6 +1053,7 @@ static void frame_mask_collision(void)
     pc = fr.pc = 32; sp = fr.sp = values;
     CHECK(nj_jit_execute(vm, &fr, &pc, &sp, 128, &ticket) == NJ_JIT_MIN_BLOCK_INSNS);
     CHECK(attempts == 3 && commits == 2);
+    check_code_buckets(vm);
     nj_vm_destroy(vm); CHECK(allocations == frees);
     port.ud = saved_ud; port.user = saved_user; nj_port_shutdown(&port);
 }
@@ -1098,6 +1130,7 @@ static void cache_collisions(void)
     CHECK(j < 4096u);
     CHECK(nj_jit_get_stats(vm, &stats));
     CHECK(stats.compiled_blocks == NSITES + 1 && stats.code_evictions == 2);
+    check_code_buckets(vm);
 #if NJ_JIT_STATS
     /* Readmission requires new code; the small workload retains its map. */
     CHECK(stats.method_map_evictions == 0);
@@ -1186,6 +1219,7 @@ static void method_maps(void)
     CHECK(nj_jit_get_stats(vm, &stats));
 #if NJ_JIT_STATS
     CHECK(stats.method_map_evictions == 2);
+    check_code_buckets(vm);
 #endif
     CHECK(stats.recompiled_blocks == 1);
     CHECK(stats.compiled_blocks == 1);
