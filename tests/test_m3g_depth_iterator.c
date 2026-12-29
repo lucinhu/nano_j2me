@@ -34,6 +34,26 @@ static void check_plane(double start, double dx, double dy, int w, int h)
 }
 
 #if NJ_M3G_FAST_DEPTH
+/* Check both sides of every shift boundary and the 24-bit correction. */
+static int check_z_q32(void)
+{
+    const uint32_t fraction[] = {
+        0, 1, 2, 0x3fffff, 0x400000, 0x400001, 0x7ffffe, 0x7fffff
+    };
+    for (unsigned e = 0; e <= 129; ++e) {
+        for (unsigned i = 0; i < sizeof(fraction)/sizeof(fraction[0]); ++i) {
+            if (e == 129 && fraction[i]) continue;
+            uint32_t bits = (e << 23) | fraction[i];
+            float value;
+            memcpy(&value, &bits, sizeof(value));
+            int64_t q = (int64_t)(value * 0x1p56f);
+            q -= q / INT64_C(16777216);
+            if (m3g_z_q32(value) != q || m3g_z_q32(-value) != -q) return 0;
+        }
+    }
+    return 1;
+}
+
 /* Include the first and last Q25 points, equal vertices and one-bit
  * perturbations that require the full binary64 subtraction. */
 static int check_depth_deltas(void)
@@ -101,6 +121,10 @@ static int check_fixed_only(void)
 int main(void)
 {
 #if NJ_M3G_FAST_DEPTH
+    if (!check_z_q32()) {
+        fprintf(stderr, "Q32 depth conversion mismatch\n");
+        return 1;
+    }
     if (!check_depth_deltas()) {
         fprintf(stderr, "depth delta mismatch\n");
         return 1;

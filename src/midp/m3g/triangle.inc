@@ -185,31 +185,17 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         const float cxa = (float)(sw->vx + sw->vw);
         const float cyl = (float)sw->vy - 1.0f;
         const float cya = (float)(sw->vy + sw->vh);
-        float lx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
-        float hx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
-        float ly = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
-        float hy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+        /* The coordinates are finite here. Reuse the scanline edge
+         * operations so RV32 can bound all four extrema with FMIN/FMAX. */
+        float lx = sw_upper_edge(sw_upper_edge(x0, x1), x2);
+        float hx = sw_lower_edge(sw_lower_edge(x0, x1), x2);
+        float ly = sw_upper_edge(sw_upper_edge(y0, y1), y2);
+        float hy = sw_lower_edge(sw_lower_edge(y0, y1), y2);
 
-        if (lx < cxl) {
-            lx = cxl;
-        } else if (lx > cxa) {
-            lx = cxa;
-        }
-        if (hx < cxl) {
-            hx = cxl;
-        } else if (hx > cxa) {
-            hx = cxa;
-        }
-        if (ly < cyl) {
-            ly = cyl;
-        } else if (ly > cya) {
-            ly = cya;
-        }
-        if (hy < cyl) {
-            hy = cyl;
-        } else if (hy > cya) {
-            hy = cya;
-        }
+        lx = sw_upper_edge(cxa, sw_lower_edge(cxl, lx));
+        hx = sw_upper_edge(cxa, sw_lower_edge(cxl, hx));
+        ly = sw_upper_edge(cya, sw_lower_edge(cyl, ly));
+        hy = sw_upper_edge(cya, sw_lower_edge(cyl, hy));
         minx = sw_floor_i(lx);
         maxx = sw_ceil_i(hx);
         miny = sw_floor_i(ly);
@@ -712,8 +698,8 @@ static int sw_tri_accel(nj_vm *vm, m3g_sw *sw, const float xy[6], const float in
 /* Area has already been checked for finiteness in sw_tri or jr_emit.
  * These bounds only guide work distribution. On RV32 the libc fminf/fmaxf
  * wrappers test for signalling NaNs with out-of-line calls per operand. */
-static inline float sw_coord_min(float a, float b) { return a < b ? a : b; }
-static inline float sw_coord_max(float a, float b) { return a > b ? a : b; }
+static inline float sw_coord_min(float a, float b) { return sw_upper_edge(b, a); }
+static inline float sw_coord_max(float a, float b) { return sw_lower_edge(b, a); }
 
 #if NJ_M3G_AREA_SPLIT_PERMILLE
 /* Estimate visible work once on the submitting core. Midpoint sampling
@@ -761,8 +747,7 @@ static nj_u4 sw_tri(nj_vm *vm, m3g_sw *sw, const float xy[6], const float inv[3]
 #endif
     /* Small triangles cost less than a cross-core handoff. Dispatch only
      * substantial visible bounds; no heap/VM operation occurs in a worker. */
-    if (vm->port && vm->port->parallel_for &&
-        (!has_tex || !sw_texture_aliases_target(sw))) {
+    if (vm->port && vm->port->parallel_for) {
         float area = (xy[2]-xy[0])*(xy[5]-xy[1]) -
                      (xy[4]-xy[0])*(xy[3]-xy[1]);
         if (isfinite(area) && fabsf(area) >= 8192.0f) {
@@ -770,7 +755,10 @@ static nj_u4 sw_tri(nj_vm *vm, m3g_sw *sw, const float xy[6], const float inv[3]
             float hx = sw_coord_min((float)(sw->vx+sw->vw), sw_coord_max(xy[0], sw_coord_max(xy[2], xy[4])));
             float ly = sw_coord_max((float)sw->vy, sw_coord_min(xy[1], sw_coord_min(xy[3], xy[5])));
             float hy = sw_coord_min((float)(sw->vy+sw->vh), sw_coord_max(xy[1], sw_coord_max(xy[3], xy[5])));
-            if (hy-ly >= 16.0f && (hx-lx)*(hy-ly) >= 8192.0f) {
+            /* Alias checks count texture and target bytes in 64 bits.
+             * Only a real handoff needs them: most primitives are tiny. */
+            if (hy-ly >= 16.0f && (hx-lx)*(hy-ly) >= 8192.0f &&
+                (!has_tex || !sw_texture_aliases_target(sw))) {
                 m3g_triangle_job job = {sw, xy, inv, st, depth, rgb, rgb2,
                                        has_tex, twosided, -1, {0u, 0u}};
 #if NJ_M3G_AREA_SPLIT_PERMILLE

@@ -88,8 +88,23 @@ enum { M3G_Z_FIXED_ONLY = 2 }; /* No reference plane, even on ties. */
  * rounding bias as integers so they survive even close to the camera. */
 static inline int64_t m3g_z_q32(float value)
 {
+#if NJ_M3G_SOFT_DOUBLE
+    /* m3g_z_prepare_fast has proved |value| <= 4. Shifting the 24-bit
+     * significand by (exponent - 127 - 23 + 56) truncates toward zero
+     * exactly as the cast does, without the RV32 soft-double helpers.
+     * Subnormals and values below 2^-56 have no surviving bits. */
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    int shift = (int)((bits >> 23) & 255u) - 94;
+    uint32_t mantissa = (bits & 0x007fffffu) | 0x00800000u;
+    if (shift <= -24) return 0;
+    uint64_t q = shift < 0 ? mantissa >> -shift : (uint64_t)mantissa << shift;
+    q -= q >> 24;
+    return bits >> 31 ? -(int64_t)q : (int64_t)q;
+#else
     int64_t q = (int64_t)(value * 0x1p56f);
     return q - q / INT64_C(16777216);
+#endif
 }
 
 /* Window depths from the default viewport often have the form
