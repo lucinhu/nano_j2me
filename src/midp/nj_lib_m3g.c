@@ -4211,6 +4211,29 @@ NJFN(m3g_setCamera)
     return NJ_OK;
 }
 
+/* Nearest-neighbour, at viewport pixel centres. The bounded numerator
+ * fits in a signed int (65535 * 32768), and the smallest fractional
+ * step is at least 1/65536, so the double quotient truncates identically.
+ * Retain the original conversion guard for extreme Java coordinates. */
+static int m3g_bg_sample(int pos, nj_s8 origin, nj_s8 view, int offset,
+                         int crop, int size, int mode)
+{
+    nj_s8 sample;
+    if (view > 0 && view <= 32768 && crop <= 32768 &&
+        origin <= pos && origin > (nj_s8)pos - view) {
+        int d = (int)(pos - origin);
+        sample = (nj_s8)offset + ((2 * d + 1) * crop) / (2 * (int)view);
+    } else {
+        double f = ((double)pos - (double)origin + 0.5) * (double)crop / (double)view;
+        if (!(f > -2147483649.0 && f < 2147483648.0)) return -1;
+        sample = (nj_s8)offset + (int)f;
+    }
+    if (sample >= 0 && sample < size) return (int)sample;
+    if (mode != 33) return -1;
+    sample %= size;
+    return (int)(sample < 0 ? sample + size : sample);
+}
+
 /* The Background image covers the viewport through its crop rectangle.
    BORDER uses the clear colour outside the image; REPEAT wraps each axis. */
 static void m3g_background_image(nj_vm *vm, nj_ref self, nj_ref bg, nj_ref target,
@@ -4260,50 +4283,41 @@ static void m3g_background_image(nj_vm *vm, nj_ref self, nj_ref bg, nj_ref targe
         vm->port->hd_mirror_image(vm->port->hd_mirror_image_ud, mirror->target, src, iw, ih, bpp,
                                   cx, cy, cw, ch, (int)vx, (int)vy, (int)vw, (int)vh))
         return;
-    /*
-     * The source column an output column samples does not depend on the row,
-     * but the loop below used to recompute it (two doubles and a divide) for
-     * every pixel.  Materialise the columns once; the expression is the same,
-     * so the chosen texels are identical to the per-pixel arithmetic.  Large
-     * views fall back to the original loop to keep the scratch bounded.
-     */
+    /* Materialise the source columns once, with bounded scratch space. */
     int *cols = NULL;
     int span = x1 - x0;
+    int reuse = 0, prev_sy = -1;
+    nj_u1 *prev_row = NULL;
     if (span > 0 && span <= (1 << 20)) {
         cols = (int *)malloc((nj_size)span * sizeof(int));
     }
     if (cols) {
         int c;
+        /* When upscaling, two output rows often sample the same texels.
+         * Never copy BORDER gaps, padding, or a row of a self-blit. */
+        if (ch < vh && surface->stride >= span * dst_bpp) {
+            uintptr_t a = (uintptr_t)src, b = (uintptr_t)surface->pixels;
+            reuse = a < b ? b - a >= nj_array_length(pixels) :
+                    (a - b) / (nj_size)surface->stride >= (nj_size)surface->height;
+        }
         for (c = 0; c < span; c++) {
-            double sxf = ((double)(x0 + c) - (double)vx + 0.5) * (double)cw / (double)vw;
-            nj_s8 sx64;
-            if (!(sxf > -2147483649.0 && sxf < 2147483648.0)) { cols[c] = -1; continue; }
-            sx64 = (nj_s8)cx + (nj_s8)(int)sxf;
-            if (mx == 33) { sx64 = ((sx64 % iw) + iw) % iw; }
-            cols[c] = (sx64 < 0 || sx64 >= (nj_s8)iw) ? -1 : (int)sx64;
+            cols[c] = m3g_bg_sample(x0 + c, vx, vw, cx, cw, iw, mx);
+            if (cols[c] < 0) reuse = 0;
         }
     }
     for (y = y0; y < y1; y++) {
-        /*
-         * The crop rectangle and the viewport are Java ints, so their sum can
-         * leave int range even when every visible pixel is inside the viewport
-         * (a Background cropped to Integer.MAX_VALUE is legal API input).  Do
-         * the arithmetic in 64 bits, and refuse a double that would not fit an
-         * int at all (also covers vh == 0 and NaN) instead of casting it: a
-         * float-to-int conversion out of range is undefined behaviour, and the
-         * old int addition overflowed for crop values near Integer.MAX_VALUE.
-         */
-        double syf = ((double)y - (double)vy + 0.5) * (double)ch / (double)vh;
-        nj_s8 sy64;
-        int sy;
+        int sy = m3g_bg_sample(y, vy, vh, cy, ch, ih, my);
         nj_u1 *row;
 
-        if (!(syf > -2147483649.0 && syf < 2147483648.0)) { continue; }
-        sy64 = (nj_s8)cy + (nj_s8)(int)syf;
-        if (my == 33) { sy64 = ((sy64 % ih) + ih) % ih; }
-        if (sy64 < 0 || sy64 >= (nj_s8)ih) { continue; }
-        sy = (int)sy64;
+        if (sy < 0) continue;
         row = (nj_u1 *)surface->pixels + (nj_size)y * surface->stride;
+        if (reuse && sy == prev_sy) {
+            memcpy(row + (nj_size)x0 * dst_bpp, prev_row + (nj_size)x0 * dst_bpp,
+                   (nj_size)span * dst_bpp);
+            continue;
+        }
+        prev_sy = sy;
+        prev_row = row;
         if (cols) {
             const nj_u1 *srow = src + (nj_size)sy * ((nj_size)iw * bpp);
             int c;
@@ -4332,16 +4346,9 @@ static void m3g_background_image(nj_vm *vm, nj_ref self, nj_ref bg, nj_ref targe
             }
         } else {
             for (x = x0; x < x1; x++) {
-                double sxf = ((double)x - (double)vx + 0.5) * (double)cw / (double)vw;
-                nj_s8 sx64;
-                int sx;
+                int sx = m3g_bg_sample(x, vx, vw, cx, cw, iw, mx);
                 const nj_u1 *p;
-
-                if (!(sxf > -2147483649.0 && sxf < 2147483648.0)) { continue; }
-                sx64 = (nj_s8)cx + (nj_s8)(int)sxf;
-                if (mx == 33) { sx64 = ((sx64 % iw) + iw) % iw; }
-                if (sx64 < 0 || sx64 >= (nj_s8)iw) { continue; }
-                sx = (int)sx64;
+                if (sx < 0) continue;
                 p = src + ((nj_size)sy * iw + sx) * bpp;
                 m3g_pixel_write(row + (nj_size)x * dst_bpp, surface->format,
                     0xFF000000u | ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | p[2]);

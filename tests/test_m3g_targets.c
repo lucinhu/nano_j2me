@@ -525,6 +525,16 @@ static void clamped_no_depth(void)
     destroy(&r);
 }
 
+/* A uniform clear hides accidental row copies over BORDER gaps. Stamp
+ * alternating rows on the target only; depth still uses its normal clear. */
+static int stripe_clear(void *ud, const nj_surface *s, int x, int y, int w, int h, nj_u4 colour)
+{
+    (void)colour;
+    if (s->pixels != owner(ud)->surface.pixels) return 0;
+    for (; h > 0; --h, ++y)
+        memset((nj_u1 *)s->pixels + y * s->stride + x * s->bpp, y & 1 ? 255 : 0, w * s->bpp);
+    return 1;
+}
 static void cases(int format)
 {
     target t, r;
@@ -873,6 +883,32 @@ static void cases(int format)
             clear(c);
             CHECK((pixel(c, 60, 160) & 0xffffffu) == 0xff0000u);
             CHECK((pixel(c, 180, 160) & 0xffffffu) == 0x00ff00u);
+
+            /* Five rows sample the same two texels. The centre of this
+             * odd-width viewport falls exactly on the second texel. */
+            viewport(c, 7, 11, 7, 5);
+            a[0].i = -1;
+            a[1].i = 0;
+            a[2].i = 4;
+            a[3].i = 1;
+            call(c, c->bg, C("Background"), "setCrop", "(IIII)V", a);
+            integer(c, c->bg, C("Background"), "setColor", "(I)V", 0);
+            nj_gfx_fill_fn saved_fill = c->port.gfx_fill_rect;
+            c->port.gfx_fill_rect = stripe_clear;
+            for (int mode = 32; mode <= 33; ++mode) {
+                a[0].i = mode;
+                a[1].i = 32;
+                call(c, c->bg, C("Background"), "setImageMode", "(II)V", a);
+                clear(c);
+                for (int y = 11; y < 16; ++y) {
+                    nj_u4 gap = c->surface.bpp != 3 && (y & 1) ? 0xffffffu : 0;
+                    CHECK((pixel(c, 7, y) & 0xffffffu) == (mode == 32 ? gap : 0x00ff00u));
+                    CHECK((pixel(c, 9, y) & 0xffffffu) == 0xff0000u);
+                    CHECK((pixel(c, 10, y) & 0xffffffu) == 0x00ff00u);
+                    CHECK((pixel(c, 13, y) & 0xffffffu) == (mode == 32 ? gap : 0xff0000u));
+                }
+            }
+            c->port.gfx_fill_rect = saved_fill;
         }
         compare(&t, &r);
     }
