@@ -8800,19 +8800,27 @@ static const nj_builtin_method img2d_methods[] = {
  * moves through nj_iget/nj_iput, which carry its four bytes; a reference
  * lives in a field of its own type.  Nothing here rasterises.
  */
+/* Keep the 176-byte diagnostic buffer out of recursive scene walks. */
+#if defined(__GNUC__)
+__attribute__((cold, noinline))
+#endif
+static void m3g_missing_field(nj_vm *vm, const char *cls, const char *name,
+                              const char *desc)
+{
+    char msg[176];
+
+    snprintf(msg, sizeof msg, "m3g: %s has no field %s of type %s",
+             cls, name, desc);
+    nj_throw(vm, "java/lang/InternalError", msg);
+}
+
 static nj_field *m3g_fof(nj_vm *vm, const char *cls, const char *name,
                          const char *desc)
 {
     nj_field *f = nj_field_lookup(vm, cls, name, desc, 0);
 
     if (!f) {
-        /* Name it: "a field this native needs" is true and useless, and it
-         * is what made 浴火银河2's InternalError take a rebuild to place. */
-        char msg[176];
-
-        snprintf(msg, sizeof msg, "m3g: %s has no field %s of type %s",
-                 cls, name, desc);
-        nj_throw(vm, "java/lang/InternalError", msg);
+        m3g_missing_field(vm, cls, name, desc);
     }
     return f;
 }
