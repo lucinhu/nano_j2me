@@ -409,7 +409,11 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
              sw->texfunc == 228 && sw->tex_bpp == 4 && !sw->fog &&
              sw->blend == 64 && (flat >> 24) == 255u) {
         shade = sw_span_clamp565;
-    } else if (flat_tex565 && sw->texfunc == 228 && sw->tex_bpp == 4 &&
+    } else if (flat_tex565 && sw->tex_bpp == 4 &&
+             /* With opaque white, MODULATE (also the default) preserves
+              * both RGB and alpha, so REPLACE's sampler is exact. */
+             (sw->texfunc == 228 || (flat == 0xffffffffu &&
+                                     (sw->texfunc == 227 || sw->texfunc == 0))) &&
              sw->wrap_s != 240 && sw->wrap_t != 240 && !sw->fog &&
              sw->blend == 64 && dtest && (!sw->tex_no_alpha || (flat >> 24) == 255u)) {
         shade = sw_span_repeat565_general;

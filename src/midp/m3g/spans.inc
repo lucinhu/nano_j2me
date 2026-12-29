@@ -128,7 +128,7 @@ static nj_u4 sw_span_flat_opaque(const m3g_span *p)
 #endif
 
 #if NJ_M3G_FAST_PATHS
-/* Nearest RGBA, REPLACE, wrapping on both axes. Keep the two IEEE
+/* Nearest untinted RGBA, wrapping on both axes. Keep the two IEEE
  * divisions: a shared reciprocal changes which tile owns a seam. The
  * alpha test must reject a fragment before it can update depth. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -137,10 +137,11 @@ __attribute__((always_inline))
 static inline nj_u4 sw_span_repeat565(const m3g_span *p, int pow2, int fixed_row)
 {
 #if NJ_M3G_FAST_TEXTURES
-    /* A constant row or nonnegative power-of-two projection already
-     * has a cheaper exact integer path. The initial sign is a cost hint,
-     * never a requirement on the rest of the span. */
-    int approximate = !p->sw->athresh;
+    /* Keep blockwise approximation exclusive to REPLACE. A constant row
+     * or nonnegative power-of-two projection already has a cheaper exact
+     * integer path. The initial sign is a cost hint, never a requirement
+     * on the rest of the span. */
+    int approximate = p->sw->texfunc == 228 && !p->sw->athresh;
 #if NJ_M3G_FIXED_SPANS
     if (pow2 && (fixed_row ||
         !(((m3g_bits(p->ph) ^ m3g_bits(p->pg)) |

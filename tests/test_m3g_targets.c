@@ -585,20 +585,21 @@ static void cases(int format)
         call(&t, t.cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", &a);
         call(&r, r.cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", &a);
     }
-    /* WRAP_REPEAT + REPLACE takes a dedicated RGB565 path. A rejected
-     * fragment must leave depth untouched, including on the second CPU.
-     * Compare with the ARGB renderer on a padded, unaligned target. */
-    for (mode = 0; mode < 4; ++mode) {
+    /* REPLACE and opaque white MODULATE share the RGB565 repeat sampler.
+     * A zero-alpha fragment at threshold zero still writes depth. Compare
+     * both colour and depth with ARGB on a padded, unaligned target. */
+    for (mode = 0; mode < 12; ++mode) {
         target *both[2] = {&t, &r};
         for (int i = 0; i < 2; ++i) {
             target *c = both[i];
             nj_value a[2];
             fill(c, background);
             geometry(c, -4, 4);
-            texture(c, 0xffc15329u, 0x75348159u);
+            texture(c, 0xffc15329u, mode < 8 ? 0x75348159u : 0x00348159u);
+            integer(c, c->vb, C("VertexBuffer"), "setDefaultColor", "(I)V", -1);
             a[0].i = a[1].i = 241;
             call(c, c->tex, C("Texture2D"), "setWrapping", "(II)V", a);
-            integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", 228);
+            integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", mode < 4 ? 228 : 227);
             integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", 64);
             integer(c, c->cm, C("CompositingMode"), "setDepthWriteEnable", "(Z)V", mode & 1);
             a[0].f = mode & 2 ? 1.f : 0.f;
@@ -609,7 +610,7 @@ static void cases(int format)
         compare(&t, &r);
         CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
         CHECK((depth(&t)[160 * W + 60] != 0) == (mode & 1));
-        CHECK((depth(&t)[160 * W + 180] != 0) == (mode == 1));
+        CHECK((depth(&t)[160 * W + 180] != 0) == ((mode & 3) == 1));
     }
     /* A horizontal span can reuse one texture row only while both
      * perspective accumulators are invariant. Tilt the same quad across
@@ -631,11 +632,15 @@ static void cases(int format)
             a[0].r = img;
             call(c, c->tex, C("Texture2D"), "setImage", "(L" C("Image2D") ";)V", a);
         }
-        for (int tilt = 0; tilt < 2; ++tilt) {
+        for (int pass = 0; pass < 4; ++pass) {
             for (int i = 0; i < 2; ++i) {
                 target *c = both[i];
+                nj_value a;
+                integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", pass < 2 ? 228 : 227);
+                a.f = pass < 2 ? 1.f : 0.f;
+                call(c, c->cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", &a);
                 geometry(c, -4, 4);
-                if (tilt) {
+                if (pass & 1) {
                     nj_s2 *p = (nj_s2 *)nj_array_data(c->positions);
                     p[5] = p[11] = -6;
                 }
