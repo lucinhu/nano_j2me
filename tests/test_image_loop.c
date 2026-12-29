@@ -36,6 +36,10 @@ static void check_pixels(nj_vm *vm)
         0x1b,0x2a,0xb4,0,1,0xb6,0,2,0x2a,0xb4,0,1,0xb6,0,3,0x68,0xa2,0,18,
         0x2a,0xb4,0,4,0x1b,0x13,0,5,0x4f,0x84,1,1,0xa7,0xff,0xe1
     };
+    static const nj_u1 local_fill[] = {
+        0x1d,0x2b,0xb6,0,2,0x2b,0xb6,0,3,0x68,0xa2,0,17,0x2a,0xb4,0,4,0x1d,
+        0x12,5,0x4f,0x84,3,1,0xa7,0xff,0xe8
+    };
     static const nj_u1 mask[] = {
         0x1d,0x2b,0xb6,0,2,0x2b,0xb6,0,3,0x68,0xa2,0,24,0x2a,0xb4,0,4,0x1d,
         0x2a,0xb4,0,4,0x1d,0x2e,0x12,5,0x7e,0x4f,0x84,3,1,0xa7,0xff,0xe1
@@ -115,6 +119,11 @@ static void check_pixels(nj_vm *vm)
     CHECK(nj_run_loop(vm, th, &frame, 31, &pc, 38) == 38);
     CHECK(!pc && values[3].i == 4 && vm->native_calls == calls + 28);
     CHECK(nj_array_get_int(arr, 2) == (0x12345678 & 0x87a354fe));
+    method.code = local_fill;
+    method.code_len = sizeof(local_fill);
+    values[3].i = 2;
+    CHECK(nj_run_loop(vm, th, &frame, 24, &pc, 14) == 14);
+    CHECK(values[3].i == 3 && nj_array_get_int(arr, 2) == (nj_s4)0x87a354feu);
     /* Keep the synthetic class and constant-pool entries alive until the
      * temporary VM has released every object and link. */
     free(th);

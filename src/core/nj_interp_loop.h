@@ -313,7 +313,7 @@ static nj_u4 nj_loop_image_pixels(nj_vm *vm, const nj_thread *th,
     nj_u4 value, bound, i, count, per;
     nj_u4 *pixels;
     unsigned len, index, mask, access, operand;
-    if (end - first < 30u || *limit != 0xa7) return 0;
+    if (end - first < 24u || *limit != 0xa7) return 0;
     if (p[0] == 0x15) { len = 2; index = p[1]; }
     else if (p[0] >= 0x1b && p[0] <= 0x1d) { len = 1; index = p[0] - 0x1au; }
     else return 0;
@@ -329,7 +329,7 @@ static nj_u4 nj_loop_image_pixels(nj_vm *vm, const nj_thread *th,
 
     /* aload_0; getfield pixels; iload i; [same sequence; iaload]; ldc[_w] */
     dst = q + 4;
-    if (dst[0] != 0x2a || dst[1] != 0xb4 || memcmp(dst + 4, p, len)) return 0;
+    if (limit - dst < 5 + (int)len || dst[0] != 0x2a || dst[1] != 0xb4 || memcmp(dst + 4, p, len)) return 0;
     q = dst + 4 + len;
     mask = *q == 0x2a;
     if (mask) {
@@ -407,7 +407,7 @@ static nj_u4 nj_run_loop(nj_vm *vm, const nj_thread *th, const nj_frame *fr,
     const nj_loop_op *u, *limit;
     if (fr->stack != r + fr->m->max_locals) return 0;
 #if NJ_ENABLE_HOT_FIELDS
-    if (end - first >= 30u && end - first <= 41u) {
+    if (end - first >= 24u && end - first <= 41u) {
         nj_u4 pixels = nj_loop_image_pixels(vm, th, fr, first, end, budget);
         if (pixels) return pixels;
     }
