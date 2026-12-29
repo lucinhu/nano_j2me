@@ -50,18 +50,21 @@ static void batch_case(int format)
     texture(&t, 0x51c43210u, 0x802893cau);
     integer(&t, t.cm, C("CompositingMode"), "setBlending", "(I)V", 64);
     integer(&t, t.cm, C("CompositingMode"), "setDepthTestEnable", "(Z)V", 0);
-    viewport(&t, 31, 47, 83, 71);
-    clear(&t);
-    unsigned before = fork_count;
-    nj_u8 tris = t.vm->tris;
-    render(&t);
-    CHECK(t.vm->tris - tris == 2*N);
-    /* The full 32-triangle batch exceeds the accumulated-work threshold and
-     * forks; the six-triangle tail is below it and stays serial. */
-    if (test_parallel_for) CHECK(fork_count - before == 1);
-    guards(&t);
-    CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
-    CHECK(fwrite(depth(&t), sizeof(nj_s4), W*H, capture) == W*H);
+    /* The full batch forks at both heights. Its six-triangle tail
+     * covers too few rows at the shorter height, but benefits from the medium
+     * batch split at full height. Compare both with the serial image. */
+    for (int tall = 0; tall <= 1; ++tall) {
+        viewport(&t, 31, 47, 83, tall ? 71 : 58);
+        clear(&t);
+        unsigned before = fork_count;
+        nj_u8 tris = t.vm->tris;
+        render(&t);
+        CHECK(t.vm->tris - tris == 2*N);
+        if (test_parallel_for) CHECK(fork_count - before == 1u + (unsigned)tall);
+        guards(&t);
+        CHECK(fwrite(t.surface.pixels, t.surface.stride, H, capture) == H);
+        CHECK(fwrite(depth(&t), sizeof(nj_s4), W*H, capture) == W*H);
+    }
     destroy(&t);
 }
 

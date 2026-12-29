@@ -73,26 +73,9 @@ static nj_u4 sw_batch_flush(nj_vm *vm, m3g_batch *b)
         float low = (float)bottom, high = (float)top;
         for (nj_u4 i = 0; i < b->count; ++i) {
             const float *xy = b->commands[i].xy;
-            float y0 = sw_coord_min((float)bottom, sw_coord_max((float)top, xy[1]));
-            float y1 = sw_coord_min((float)bottom, sw_coord_max((float)top, xy[3]));
-            float y2 = sw_coord_min((float)bottom, sw_coord_max((float)top, xy[5]));
-            float x0 = sw_coord_min((float)right, sw_coord_max((float)left, xy[0]));
-            float x1 = sw_coord_min((float)right, sw_coord_max((float)left, xy[2]));
-            float x2 = sw_coord_min((float)right, sw_coord_max((float)left, xy[4]));
-            /* Setup costs apply even to a one-pixel primitive. The rest
-             * scales with the estimated visible area, especially for roads
-             * where near triangles cover many more pixels than distant ones. */
-            float weight = 128.0f + fabsf((x1-x0)*(y2-y0) - (x2-x0)*(y1-y0));
-            total += (y0 + y1 + y2) * weight;
-            weights += weight;
-            /* Conservative pixel work: the smaller of the triangle's own
-             * area and its viewport-clipped bounding-box area. Bounding
-             * boxes alone would charge thin diagonal triangles for empty
-             * space, while the full triangle alone would charge off-screen
-             * geometry. sw_tri's per-triangle gate is 8192 on both its
-             * doubled cross product and its visible box; the batch instead
-             * sums actual pixel area against the same 8192-pixel threshold,
-             * so a run of smaller triangles can add up to a paid handoff. */
+            /* Estimate the covered pixels by the smaller of triangle
+             * area and clipped box. Long diagonal edges and off-screen
+             * triangles otherwise dominate the split. */
             float area = (xy[2]-xy[0])*(xy[5]-xy[1]) -
                          (xy[4]-xy[0])*(xy[3]-xy[1]);
             float tri = 0.5f * fabsf(area);
@@ -106,16 +89,25 @@ static nj_u4 sw_batch_flush(nj_vm *vm, m3g_batch *b)
                 sw_coord_max(sw_coord_max(xy[1], xy[3]), xy[5]));
             if (hx > lx && hy > ly) {
                 float box = (hx-lx)*(hy-ly);
-                work += tri < box ? tri : box;
+                float visible = tri < box ? tri : box;
+                /* Balance the rows the rasterizer visits, including a
+                 * fixed setup cost for each nonempty primitive. */
+                float weight = visible + 72.0f;
+                work += visible;
+                total += (ly + hy) * (0.5f * weight);
+                weights += weight;
                 low = sw_coord_min(low, ly);
                 high = sw_coord_max(high, hy);
             }
         }
-        int split = work >= 8192.0f;
+        /* Medium batches also pay for a handoff if each worker gets
+         * enough rows. For thin strips prefer to separate whole primitives
+         * instead of repeating the setup on both CPUs. */
+        int split = work >= 8192.0f || (work >= 2304.0f && high - low >= 16.0f);
         if (split) {
-            float mean = total / (3.0f * weights);
+            float mean = total / weights + 0.5f;
             b->cut = mean >= (float)bottom ? bottom : (int)mean;
-        } else if (b->count >= 16 && work >= 1024.0f) {
+        } else if (b->count >= 16 && work >= 400.0f) {
             split = sw_batch_split_small(b, low, high);
         }
         if (split) {
