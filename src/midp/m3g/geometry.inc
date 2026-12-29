@@ -868,15 +868,15 @@ static void jr_emit(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
     st[4] = v2->st[0]; st[5] = v2->st[1];
     inv[0] = v0->inv; inv[1] = v1->inv; inv[2] = v2->inv;
     if (r->sw.depth_near == 0.0f && r->sw.depth_far == 1.0f) {
-        depth[0] = 0.5 * ((double)v0->ndc_z + 1.0);
-        depth[1] = 0.5 * ((double)v1->ndc_z + 1.0);
-        depth[2] = 0.5 * ((double)v2->ndc_z + 1.0);
+        depth[0] = m3g_z_unit(v0->ndc_z);
+        depth[1] = m3g_z_unit(v1->ndc_z);
+        depth[2] = m3g_z_unit(v2->ndc_z);
     } else {
         double near = r->sw.depth_near;
         double span = (double)r->sw.depth_far - near;
-        depth[0] = near + 0.5 * ((double)v0->ndc_z + 1.0) * span;
-        depth[1] = near + 0.5 * ((double)v1->ndc_z + 1.0) * span;
-        depth[2] = near + 0.5 * ((double)v2->ndc_z + 1.0) * span;
+        depth[0] = near + m3g_z_unit(v0->ndc_z) * span;
+        depth[1] = near + m3g_z_unit(v1->ndc_z) * span;
+        depth[2] = near + m3g_z_unit(v2->ndc_z) * span;
     }
     rgb[0] = v0->rgb; rgb[1] = v1->rgb; rgb[2] = v2->rgb;
     rgb2[0] = v0->rgb2; rgb2[1] = v1->rgb2; rgb2[2] = v2->rgb2;

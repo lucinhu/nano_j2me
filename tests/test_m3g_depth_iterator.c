@@ -1,5 +1,6 @@
 /* Compare the integer iterator to the original sequential double renderer,
  * including skipped rows in the second band and ties in the middle of a row. */
+#define NJ_M3G_TEST_SOFT_DOUBLE 1
 #include "../src/midp/m3g/depth.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,38 @@ static void check_plane(double start, double dx, double dy, int w, int h)
 }
 
 #if NJ_M3G_FAST_DEPTH
+/* Include the first and last Q25 points, equal vertices and one-bit
+ * perturbations that require the full binary64 subtraction. */
+static int check_depth_deltas(void)
+{
+    const float ndc[] = {
+        -1.f, -0.f, 0.f, 0.5f - 0x1p-25f, 0.5f, 0.5f + 0x1p-24f,
+        0.75f, 1.f - 0x1p-24f, 1.f, 1.f + 0x1p-23f
+    };
+    for (unsigned i = 0; i < sizeof(ndc)/sizeof(ndc[0]); ++i) {
+        double z = m3g_z_unit(ndc[i]);
+        if (z != 0.5 * ((double)ndc[i] + 1.0) || !m3g_z_finite(z)) return 0;
+    }
+    if (m3g_z_finite(NAN) || m3g_z_finite(INFINITY) || m3g_z_finite(-INFINITY) ||
+        !m3g_z_finite(-0.0) || !m3g_z_finite(0x1.fffffffffffffp1023)) return 0;
+    const double z[] = {
+        0.5, 0.5 + 0x1p-25, 0.75, 1.0 - 0x1p-25, 1.0,
+        0.5 - 0x1p-54, 0.5 + 0x1p-53, 1.0 - 0x1p-53, -0.5
+    };
+    const int n = (int)(sizeof(z) / sizeof(z[0]));
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+            for (int k = 0; k < n; ++k) {
+                const double depth[] = {z[i], z[j], z[k]};
+                float z0, a, b;
+                m3g_z_deltas(depth, &z0, &a, &b);
+                if (z0 != (float)(1.0 - z[i]) ||
+                    a != (float)(z[i] - z[j]) ||
+                    b != (float)(z[i] - z[k])) return 0;
+            }
+    return 1;
+}
+
 static int check_fixed_only(void)
 {
     const float xy[] = {0.5f,0.5f, 64.5f,0.5f, 0.5f,64.5f};
@@ -50,7 +83,7 @@ static int check_fixed_only(void)
     /* Binary-exact gradients with an integer tie at the origin. Both
      * clamp boundaries are reached by extrapolating beyond the triangle. */
     for (int y = 0; y <= 80; ++y) {
-        m3g_z full, tail;
+        m3g_z full = {0}, tail = {0};
         int skip = y % 13;
         m3g_z_begin(&full, &p, y, 0);
         m3g_z_begin(&tail, &p, y, skip);
@@ -68,6 +101,10 @@ static int check_fixed_only(void)
 int main(void)
 {
 #if NJ_M3G_FAST_DEPTH
+    if (!check_depth_deltas()) {
+        fprintf(stderr, "depth delta mismatch\n");
+        return 1;
+    }
     if (!check_fixed_only()) {
         fprintf(stderr, "fixed-only depth plane failed\n");
         return 1;

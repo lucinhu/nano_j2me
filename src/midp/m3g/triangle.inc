@@ -52,8 +52,8 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         return 0u;
     }
     if (!isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1) ||
-        !isfinite(x2) || !isfinite(y2) || !isfinite(area) || !isfinite(depth[0]) ||
-        !isfinite(depth[1]) || !isfinite(depth[2]) || !isfinite(inv[0]) ||
+        !isfinite(x2) || !isfinite(y2) || !isfinite(area) || !m3g_z_finite(depth[0]) ||
+        !m3g_z_finite(depth[1]) || !m3g_z_finite(depth[2]) || !isfinite(inv[0]) ||
         !isfinite(inv[1]) || !isfinite(inv[2]) || area == 0.0f) {
         return 0u;
     }

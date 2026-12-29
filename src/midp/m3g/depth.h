@@ -5,6 +5,55 @@
 #include "nj2me/nj_types.h"
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
+
+/* Avoid soft binary64 helpers only for IEEE-754 binary32/binary64.
+ * The iterator test also exercises this path on development hosts. */
+#if NJ_M3G_FAST_DEPTH && \
+    ((defined(__riscv) && __riscv_xlen == 32 && \
+      (!defined(__riscv_flen) || __riscv_flen < 64)) || defined(NJ_M3G_TEST_SOFT_DOUBLE)) && \
+    __FLT_MANT_DIG__ == 24 && __FLT_MAX_EXP__ == 128 && __SIZEOF_FLOAT__ == 4 && \
+    __DBL_MANT_DIG__ == 53 && __DBL_MAX_EXP__ == 1024 && __SIZEOF_DOUBLE__ == 8
+#define NJ_M3G_SOFT_DOUBLE 1
+#else
+#define NJ_M3G_SOFT_DOUBLE 0
+#endif
+
+/* Classify the binary64 exponent directly on RV32 without hardware
+ * double precision. GCC otherwise emits two soft comparisons per
+ * component inside the triangle setup. Discard either sign of infinity
+ * and all quiet/signalling NaNs. */
+static inline int m3g_z_finite(double z)
+{
+#if NJ_M3G_SOFT_DOUBLE
+    uint64_t bits;
+    memcpy(&bits, &z, sizeof(bits));
+    return (bits & UINT64_C(0x7ff0000000000000)) != UINT64_C(0x7ff0000000000000);
+#else
+    return isfinite(z);
+#endif
+}
+
+/* A common perspective projection places distant vertices at NDC z in
+ * [1/2, 1). There z = 1/2 + m * 2^-24 for a 23-bit fraction m. The
+ * default viewport maps it exactly to 3/4 + m * 2^-25. Construct that
+ * binary64 mantissa directly on RV32 without hardware double arithmetic.
+ * Other values retain the original arithmetic and rounding. */
+static inline double m3g_z_unit(float z)
+{
+#if NJ_M3G_SOFT_DOUBLE
+    uint32_t bits;
+    memcpy(&bits, &z, sizeof(bits));
+    if ((bits >> 23) == 126u) {
+        uint64_t mapped = UINT64_C(0x3fe8000000000000) |
+                          ((uint64_t)(bits & 0x007fffffu) << 28);
+        double result;
+        memcpy(&result, &mapped, sizeof(result));
+        return result;
+    }
+#endif
+    return 0.5 * ((double)z + 1.0);
+}
 
 static inline nj_s4 sw_depth_key(double key, int clamp)
 {
@@ -43,6 +92,34 @@ static inline int64_t m3g_z_q32(float value)
     return q - q / INT64_C(16777216);
 }
 
+/* Window depths from the default viewport often have the form
+ * 1/2 + n * 2^-25. When all three are on that grid, both differences
+ * and 1 - depth[0] have at most 24 significant bits. Convert the signed
+ * numerators directly on RV32 instead of calling six soft-double helpers.
+ * A single extra fractional bit must fall back to the original arithmetic. */
+static inline void m3g_z_deltas(const double depth[3], float *z0, float *a, float *b)
+{
+#if NJ_M3G_SOFT_DOUBLE
+    uint64_t u, v, w;
+    memcpy(&u, depth, sizeof(u));
+    memcpy(&v, depth + 1, sizeof(v));
+    memcpy(&w, depth + 2, sizeof(w));
+    if ((u >> 52) == 0x3feu && (v >> 52) == 0x3feu && (w >> 52) == 0x3feu &&
+        !((u | v | w) & 0x0fffffffu)) {
+        int x = (int)((u >> 28) & 0xffffffu);
+        int y = (int)((v >> 28) & 0xffffffu);
+        int z = (int)((w >> 28) & 0xffffffu);
+        *z0 = (0x1000000 - x) * 0x1p-25f;
+        *a = (x - y) * 0x1p-25f;
+        *b = (x - z) * 0x1p-25f;
+        return;
+    }
+#endif
+    *z0 = (float)(1.0 - depth[0]);
+    *a = (float)(depth[0] - depth[1]);
+    *b = (float)(depth[0] - depth[2]);
+}
+
 /* Sloped software triangles only. Keep the differences in the source
  * precision until after subtraction, especially for distant geometry.
  * The same absolute origin and Q32 slopes seed both render bands. */
@@ -55,8 +132,8 @@ static inline int m3g_z_prepare_fast(m3g_z_plane *p, const double depth[3],
     float ox = (float)x + 0.5f - xy[0], oy = (float)y + 0.5f - xy[1];
     if (width > 2048 || height > 2048 || !isfinite(ia) || ia == 0.f ||
         !((fabsf(ax * by) + fabsf(bx * ay)) * fabsf(ia) <= 256.f)) return 0;
-    float z0 = (float)(1.0 - depth[0]);
-    float a = (float)(depth[0] - depth[1]), b = (float)(depth[0] - depth[2]);
+    float z0, a, b;
+    m3g_z_deltas(depth, &z0, &a, &b);
     float u = a * by, v = b * ay, s = ax * b, t = bx * a;
     /* A quad split diagonally must keep a single depth key all the way
      * across an axis-aligned ramp. Include near cancellation here since
