@@ -1,5 +1,4 @@
-/* Timer lifecycle regressions: stale Rally callbacks must stop their own
- * timer without retaining its queue/thread or delaying unrelated timers. */
+/* MIDP Timer lifecycle: stale tasks, fatal callbacks and queue isolation. */
 #include "nj2me/nj.h"
 #include "nj2me/nj_port_headless.h"
 #include "nj_internal.h"
@@ -7,11 +6,32 @@
 #include <stdio.h>
 #include <string.h>
 
-/* javac --release 8: class TimerFixture extends java.util.TimerTask {
- * public int runs; public boolean fail;
- * public void run() { runs++; if (fail) throw new NullPointerException(); }
+/* javac --release 8 -g:none: class TimerFixture extends java.util.TimerTask {
+ * public int runs; public boolean fail, fatal;
+ * public void run() {
+ *     runs++;
+ *     if (fail) throw new NullPointerException();
+ *     if (fatal) throw new Error();
+ * }
  * } */
-static const nj_u1 task_class[] = {202,254,186,190,0,0,0,52,0,26,10,0,2,0,3,7,0,4,12,0,5,0,6,1,0,19,106,97,118,97,47,117,116,105,108,47,84,105,109,101,114,84,97,115,107,1,0,6,60,105,110,105,116,62,1,0,3,40,41,86,9,0,8,0,9,7,0,10,12,0,11,0,12,1,0,12,84,105,109,101,114,70,105,120,116,117,114,101,1,0,4,114,117,110,115,1,0,1,73,9,0,8,0,14,12,0,15,0,16,1,0,4,102,97,105,108,1,0,1,90,7,0,18,1,0,30,106,97,118,97,47,108,97,110,103,47,78,117,108,108,80,111,105,110,116,101,114,69,120,99,101,112,116,105,111,110,10,0,17,0,3,1,0,4,67,111,100,101,1,0,15,76,105,110,101,78,117,109,98,101,114,84,97,98,108,101,1,0,3,114,117,110,1,0,13,83,116,97,99,107,77,97,112,84,97,98,108,101,1,0,10,83,111,117,114,99,101,70,105,108,101,1,0,17,84,105,109,101,114,70,105,120,116,117,114,101,46,106,97,118,97,0,49,0,8,0,2,0,0,0,2,0,1,0,11,0,12,0,0,0,1,0,15,0,16,0,0,0,2,0,1,0,5,0,6,0,1,0,20,0,0,0,29,0,1,0,1,0,0,0,5,42,183,0,1,177,0,0,0,1,0,21,0,0,0,6,0,1,0,0,0,1,0,1,0,22,0,6,0,1,0,20,0,0,0,67,0,3,0,1,0,0,0,26,42,89,180,0,7,4,96,181,0,7,42,180,0,13,153,0,11,187,0,17,89,183,0,19,191,177,0,0,0,2,0,21,0,0,0,14,0,3,0,0,0,5,0,10,0,6,0,25,0,7,0,23,0,0,0,3,0,1,25,0,1,0,24,0,0,0,2,0,25};
+static const nj_u1 task_class[] = {
+    202,254,186,190,0,0,0,52,0,29,10,0,2,0,3,7,0,4,12,0,5,0,6,1,
+    0,19,106,97,118,97,47,117,116,105,108,47,84,105,109,101,114,84,97,115,107,1,0,6,
+    60,105,110,105,116,62,1,0,3,40,41,86,9,0,8,0,9,7,0,10,12,0,11,0,
+    12,1,0,12,84,105,109,101,114,70,105,120,116,117,114,101,1,0,4,114,117,110,115,1,
+    0,1,73,9,0,8,0,14,12,0,15,0,16,1,0,4,102,97,105,108,1,0,1,90,
+    7,0,18,1,0,30,106,97,118,97,47,108,97,110,103,47,78,117,108,108,80,111,105,110,
+    116,101,114,69,120,99,101,112,116,105,111,110,10,0,17,0,3,9,0,8,0,21,12,0,
+    22,0,16,1,0,5,102,97,116,97,108,7,0,24,1,0,15,106,97,118,97,47,108,97,
+    110,103,47,69,114,114,111,114,10,0,23,0,3,1,0,4,67,111,100,101,1,0,3,114,
+    117,110,1,0,13,83,116,97,99,107,77,97,112,84,97,98,108,101,0,32,0,8,0,2,
+    0,0,0,3,0,1,0,11,0,12,0,0,0,1,0,15,0,16,0,0,0,1,0,22,
+    0,16,0,0,0,2,0,0,0,5,0,6,0,1,0,26,0,0,0,17,0,1,0,1,
+    0,0,0,5,42,183,0,1,177,0,0,0,0,0,1,0,27,0,6,0,1,0,26,0,
+    0,0,63,0,3,0,1,0,0,0,41,42,89,180,0,7,4,96,181,0,7,42,180,0,
+    13,153,0,11,187,0,17,89,183,0,19,191,42,180,0,20,153,0,11,187,0,23,89,183,
+    0,25,191,177,0,0,0,1,0,28,0,0,0,4,0,2,25,14,0,0,
+};
 
 static int failures;
 static nj_u4 clock_ms;
@@ -107,11 +127,31 @@ int main(void)
     CHECK(nj_take_exception(vm) != NULL);
     cancel(vm, timer); step(vm);
 
-    /* A throwing periodic callback cancels its queue and leaves a second
-     * Timer running. Scheduling onto the failed Timer must be rejected. */
+    /* A stale repaint callback throws after a MIDlet switches screens.
+     * Keep the same Timer alive for the queued task and its replacement. */
+    timer = make(vm, "java/util/Timer");
+    bad = make(vm, "TimerFixture"); later = make(vm, "TimerFixture");
+    nj_field_write_int(vm, bad, field(vm, "TimerFixture", "fail", "Z"), 1);
+    CHECK(schedule(vm, timer, bad, 0, 10) == NJ_OK);
+    CHECK(schedule(vm, timer, later, 100, 0) == NJ_OK);
+    step(vm);
+    CHECK(runs(vm, bad) == 1); CHECK(vm->exception == NULL);
+    CHECK(schedule(vm, timer, bad, 0, 0) != NJ_OK);
+    CHECK(nj_take_exception(vm) != NULL);
+    task = make(vm, "TimerFixture");
+    CHECK(schedule(vm, timer, task, 0, 0) == NJ_OK);
+    clock_ms += 20; step(vm);
+    CHECK(runs(vm, bad) == 1); CHECK(runs(vm, task) == 1); CHECK(runs(vm, later) == 0);
+    clock_ms += 80; step(vm);
+    CHECK(runs(vm, bad) == 1); CHECK(runs(vm, later) == 1);
+    queue_empty(vm, timer);
+    cancel(vm, timer); step(vm);
+
+    /* An Error still terminates the Timer. New scheduling must be rejected
+     * and another Timer must remain unaffected. */
     timer = make(vm, "java/util/Timer"); other = make(vm, "java/util/Timer");
     bad = make(vm, "TimerFixture"); later = make(vm, "TimerFixture"); good = make(vm, "TimerFixture");
-    nj_field_write_int(vm, bad, field(vm, "TimerFixture", "fail", "Z"), 1);
+    nj_field_write_int(vm, bad, field(vm, "TimerFixture", "fatal", "Z"), 1);
     CHECK(schedule(vm, timer, bad, 0, 10) == NJ_OK);
     CHECK(schedule(vm, timer, later, 100, 0) == NJ_OK);
     CHECK(schedule(vm, other, good, 0, 10) == NJ_OK);
