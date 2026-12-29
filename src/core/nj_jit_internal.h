@@ -5,6 +5,8 @@
 #include "nj_internal.h"
 
 #if NJ_ENABLE_JIT
+#include "nj2me/nj_jit.h"
+
 /* One bounded block. Stack requirements are relative to its incoming sp;
  * native code only touches frame slots and caller-saved registers. It never
  * calls C, allocates, throws, or changes frames.
@@ -283,8 +285,87 @@ typedef struct nj_jit_ticket {
     struct nj_jit_entry *entry;
     nj_u2 *cell;    /* this site's probe-map cell; valid until execute returns */
 } nj_jit_ticket;
+
+/* Interpreter and runtime share the live map. Its cells may be moved by
+ * compaction or dropped at eviction, so never retain one across probes. */
+#define JIT_CODE_SETS (NJ_JIT_CACHE_ENTRIES / NJ_JIT_CACHE_WAYS)
+#define JIT_ARENA_CELLS (NJ_JIT_METHOD_ARENA_BYTES / 2u)
+#define JIT_METHOD_BUCKETS 256u
+
+#define JIT_CELL_REFUSED 0x4000u
+
+#define JIT_COUNTERS(X) \
+    X(executed_blocks) X(linked_blocks) X(bytecodes) X(method_map_evictions) X(faults)
+#define JIT_DETAILS(X) \
+    X(queries) X(code_hits) X(cold_skips) X(negative_hits) \
+    X(probe_only_skips) X(budget_skips) X(stack_skips)
+
+typedef struct nj_jit_method {
+    const nj_method *method;
+    nj_u4 off;   /* first cell in the arena, or 0xFFFFFFFF when unmapped */
+    nj_u2 pcs;   /* method->code_len when mapped */
+    nj_u4 usage; /* LRU stamp */
+    nj_u2 next;  /* method hash chain; slot index + 1, zero is the end */
+} nj_jit_method;
+
+struct nj_jit {
+    struct nj_engine base;
+    nj_vm *vm;
+    nj_jit_stats stats;
+    nj_jit_mode mode;
+    nj_u4 allocation_backoff;
+    /* Hot-path cache: consecutive probes almost always stay in one method, so
+     * the map lookup collapses to a pointer compare. Invalidated whenever the
+     * arena moves a method's cells. */
+    const nj_method *cur_method;
+    nj_u2 *cur_map;
+    /* Conservative per-method PC filters used only under allocation pressure.
+     * Colliding methods/PCs admit extra probes; they must never hide live code. */
+    nj_u4 code_methods[JIT_METHOD_BUCKETS];
+#if NJ_JIT_STATS
+    struct {
+#define JIT_U32(name) nj_u4 name;
+        JIT_COUNTERS(JIT_U32)
+        JIT_DETAILS(JIT_U32)
+#undef JIT_U32
+        nj_u4 block_lengths[5];
+    } pending;
+#endif
+    nj_jit_entry entries[NJ_JIT_CACHE_ENTRIES];
+    nj_jit_method methods[NJ_JIT_METHOD_ENTRIES];
+    nj_u2 method_heads[JIT_METHOD_BUCKETS];
+    nj_u2 cells[JIT_ARENA_CELLS];
+    nj_u1 code_next[JIT_CODE_SETS];
+    /* Refusals must survive map recycling and tickets without a map cell. */
+    nj_u1 code_refused[NJ_JIT_CACHE_ENTRIES];
+    nj_u4 arena_used;
+    nj_u4 usage_tick;
+    void *backend_scratch;
+    nj_size backend_scratch_size;
+    nj_u1 compile_buf[NJ_JIT_MAX_CODE_BYTES];
+};
+
 /* A delegated external engine or probe-only session must see every call. */
-int nj_jit_is_executing(const nj_vm *vm);
+static inline int nj_jit_is_executing(const nj_vm *vm)
+{
+    return vm->jit && vm->engine == &vm->jit->base &&
+           vm->jit->mode == NJ_JIT_MODE_EXECUTE;
+}
+
+/* The caller has checked vm->jit and the bytecode bounds. Only a refusal in
+ * the current method can skip a probe. Backoff must still consume each probe
+ * and detailed builds must account for every query and negative hit. */
+static inline int nj_jit_site_refused(const nj_vm *vm, const nj_method *m, nj_u4 pc)
+{
+#if NJ_JIT_STATS && NJ_JIT_DETAILED_STATS
+    (void)vm; (void)m; (void)pc;
+    return 0;
+#else
+    const struct nj_jit *jit = vm->jit;
+    return jit->cur_method == m && jit->cur_map && !jit->allocation_backoff &&
+           jit->cur_map[pc] == JIT_CELL_REFUSED;
+#endif
+}
 
 /* Frame-local conservative PC mask (bit pc % 32). Refresh on frame changes,
  * quantum resume and failed execution. During allocation backoff it includes

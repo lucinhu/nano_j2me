@@ -1464,9 +1464,9 @@ static const char *nj_recv_type_name(const nj_object *o, char *buf, nj_u4 buflen
 }
 
 #if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
-/* Out-of-line JIT probe/execute loop so replicated DISPATCH() paths and
- * nj_interp_run register allocation stay compact on embedded I-caches. */
-static inline int interp_try_jit(
+/* The caller checked the first site. Recheck native exits here, including
+ * capacity-split continuations. Keep pc/sp in this activation on RV32. */
+NJ_ALWAYS_INLINE int interp_try_jit(
     nj_vm *vm, nj_frame *fr, const nj_method *m,
     nj_u4 *pc_p, nj_value **sp_p, nj_u4 *quantum_p,
     nj_u4 *insns_p, nj_u4 *probe_mask_p)
@@ -1478,9 +1478,9 @@ static inline int interp_try_jit(
     nj_u4 quantum = *quantum_p;
     nj_jit_ticket ticket;
 
-    while (pc < code_len && nj_jit_opcode_candidate(code[pc]) &&
-           nj_jit_probe(vm, fr, pc, sp, quantum, &ticket)) {
+    do {
         nj_u4 n;
+        if (!nj_jit_probe(vm, fr, pc, sp, quantum, &ticket)) break;
         /* Only compilation can enter port callbacks. A cached leaf keeps
          * PC, SP and the instruction count local until the next safepoint. */
         if (!ticket.entry) {
@@ -1508,7 +1508,7 @@ static inline int interp_try_jit(
             *quantum_p = 0u;
             return 1;
         }
-    }
+    } while (pc < code_len && nj_jit_opcode_candidate(code[pc]));
     *pc_p = pc;
     *sp_p = sp;
     *quantum_p = quantum;
@@ -2147,8 +2147,8 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
  * their new pc/sp to this activation, including when a guard fails. */
 #if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
 #define NJ_TRY_JIT() do {                                              \
-        if (vm->jit && interp_try_jit(vm, fr, m, &pc, &sp, &quantum,   \
-                                      &insns_, &jit_probe_mask)) {     \
+        if (interp_try_jit(vm, fr, m, &pc, &sp, &quantum,              \
+                           &insns_, &jit_probe_mask)) {                 \
             return NJ_ERR_YIELD;                                       \
         }                                                              \
     } while (0)
@@ -2160,6 +2160,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             ((m)->jit_flags & NJ_METHOD_JIT_ADMITTED) != 0u) {           \
             jit_probe_mask = 0xffffffffu;                               \
         } else if (!vm->jit ||                                          \
+                   ((m)->jit_flags & NJ_METHOD_JIT_EXCLUDED) != 0u ||    \
                    (m)->code_len < (nj_u4)NJ_JIT_MIN_METHOD_BYTECODES) { \
             jit_probe_mask = 0u;                                        \
         } else {                                                        \
@@ -2173,7 +2174,8 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
     (jit_probe_mask && (pc == 0u || nj_jit_probe_boundary(op)))
 #define NJ_PROBE_PC() do {                                              \
         if ((jit_probe_mask & ((nj_u4)1u << (pc & 31u))) && vm->jit &&  \
-            pc < code_len && nj_jit_opcode_candidate(code[pc])) {       \
+            pc < code_len && nj_jit_opcode_candidate(code[pc]) &&       \
+            !nj_jit_site_refused(vm, m, pc)) {                           \
             NJ_TRY_JIT();                                               \
         }                                                               \
     } while (0)

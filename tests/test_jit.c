@@ -576,6 +576,15 @@ static void probe_contract(void)
             CHECK(attempts == 0 && commits == 0 && frees == 0);
         }
     }
+    /* Reuse only the exact refusal, never the ready entry or the same PC
+     * in another method. Detailed counters must still go through probe. */
+    {
+        nj_u4 rejected = NJ_JIT_MIN_BLOCK_INSNS + 1u;
+        nj_method other = m;
+        CHECK(!nj_jit_site_refused(vm, &m, 0));
+        CHECK(!nj_jit_site_refused(vm, &other, rejected));
+        CHECK(nj_jit_site_refused(vm, &m, rejected) == !NJ_JIT_DETAILED_STATS);
+    }
     CHECK(nj_jit_get_stats(vm, &stats) && stats.unsupported_blocks == 1);
 #if NJ_JIT_MIN_BLOCK_INSNS > 1
     CHECK(stats.short_blocks == 1);
@@ -799,6 +808,9 @@ static void allocation_cooldown(void)
     CHECK(attempts == 1 && allocations == 0);
     CHECK(nj_jit_get_stats(vm, &before) && before.memory_failures == 1);
     CHECK(vm->jit_probe_full == 0u);
+    /* The failed site is marked refused, but cooldown still consumes
+     * ordinary probes until new code allocations may be attempted. */
+    CHECK(!nj_jit_site_refused(vm, &methods[0], 0));
 
     /* Another site stays eligible, but is not emitted while allocation is
      * unavailable. Its frame is deliberately stale to catch probe writes. */

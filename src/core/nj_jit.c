@@ -14,20 +14,15 @@
 #include "nj2me/nj_jit.h"
 
 #if NJ_ENABLE_JIT
-#define JIT_CODE_SETS (NJ_JIT_CACHE_ENTRIES / NJ_JIT_CACHE_WAYS)
-#define JIT_ARENA_CELLS (NJ_JIT_METHOD_ARENA_BYTES / 2u)
 /* Count probe/hint opportunities, not wall time. Frame refreshes also advance
  * this counter, so filtering a whole method cannot prevent future retries. */
 #define JIT_ALLOCATION_BACKOFF 1024u
-#define JIT_METHOD_BUCKETS 256u
-
 /* Cell states, in one 16-bit word per bytecode offset:
  *   0x0000..0x3FFF  heat counter (0 = never probed)
  *   0x4000          refused: unsupported, short, or a failed compile
  *   0x5000..0x5FFF  evicted: additional cold probes before heating again
  *   0x6000|insns    analyzed; awaiting compile (or a probe-only measurement)
  *   0x8000|slot     compiled; low ten bits are the code-cache entry index   */
-#define JIT_CELL_REFUSED 0x4000u
 #define JIT_CELL_READMIT 0x5000u
 /* Repeated evictions allocate and seal code only to free it shortly after.
  * Spend eight heat intervals interpreting a recently evicted site before it
@@ -40,63 +35,6 @@
 #define JIT_CELL_COMPILED 0x8000u
 #define JIT_CELL_SLOT_MASK 0x3ffu
 #define JIT_CELL_HEAT_MASK 0x3fffu
-
-#define JIT_COUNTERS(X) \
-    X(executed_blocks) X(linked_blocks) X(bytecodes) X(method_map_evictions) X(faults)
-#define JIT_DETAILS(X) \
-    X(queries) X(code_hits) X(cold_skips) X(negative_hits) \
-    X(probe_only_skips) X(budget_skips) X(stack_skips)
-
-typedef struct nj_jit_method {
-    const nj_method *method;
-    nj_u4 off;   /* first cell in the arena, or 0xFFFFFFFF when unmapped */
-    nj_u2 pcs;   /* method->code_len when mapped */
-    nj_u4 usage; /* LRU stamp */
-    nj_u2 next;  /* method hash chain; slot index + 1, zero is the end */
-} nj_jit_method;
-
-struct nj_jit {
-    struct nj_engine base;
-    nj_vm *vm;
-    nj_jit_stats stats;
-    nj_jit_mode mode;
-    nj_u4 allocation_backoff;
-    /* Hot-path cache: consecutive probes almost always stay in one method, so
-     * the map lookup collapses to a pointer compare. Invalidated whenever the
-     * arena moves a method's cells. */
-    const nj_method *cur_method;
-    nj_u2 *cur_map;
-    /* Conservative per-method PC filters used only under allocation pressure.
-     * Colliding methods/PCs admit extra probes; they must never hide live code. */
-    nj_u4 code_methods[JIT_METHOD_BUCKETS];
-#if NJ_JIT_STATS
-    struct {
-#define JIT_U32(name) nj_u4 name;
-        JIT_COUNTERS(JIT_U32)
-        JIT_DETAILS(JIT_U32)
-#undef JIT_U32
-        nj_u4 block_lengths[5];
-    } pending;
-#endif
-    nj_jit_entry entries[NJ_JIT_CACHE_ENTRIES];
-    nj_jit_method methods[NJ_JIT_METHOD_ENTRIES];
-    nj_u2 method_heads[JIT_METHOD_BUCKETS];
-    nj_u2 cells[JIT_ARENA_CELLS];
-    nj_u1 code_next[JIT_CODE_SETS];
-    /* Refusals must survive map recycling and tickets without a map cell. */
-    nj_u1 code_refused[NJ_JIT_CACHE_ENTRIES];
-    nj_u4 arena_used;
-    nj_u4 usage_tick;
-    void *backend_scratch;
-    nj_size backend_scratch_size;
-    nj_u1 compile_buf[NJ_JIT_MAX_CODE_BYTES];
-};
-
-int nj_jit_is_executing(const nj_vm *vm)
-{
-    return vm->jit && vm->engine == &vm->jit->base &&
-           vm->jit->mode == NJ_JIT_MODE_EXECUTE;
-}
 
 nj_size nj_jit_metadata_size(void)
 {
