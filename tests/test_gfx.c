@@ -1008,6 +1008,37 @@ static void test_paint565(tctx *t)
     ts_free(&ts);
 }
 
+/* Every packed colour, with the discarded source bits both clear and
+ * set. A nonzero RGB value in a transparent border must remain invisible. */
+static void test_opaque565_packing(tctx *t)
+{
+    nj_u4 src[264];
+    nj_u2 dst[264], expected[264];
+    nj_image img = { .pixels = src, .format = NJ_PIXFMT_ARGB8888,
+                     .width = 264, .height = 1, .has_alpha = 1 };
+    nj_surface surf = { dst, 264, 1, sizeof(dst), NJ_PIXFMT_RGB565, 2 };
+    nj_gfx g;
+    nj_gfx_init(&g, &surf);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (unsigned high = 0; high < 256; ++high) {
+            for (unsigned x = 0; x < 264; ++x) {
+                dst[x] = expected[x] = (nj_u2)(0x4f53u + x);
+                src[x] = 0x00ffffffu - x;
+            }
+            for (unsigned x = 0; x < 256; ++x) {
+                nj_u4 v = (high << 8) | x;
+                expected[x + 4] = (nj_u2)v;
+                src[x + 4] = 0xff000000u | ((v & 0xf800u) << 8) |
+                             ((v & 0x7e0u) << 5) | ((v & 31u) << 3) |
+                             (pass ? 0x070307u : 0u);
+            }
+            nj_gfx_draw_region(&g, &img, 0, 0, 264, 1, NJ_TRANS_NONE,
+                               0, 0, NULL, 0, 0, NJ_ROP_PAINT);
+            CHECK(t, memcmp(dst, expected, sizeof(dst)) == 0);
+        }
+    }
+}
+
 /* Mix full opaque and transparent groups with partial alpha and every
  * possible four-pixel tail. The second output row is byte-aligned only. */
 static void test_paint565_groups(tctx *t)
@@ -2291,6 +2322,7 @@ int main(void)
     test_images(&t);
     test_paint565(&t);
     test_paint565_groups(&t);
+    test_opaque565_packing(&t);
     test_paint565_transformed_groups(&t);
     test_opaque_rop(&t);
     test_clip_isolation(&t);

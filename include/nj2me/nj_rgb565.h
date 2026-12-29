@@ -6,7 +6,20 @@
 
 static inline nj_u2 nj_argb_to_565(nj_u4 c)
 {
-    return (nj_u2)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+    /* The red and blue fields are 16 bits apart. Multiplication by
+     * 1 + 2^5 leaves red in bits 19..23 and a copy of blue in 8..12.
+     * The other two copies fall outside the selected 16-bit window.
+     * Green occupies 13..18, so a shift-add can insert it exactly. */
+    nj_u4 rb = c & 0x00f800f8u, g = c & 0x0000fc00u;
+#if defined(__riscv_zba) && defined(__riscv_mul)
+    /* RV32 GCC expands the multiply and shifts green before masking it,
+     * missing both the single multiply and the fused shift-add. */
+    __asm__("mul %0, %1, %2" : "=r"(rb) : "r"(rb), "r"(33u));
+    __asm__("sh3add %0, %1, %2" : "=r"(rb) : "r"(g), "r"(rb));
+    return (nj_u2)(rb >> 8);
+#else
+    return (nj_u2)((rb * 33u + (g << 3)) >> 8);
+#endif
 }
 
 /* Two 8-bit channels in separate 16-bit lanes. Each weighted sum is at
@@ -48,8 +61,11 @@ static inline void nj_rgb565_paint_pixel(nj_u2 *d, nj_u4 c)
  * destination memory, including on a write-allocate framebuffer. */
 static inline void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
 {
-    while (n >= 4) {
+    for (; n >= 4; n -= 4, d += 4, s += 4) {
         nj_u4 a = s[0], b = s[1], c = s[2], e = s[3];
+        /* Transparent borders frequently retain nonzero RGB values.
+         * Inspect the other alpha bytes only if the first one is zero. */
+        if ((a >> 24) == 0 && ((b | c | e) >> 24) == 0) continue;
         if ((a & b & c & e) >= 0xff000000u) {
             d[0] = nj_argb_to_565(a);
             if (a == b && a == c && a == e) {
@@ -62,15 +78,12 @@ static inline void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
         } else if (a == 0x80000000u && a == b && a == c && a == e) {
             for (int i = 0; i < 4; ++i)
                 d[i] = (nj_u2)((d[i] & 0xf7deu) >> 1);
-        } else if ((a | b | c | e) >> 24) {
+        } else {
             nj_rgb565_paint_pixel(d, a);
             nj_rgb565_paint_pixel(d + 1, b);
             nj_rgb565_paint_pixel(d + 2, c);
             nj_rgb565_paint_pixel(d + 3, e);
         }
-        d += 4;
-        s += 4;
-        n -= 4;
     }
     while (n-- > 0) nj_rgb565_paint_pixel(d++, *s++);
 }
