@@ -6056,6 +6056,8 @@ int main(void)
      */
     rms_dir = getenv("NANO_J2ME_RMS");
     if (!rms_dir || !*rms_dir) {
+        /* A clean checkout may run this test before any other output is created. */
+        (void)mkdir("tests/out", 0777);
         rms_dir = "tests/out/rms";
     }
     (void)mkdir(rms_dir, 0777);
