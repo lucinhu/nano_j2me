@@ -826,15 +826,19 @@ typedef struct {
  * after a volume event). Only the divisor stays constant. Multiplying
  * by the rounded-down reciprocal misses the exact quotient by at most
  * one for a 32-bit numerator. Retain full precision for longer spans. */
+static inline nj_s4 mid_decay_level(nj_u4 scaled, nj_u4 recip, nj_u4 span)
+{
+    nj_u4 level = (nj_u4)(((nj_u8)recip * scaled) >> 32);
+    if (scaled - level * span >= span) ++level;
+    return (nj_s4)level;
+}
+
 static nj_s4 mid_decay_amplitude(const mid_voice *v)
 {
     nj_u8 product = (nj_u8)v->amp0 * v->decay_left;
     if (product > UINT32_MAX)
         return (nj_s4)(product / v->decay_span);
-    nj_u4 scaled = (nj_u4)product;
-    nj_u4 level = (nj_u4)(((nj_u8)v->decay_recip * scaled) >> 32);
-    if (scaled - level * v->decay_span >= v->decay_span) ++level;
-    return (nj_s4)level;
+    return mid_decay_level((nj_u4)product, v->decay_recip, v->decay_span);
 }
 
 /*
@@ -1842,7 +1846,19 @@ static int mid_advance_decay(mid_voice *v)
 static inline nj_s4 mid_mix_tone(mid_mix *out, nj_u4 phase, nj_u4 wave, nj_s4 amp,
                                nj_s4 lp, nj_u4 filt_recip, nj_u4 gl, nj_u4 gr)
 {
-    nj_s4 raw = mid_tonal_sample(phase, wave) * amp / 32768;
+    /* Phase is centered for saws by the block mixer. The two
+     * divisions truncate toward zero. Since amp is nonnegative,
+     * both corrections depend only on the oscillator sign. */
+    nj_s4 t;
+    if (wave == MID_W_TRIANGLE) {
+        t = (nj_s4)(phase >> 16);
+        t = t < 32768 ? t * 2 - 32768 : 98303 - t * 2;
+    } else {
+        t = (nj_s4)phase >> 16;
+    }
+    /* trunc(3*t/4) = t - ceil(t/4) for t >= 0, t - floor(t/4) otherwise. */
+    nj_s4 sample = t - ((t + (t < 0 ? 0 : 3)) >> 2);
+    nj_s4 raw = (sample * amp + (t < 0 ? 32767 : 0)) >> 15;
     lp += ((raw - lp) * (nj_s4)filt_recip) >> 16;
     out->left += (lp * (nj_s4)gl) >> 15;
     out->right += (lp * (nj_s4)gr) >> 15;
@@ -1870,28 +1886,52 @@ static int mid_mix_voice(mid_voice *v, mid_mix *mix, nj_u4 first, nj_u4 count)
     /* A dry saw or triangle often spans a whole block without a pitch
      * envelope or attack. Its only amplitude changes are decay and release. */
     if ((wave == MID_W_TRIANGLE || wave == MID_W_SAW) && !v->pitch_left &&
-        !rev && !chor && j < limit && first + j - v->start >= v->attack) {
+        !rev && !chor && j < limit && first + j - v->start >= v->attack &&
+        (nj_u8)v->amp0 * v->decay_left <= UINT32_MAX) {
         const nj_u4 step = v->step, left = v->end - first;
+        const nj_u4 bias = wave == MID_W_SAW ? 0x80000000u : 0u;
+        phase ^= bias;
         const nj_u4 release = v->end ? v->release : 0u;
         if ((!v->decay_left || v->amp <= v->sustain) &&
             (!release || left - (limit - 1u) >= release)) {
             nj_s4 amp = v->amp;
-            for (; j < limit; ++j) {
+            mid_mix *ptr = mix + j;
+            const mid_mix *end = mix + limit;
+            do {
                 phase += step;
-                lp = mid_mix_tone(&mix[j], phase, wave, amp, lp, filt_recip, gl, gr);
-            }
+                lp = mid_mix_tone(ptr++, phase, wave, amp, lp, filt_recip, gl, gr);
+            } while (ptr != end);
         } else {
+            /* Controls cannot change mid-block. Keep envelope state
+             * local and publish it once, including on the final sample.
+             * The numerator only decreases after the entry check. */
+            nj_u4 remain = v->decay_left;
+            const nj_u4 span = v->decay_span, recip = v->decay_recip;
+            const nj_s4 level0 = v->amp0, sustain = v->sustain;
+            nj_s4 level = v->amp;
             for (; j < limit; ++j) {
                 nj_s4 amp;
-                if (!mid_advance_decay(v)) break;
-                amp = v->amp;
+                if (remain && level > sustain) {
+                    nj_u4 target = (nj_u4)level0 * --remain;
+                    level = mid_decay_level(target, recip, span);
+                    if (level <= sustain) {
+                        level = sustain;
+                        if (sustain <= 0) {
+                            v->active = 0;
+                            break;
+                        }
+                    }
+                }
+                amp = level;
                 if (left - j < release)
                     amp = amp * (nj_s4)(left - j) / (nj_s4)release;
                 phase += step;
                 lp = mid_mix_tone(&mix[j], phase, wave, amp, lp, filt_recip, gl, gr);
             }
+            v->amp = level;
+            v->decay_left = remain;
         }
-        v->phase = phase;
+        v->phase = phase ^ bias;
         v->lp = lp;
         return v->active && limit == count;
     }

@@ -810,6 +810,25 @@ int main(void)
         }
     }
 
+    /* CC91 forces the general mixer. Before the first comb returns
+     * (about 32 ms), it must agree byte for byte with dry tonal blocks,
+     * including both signs, phase wraps and the transition out of attack. */
+    {
+        static const nj_u1 programs[] = { 0u, 24u, 81u };
+        const nj_u4 prefix = NJ_MIDI_RATE / 40u;
+        for (nj_u4 i = 0; i < sizeof(programs); ++i) {
+            nj_u1 send[] = { 0xB0, 91, 127, 0, 0xC0, programs[i] };
+            nj_u4 nf = 0u, nr = 0u;
+            nj_u1 *dry = render_voiced(send + 4, 2u, 0, 73, &nf);
+            nj_u1 *ref = render_voiced(send, sizeof(send), 0, 73, &nr);
+            check(dry && ref && nf >= prefix && nr >= prefix &&
+                  !memcmp(dry, ref, prefix * 2u),
+                  "dry tonal blocks match the general mixer before the first reflection");
+            if (dry) t_free(NULL, dry);
+            if (ref) t_free(NULL, ref);
+        }
+    }
+
     /*
      * CC91 reverb send: 2,969 events in the corpus.  A note that is sent to
      * the room has to keep ringing after it stops, and a note that was never
