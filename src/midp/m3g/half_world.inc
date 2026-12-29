@@ -9,6 +9,22 @@ typedef struct {
     int stride, pitch, width, height, rgb565;
 } m3g_half_pass;
 
+/* Native-endian duplication works for either byte order. The viewport and
+ * its stride need not be word-aligned, so keep colour accesses as memcpy. */
+static inline nj_u4 m3g_double565(const nj_u1 *src)
+{
+    nj_u2 c;
+    memcpy(&c, src, sizeof(c));
+#if defined(__riscv_mul) && __riscv_xlen == 32 && defined(__GNUC__)
+    /* RV32 GCC strength-reduces the constant multiply to a shift and add. */
+    nj_u4 pair;
+    __asm__("mul %0, %1, %2" : "=r"(pair) : "r"((nj_u4)c), "r"(0x10001u));
+    return pair;
+#else
+    return (nj_u4)c * 0x10001u;
+#endif
+}
+
 static void m3g_half_finish(m3g_half_pass *p)
 {
     if (!p->pixels) return;
@@ -19,11 +35,27 @@ static void m3g_half_finish(m3g_half_pass *p)
         const nj_s4 *z = p->depth + (nj_size)y * p->pitch;
         nj_s4 *out = p->depth + (nj_size)(2 * y) * p->pitch;
         nj_s4 *next_z = out + p->pitch;
+        /* Row zero overlaps itself. Read the whole group before writing
+         * either row, for both pixels and depth. Handle the left tail last. */
         if (p->rgb565) {
-            for (int x = p->width - 1; x >= 0; --x) {
-                nj_u2 c;
-                memcpy(&c, src + 2 * x, sizeof(c));
-                nj_u4 pair = (nj_u4)c | ((nj_u4)c << 16);
+            int x = p->width;
+            while (x >= 4) {
+                x -= 4;
+                nj_u4 a = m3g_double565(src + 2 * x + 0);
+                nj_u4 b = m3g_double565(src + 2 * x + 2);
+                nj_u4 c = m3g_double565(src + 2 * x + 4);
+                nj_u4 d = m3g_double565(src + 2 * x + 6);
+                memcpy(dst + 4 * x, &a, sizeof(a));
+                memcpy(dst + 4 * x + 4, &b, sizeof(b));
+                memcpy(dst + 4 * x + 8, &c, sizeof(c));
+                memcpy(dst + 4 * x + 12, &d, sizeof(d));
+                memcpy(next + 4 * x, &a, sizeof(a));
+                memcpy(next + 4 * x + 4, &b, sizeof(b));
+                memcpy(next + 4 * x + 8, &c, sizeof(c));
+                memcpy(next + 4 * x + 12, &d, sizeof(d));
+            }
+            while (x-- > 0) {
+                nj_u4 pair = m3g_double565(src + 2 * x);
                 memcpy(dst + 4 * x, &pair, sizeof(pair));
                 memcpy(next + 4 * x, &pair, sizeof(pair));
             }
@@ -37,7 +69,23 @@ static void m3g_half_finish(m3g_half_pass *p)
                 memcpy(next + 8 * x + 4, &c, sizeof(c));
             }
         }
-        for (int x = p->width - 1; x >= 0; --x) {
+        int x = p->width;
+        while (x >= 4) {
+            x -= 4;
+            nj_s4 a = z[x];
+            nj_s4 b = z[x + 1];
+            nj_s4 c = z[x + 2];
+            nj_s4 d = z[x + 3];
+            out[2 * x] = out[2 * x + 1] = a;
+            out[2 * x + 2] = out[2 * x + 3] = b;
+            out[2 * x + 4] = out[2 * x + 5] = c;
+            out[2 * x + 6] = out[2 * x + 7] = d;
+            next_z[2 * x] = next_z[2 * x + 1] = a;
+            next_z[2 * x + 2] = next_z[2 * x + 3] = b;
+            next_z[2 * x + 4] = next_z[2 * x + 5] = c;
+            next_z[2 * x + 6] = next_z[2 * x + 7] = d;
+        }
+        while (x-- > 0) {
             nj_s4 key = z[x];
             out[2 * x] = out[2 * x + 1] = key;
             next_z[2 * x] = next_z[2 * x + 1] = key;
@@ -46,6 +94,7 @@ static void m3g_half_finish(m3g_half_pass *p)
     p->pixels = NULL;
 }
 
+#ifndef NJ_M3G_HALF_RESOLVE_ONLY
 /* Only a solid colour and depth clear makes the quarter an exact seed.
  * Partial viewports, image backgrounds and mixed CPU/GPU passes keep the
  * original framebuffer. A fresh setup gets full dimensions from the
@@ -76,3 +125,4 @@ static int m3g_half_setup(m3g_half_pass *p, m3g_jr *r)
     r->hh *= 0.5f;
     return 1;
 }
+#endif

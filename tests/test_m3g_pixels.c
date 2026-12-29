@@ -1,6 +1,9 @@
 /* Check the fixed-point sampler and packed blend against the original scalar
  * equations. Exercise unaligned pixels, clamp borders and half-weight ties. */
 #include "../src/midp/m3g/pixels.h"
+#define NJ_M3G_HALF_RESOLVE_ONLY
+#include "../src/midp/m3g/half_world.inc"
+#undef NJ_M3G_HALF_RESOLVE_ONLY
 #include <stdio.h>
 #include <stdlib.h>
 #include <float.h>
@@ -117,8 +120,46 @@ static int check_repeat(void)
            sw_clamp_unit(-INFINITY) == 0.f;
 }
 
+/* The reduced pass lives in the upper left of its own output. Derive
+ * expected bytes from the untouched input and check both row paddings. */
+static int check_half_resolve(void)
+{
+    enum { W = 9, H = 5, BYTES = 16 + 2 * H * (8 * W + 3),
+           KEYS = 2 + 2 * H * (2 * W + 3) };
+    nj_u1 buf[BYTES], ref[BYTES];
+    nj_s4 z[KEYS], ref_z[KEYS];
+    for (int bpp = 2; bpp <= 4; bpp += 2)
+        for (int w = 1; w <= W; ++w)
+            for (int off = 0; off < 4; ++off)
+                for (int pad = 0; pad < 4; ++pad) {
+                    int base = 4 + off, stride = 2 * w * bpp + pad;
+                    int pitch = 2 * w + pad;
+                    for (int i = 0; i < BYTES; ++i) buf[i] = (nj_u1)(i * 73 + 47);
+                    for (int i = 0; i < KEYS; ++i) z[i] = (i - KEYS/2) * 1010101;
+                    memcpy(ref, buf, sizeof(buf));
+                    memcpy(ref_z, z, sizeof(z));
+                    for (int y = 0; y < 2 * H; ++y)
+                        for (int x = 0; x < 2 * w; ++x) {
+                            memcpy(ref + base + y * stride + x * bpp,
+                                   buf + base + (y/2) * stride + (x/2) * bpp, bpp);
+                            ref_z[1 + y * pitch + x] = z[1 + (y/2) * pitch + x/2];
+                        }
+                    m3g_half_pass p = {buf + base, z + 1, stride, pitch, w, H, bpp == 2};
+                    m3g_half_finish(&p);
+                    if (p.pixels) return 0;
+                    m3g_half_finish(&p);
+                    if (memcmp(buf, ref, sizeof(buf)) || memcmp(z, ref_z, sizeof(z))) {
+                        fprintf(stderr, "half resolve bpp=%d w=%d off=%d pad=%d\n",
+                                bpp, w, off, pad);
+                        return 0;
+                    }
+                }
+    return 1;
+}
+
 int main(void)
 {
+    if (!check_half_resolve()) return 10;
     if (!check_repeat()) return 8;
     nj_u1 pixels[64*64*4 + 4];
     for (unsigned i = 0; i < sizeof(pixels); ++i) pixels[i] = (nj_u1)(rnd() >> 24);
