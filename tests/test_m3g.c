@@ -3107,6 +3107,31 @@ static void test_animation(nj_vm *vm)
                 a[0].i = -1;
                 call(vm, node, CLS("Object3D"), "animate", "(I)I", a, &r);
                 check(r.i == 0, "a negative time is the JSR's invalid time (0)");
+
+                /* A warm field cache must still observe a changed key,
+                 * a replacement controller and its new playback speed. */
+                kfs_set_key3(vm, kfs, 1, 1000, 16.0f, 0.0f, 0.0f);
+                ctl = make(vm, CLS("AnimationController"));
+                check(ctl != NULL, "a second animation controller");
+                if (ctl) {
+                    a[0].r = ctl;
+                    call(vm, track, CLS("AnimationTrack"), "setController",
+                         "(L" CLS("AnimationController") ";)V", a, NULL);
+                    a[0].f = 2.0f;
+                    a[1].i = 0;
+                    call(vm, ctl, CLS("AnimationController"), "setSpeed", "(FI)V", a, NULL);
+                    a[0].i = 250;
+                    call(vm, node, CLS("Object3D"), "animate", "(I)I", a, &r);
+                    check(fabsf(node_matrix(vm, node, 3) - 8.0f) < 1e-4f,
+                          "a changed key and controller affect the next sample");
+
+                    a[0].f = 0.0f;
+                    call(vm, ctl, CLS("AnimationController"), "setWeight", "(F)V", a, NULL);
+                    a[0].i = 400;
+                    call(vm, node, CLS("Object3D"), "animate", "(I)I", a, &r);
+                    check(fabsf(node_matrix(vm, node, 3) - 8.0f) < 1e-4f,
+                          "a zero weight leaves the previous transform alone");
+                }
             }
         }
     }

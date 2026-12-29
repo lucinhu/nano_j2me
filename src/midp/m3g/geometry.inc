@@ -1662,7 +1662,7 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
             nj_ref tex = m3g_ref(vm, app, NJ_HF_M3G_APPEAR_TEX0);
             if (vb && tex) {
                 nj_ref im2 = m3g_ref(vm, tex, NJ_HF_M3G_TEX2D_IMG);
-                r.tmat = mat_of(vm, tex, NJ_C_XABLE, "_nj_m");
+                r.tmat = mat_of(vm, tex, NJ_HF_M3G_XABLE_M);
                 r.sw.wrap_s = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_WRAPS);
                 r.sw.wrap_t = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_WRAPT);
                 r.sw.texfunc = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_BLEND);

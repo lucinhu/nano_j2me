@@ -1640,17 +1640,19 @@ nj_status nj_m3g_objects_probe(const nj_u1 *p, nj_u4 n, nj_u4 *count,
 static nj_field *m3g_fof(nj_vm *vm, const char *cls, const char *name,
                          const char *desc);
 
-/* Per-draw state is mutable. Cache only the resolved field metadata
- * in this VM, and read the Java value again for each draw. A failed
- * lookup still raises the same InternalError and is retried next time. */
-static nj_field *m3g_resolve_field(nj_vm *vm, int slot)
-{
-    static const struct { const char *cls, *name, *desc; } fields[] = {
+/* Cache only successfully resolved metadata in the current VM. Each
+ * access still reads the current Java value. Required fields use m3g_fof
+ * and optional matrices retain their non-throwing lookup below. */
+static const struct { const char *cls, *name, *desc; } m3g_fields[] = {
 #define NJ_RENDER_FIELD(id, cls, name, desc) [NJ_HF_M3G_##id] = { cls, name, desc },
 #include "nj_render_fields.def"
 #undef NJ_RENDER_FIELD
-    };
-    nj_field *f = m3g_fof(vm, fields[slot].cls, fields[slot].name, fields[slot].desc);
+};
+
+static nj_field *m3g_resolve_field(nj_vm *vm, int slot)
+{
+    nj_field *f = m3g_fof(vm, m3g_fields[slot].cls, m3g_fields[slot].name,
+                          m3g_fields[slot].desc);
 #if NJ_ENABLE_HOT_FIELDS
     vm->hot_field[slot] = f;
 #endif
@@ -1717,7 +1719,7 @@ static nj_ref mat_new(nj_vm *vm);
  * matrix is the value the JSR gives a fresh Transformable, so installing it
  * on first access is the behaviour a title already expects.
  */
-static float *mat_of(nj_vm *vm, nj_ref obj, const char *cls, const char *name)
+static float *mat_of(nj_vm *vm, nj_ref obj, int slot)
 {
     nj_field *f;
     nj_ref a;
@@ -1725,7 +1727,10 @@ static float *mat_of(nj_vm *vm, nj_ref obj, const char *cls, const char *name)
     if (!obj) {
         return NULL;
     }
-    f = nj_field_lookup(vm, cls, name, "[F", 0);
+    /* Matrices are optional. Unlike m3g_fof, this must return NULL
+     * without raising InternalError when the field is absent. */
+    f = nj_hot_field(vm, slot, m3g_fields[slot].cls, m3g_fields[slot].name,
+                     m3g_fields[slot].desc);
     if (!f) {
         return NULL;
     }
@@ -1948,19 +1953,13 @@ static void mat_invert(float *m)
  * the leaf on the floor beside its frame instead of in it.  The arrays below
  * are allocated lazily, identity by default, exactly as _nj_m was.
  */
-static float *xable_part(nj_vm *vm, nj_ref obj, const char *name)
-{
-    return mat_of(vm, obj, NJ_C_XABLE, name);
-}
-
-/* Rebuild the composite matrix the renderer reads: T * R * S * M. */
 static void xable_recompose(nj_vm *vm, nj_ref self)
 {
-    float *t = xable_part(vm, self, "_nj_t");
-    float *r = xable_part(vm, self, "_nj_r");
-    float *s = xable_part(vm, self, "_nj_s");
-    float *x = xable_part(vm, self, "_nj_x");
-    float *c = xable_part(vm, self, "_nj_m");
+    float *t = mat_of(vm, self, NJ_HF_M3G_XABLE_T);
+    float *r = mat_of(vm, self, NJ_HF_M3G_XABLE_R);
+    float *s = mat_of(vm, self, NJ_HF_M3G_XABLE_S);
+    float *x = mat_of(vm, self, NJ_HF_M3G_XABLE_X);
+    float *c = mat_of(vm, self, NJ_HF_M3G_XABLE_M);
     float tmp[NJ_MF];
 
     if (!t || !r || !s || !x || !c) {
@@ -1992,10 +1991,10 @@ static void mat_set_scale(float *m, float x, float y, float z)
 static void xable_set_file_xform(nj_vm *vm, nj_ref obj, const nj_u1 *data)
 {
     float t[NJ_MF], r[NJ_MF], s[NJ_MF];
-    float *pt = xable_part(vm, obj, "_nj_t");
-    float *pr = xable_part(vm, obj, "_nj_r");
-    float *ps = xable_part(vm, obj, "_nj_s");
-    float *px = xable_part(vm, obj, "_nj_x");
+    float *pt = mat_of(vm, obj, NJ_HF_M3G_XABLE_T);
+    float *pr = mat_of(vm, obj, NJ_HF_M3G_XABLE_R);
+    float *ps = mat_of(vm, obj, NJ_HF_M3G_XABLE_S);
+    float *px = mat_of(vm, obj, NJ_HF_M3G_XABLE_X);
 
     if (!pt || !pr || !ps || !px) {
         return;
@@ -2020,7 +2019,7 @@ NJFN(m3g_xf_init)
 
 NJFN(m3g_xf_setIdentity)
 {
-    float *m = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *m = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     if (m) {
         mat_identity(m);
     }
@@ -2029,8 +2028,8 @@ NJFN(m3g_xf_setIdentity)
 
 NJFN(m3g_xf_set_xf)
 {
-    float *d = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
-    float *s = mat_of(vm, NJ_ARG_REF(args, 0), NJ_C_XFORM, "_nj_m");
+    float *d = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
+    float *s = mat_of(vm, NJ_ARG_REF(args, 0), NJ_HF_M3G_XFORM_M);
     if (d && s) {
         memcpy(d, s, sizeof(float) * NJ_MF);
     }
@@ -2040,7 +2039,7 @@ NJFN(m3g_xf_set_xf)
 NJFN(m3g_xf_set_arr)
 {
     nj_ref arr = NJ_ARG_REF(args, 0);
-    float *d = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *d = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
 
     if (!arr || arr->length < NJ_MF) {
         NJ_THROW(vm, "java/lang/IllegalArgumentException",
@@ -2054,8 +2053,8 @@ NJFN(m3g_xf_set_arr)
 
 NJFN(m3g_xf_postMultiply)
 {
-    float *d = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
-    float *o = mat_of(vm, NJ_ARG_REF(args, 0), NJ_C_XFORM, "_nj_m");
+    float *d = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
+    float *o = mat_of(vm, NJ_ARG_REF(args, 0), NJ_HF_M3G_XFORM_M);
     if (d && o) {
         mat_mul(d, o, d);
     }
@@ -2064,7 +2063,7 @@ NJFN(m3g_xf_postMultiply)
 
 NJFN(m3g_xf_postTranslate)
 {
-    float *d = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *d = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     if (d) {
         mat_translate(d, NJ_ARG_FLOAT(args, 0), NJ_ARG_FLOAT(args, 1),
                       NJ_ARG_FLOAT(args, 2));
@@ -2074,7 +2073,7 @@ NJFN(m3g_xf_postTranslate)
 
 NJFN(m3g_xf_postScale)
 {
-    float *d = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *d = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     if (d) {
         mat_scale(d, NJ_ARG_FLOAT(args, 0), NJ_ARG_FLOAT(args, 1),
                   NJ_ARG_FLOAT(args, 2));
@@ -2084,7 +2083,7 @@ NJFN(m3g_xf_postScale)
 
 NJFN(m3g_xf_postRotate)
 {
-    float *d = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *d = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     if (d) {
         mat_rotate(d, NJ_ARG_FLOAT(args, 0), NJ_ARG_FLOAT(args, 1),
                    NJ_ARG_FLOAT(args, 2), NJ_ARG_FLOAT(args, 3));
@@ -2119,7 +2118,7 @@ NJFN(m3g_xf_get)
 
 NJFN(m3g_xf_invert)
 {
-    float *d = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *d = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     if (d) {
         mat_invert(d);
     }
@@ -2139,7 +2138,7 @@ NJFN(m3g_xf_invert)
 NJFN(m3g_xf_transform)
 {
     nj_ref v = NJ_ARG_REF(args, 0);
-    float *m = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *m = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     float in[4], out[4];
     int i, j;
 
@@ -2575,7 +2574,7 @@ NJFN(m3g_track_get)
 NJFN(m3g_xable_setOrientation)
 {
     nj_ref self = NJ_THIS(args);
-    float *r = xable_part(vm, self, "_nj_r");
+    float *r = mat_of(vm, self, NJ_HF_M3G_XABLE_R);
 
     if (!r) {
         return NJ_OK;
@@ -2590,7 +2589,7 @@ NJFN(m3g_xable_setOrientation)
 NJFN(m3g_xable_getOrientation)
 {
     nj_ref out = NJ_ARG_REF(args, 0);
-    float *r = xable_part(vm, NJ_THIS(args), "_nj_r");
+    float *r = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XABLE_R);
     float qw, qx, qy, qz, tr;
 
     if (!out || out->length < 4) {
@@ -2702,21 +2701,21 @@ static nj_s4 m3g_anim_sample(nj_vm *vm, nj_ref seq, float t, nj_ref scratch)
  * *validity then says how long until it opens (or never).
  */
 static int m3g_anim_ctl_time(nj_vm *vm, nj_ref ctl, nj_s4 time,
-                             float *seq_time, float *weight,
+                             float *seq_time, float *weight, float *speed,
                              nj_s4 *validity)
 {
-    nj_s4 first = nj_iget(vm, ctl, m3g_fof(vm, NJ_C_ACTL, "_nj_ai0", "I"));
-    nj_s4 last  = nj_iget(vm, ctl, m3g_fof(vm, NJ_C_ACTL, "_nj_ai1", "I"));
-    float speed = bits2f(nj_iget(vm, ctl, m3g_fof(vm, NJ_C_ACTL, "_nj_speed", "F")));
-    float pos   = bits2f(nj_iget(vm, ctl, m3g_fof(vm, NJ_C_ACTL, "_nj_pos", "F")));
-    float refw  = (float)nj_iget(vm, ctl, m3g_fof(vm, NJ_C_ACTL, "_nj_refw", "I"));
+    nj_s4 first = m3g_int(vm, ctl, NJ_HF_M3G_ACTL_AI0);
+    nj_s4 last  = m3g_int(vm, ctl, NJ_HF_M3G_ACTL_AI1);
+    float pos   = bits2f(m3g_int(vm, ctl, NJ_HF_M3G_ACTL_POS));
+    float refw  = (float)m3g_int(vm, ctl, NJ_HF_M3G_ACTL_REFW);
 
-    *weight = bits2f(nj_iget(vm, ctl, m3g_fof(vm, NJ_C_ACTL, "_nj_weight", "F")));
+    *speed = bits2f(m3g_int(vm, ctl, NJ_HF_M3G_ACTL_SPEED));
+    *weight = bits2f(m3g_int(vm, ctl, NJ_HF_M3G_ACTL_WEIGHT));
     if (!(first == last || (time >= first && time < last))) {
         *validity = (time < first) ? (first - time) : 0x7FFFFFFF;
         return 0;
     }
-    *seq_time = pos + speed * ((float)time - refw);
+    *seq_time = pos + *speed * ((float)time - refw);
     *validity = (first == last) ? 0x7FFFFFFF : (last - time);
     return 1;
 }
@@ -2731,10 +2730,8 @@ static int m3g_anim_track(nj_vm *vm, nj_ref track, nj_s4 time,
                           float *vals, float *w, nj_s4 *validity,
                           nj_ref scratch)
 {
-    nj_ref seq = nj_rget(vm, track, m3g_fof(vm, NJ_C_ATRACK,
-                                            "_nj_kfs", "L" NJ_C_KFS ";"));
-    nj_ref ctl = nj_rget(vm, track, m3g_fof(vm, NJ_C_ATRACK,
-                                            "_nj_ctl", "L" NJ_C_ACTL ";"));
+    nj_ref seq = m3g_ref(vm, track, NJ_HF_M3G_ATRACK_KFS);
+    nj_ref ctl = m3g_ref(vm, track, NJ_HF_M3G_ATRACK_CTL);
     float *sd = (float *)nj_array_data(scratch);
     nj_s4 ncomp, sample_validity, ctl_validity = 0x7FFFFFFF;
     float seq_t = (float)time;
@@ -2742,7 +2739,7 @@ static int m3g_anim_track(nj_vm *vm, nj_ref track, nj_s4 time,
     if (!seq || !sd) {
         return 0;
     }
-    ncomp = nj_iget(vm, seq, m3g_fof(vm, NJ_C_KFS, "_nj_ncomp", "I"));
+    ncomp = m3g_int(vm, seq, NJ_HF_M3G_KFS_NCOMP);
     if (ncomp < 1 || ncomp > 4) {
         return 0;
     }
@@ -2751,7 +2748,7 @@ static int m3g_anim_track(nj_vm *vm, nj_ref track, nj_s4 time,
     if (ctl) {
         float speed;
 
-        if (!m3g_anim_ctl_time(vm, ctl, time, &seq_t, w, &ctl_validity)) {
+        if (!m3g_anim_ctl_time(vm, ctl, time, &seq_t, w, &speed, &ctl_validity)) {
             if (ctl_validity < *validity) {
                 *validity = ctl_validity;
             }
@@ -2760,7 +2757,6 @@ static int m3g_anim_track(nj_vm *vm, nj_ref track, nj_s4 time,
         if (!(*w > 0.0f)) {
             return 0;               /* a zero weight contributes nothing */
         }
-        speed = bits2f(nj_iget(vm, ctl, m3g_fof(vm, NJ_C_ACTL, "_nj_speed", "F")));
         sample_validity = m3g_anim_sample(vm, seq, seq_t, scratch);
         if (speed != 0.0f && sample_validity < 0x7FFFFFFF) {
             /* The sequence runs on sequence time; the caller's clock runs at
@@ -2792,7 +2788,7 @@ static int m3g_anim_track(nj_vm *vm, nj_ref track, nj_s4 time,
 static int m3g_anim_apply(nj_vm *vm, nj_ref self, nj_s4 prop, const float *v)
 {
     if (prop == 275) {                                    /* TRANSLATION */
-        float *t = xable_part(vm, self, "_nj_t");
+        float *t = mat_of(vm, self, NJ_HF_M3G_XABLE_T);
 
         if (!t) {
             return 0;
@@ -2801,7 +2797,7 @@ static int m3g_anim_apply(nj_vm *vm, nj_ref self, nj_s4 prop, const float *v)
         return 1;
     }
     if (prop == 268) {                                    /* ORIENTATION */
-        float *r = xable_part(vm, self, "_nj_r");
+        float *r = mat_of(vm, self, NJ_HF_M3G_XABLE_R);
         float x = v[0], y = v[1], z = v[2], w = v[3];
         float n;
 
@@ -2827,7 +2823,7 @@ static int m3g_anim_apply(nj_vm *vm, nj_ref self, nj_s4 prop, const float *v)
         return 1;
     }
     if (prop == 270) {                                    /* SCALE */
-        float *sc = xable_part(vm, self, "_nj_s");
+        float *sc = mat_of(vm, self, NJ_HF_M3G_XABLE_S);
 
         if (!sc) {
             return 0;
@@ -2961,7 +2957,7 @@ static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
                 continue;
             }
             track = e.r;
-            prop = nj_iget(vm, track, m3g_fof(vm, NJ_C_ATRACK, "_nj_prop", "I"));
+            prop = m3g_int(vm, track, NJ_HF_M3G_ATRACK_PROP);
             for (j = i; j < n.i; j++) {
                 nj_value ej;
                 nj_ref tj;
@@ -2973,7 +2969,7 @@ static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
                 }
                 tj = ej.r;
                 if (j > i &&
-                    nj_iget(vm, tj, m3g_fof(vm, NJ_C_ATRACK, "_nj_prop", "I")) != prop) {
+                    m3g_int(vm, tj, NJ_HF_M3G_ATRACK_PROP) != prop) {
                     break;
                 }
                 if (prop != 275 && prop != 268 && prop != 270 &&
@@ -3060,7 +3056,7 @@ NJFN(m3g_xable_setTransform)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref xf = NJ_ARG_REF(args, 0);
-    float *x = xable_part(vm, self, "_nj_x");
+    float *x = mat_of(vm, self, NJ_HF_M3G_XABLE_X);
 
     if (!x) {
         return NJ_OK;
@@ -3068,7 +3064,7 @@ NJFN(m3g_xable_setTransform)
     if (!xf) {
         mat_identity(x);
     } else {
-        float *s = mat_of(vm, xf, NJ_C_XFORM, "_nj_m");
+        float *s = mat_of(vm, xf, NJ_HF_M3G_XFORM_M);
         if (s) {
             memcpy(x, s, sizeof(float) * NJ_MF);
         } else {
@@ -3081,8 +3077,8 @@ NJFN(m3g_xable_setTransform)
 
 NJFN(m3g_xable_getTransform)
 {
-    float *s = mat_of(vm, NJ_THIS(args), NJ_C_XABLE, "_nj_m");
-    float *d = mat_of(vm, NJ_ARG_REF(args, 0), NJ_C_XFORM, "_nj_m");
+    float *s = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XABLE_M);
+    float *d = mat_of(vm, NJ_ARG_REF(args, 0), NJ_HF_M3G_XFORM_M);
     if (s && d) {
         memcpy(d, s, sizeof(float) * NJ_MF);
     }
@@ -3099,7 +3095,7 @@ NJFN(m3g_xable_getTransform)
 NJFN(m3g_xable_getMatrix)
 {
     nj_ref out = NJ_ARG_REF(args, 0);
-    float *m = xable_part(vm, NJ_THIS(args), "_nj_m");
+    float *m = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XABLE_M);
 
     if (!out || out->length < 16) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
@@ -3119,7 +3115,7 @@ NJFN(m3g_xable_getMatrix)
 NJFN(m3g_xable_setScale)
 {
     nj_ref self = NJ_THIS(args);
-    float *s = xable_part(vm, self, "_nj_s");
+    float *s = mat_of(vm, self, NJ_HF_M3G_XABLE_S);
 
     if (!s) {
         return NJ_OK;
@@ -3132,7 +3128,7 @@ NJFN(m3g_xable_setScale)
 
 NJFN(m3g_xable_getScale)
 {
-    float *s = xable_part(vm, NJ_THIS(args), "_nj_s");
+    float *s = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XABLE_S);
     nj_ref out = NJ_ARG_REF(args, 0);
 
     if (!out || out->length < 3) {
@@ -3147,7 +3143,7 @@ NJFN(m3g_xable_getScale)
 NJFN(m3g_xable_setTranslation)
 {
     nj_ref self = NJ_THIS(args);
-    float *t = xable_part(vm, self, "_nj_t");
+    float *t = mat_of(vm, self, NJ_HF_M3G_XABLE_T);
 
     if (t) {
         mat_set_translation(t, NJ_ARG_FLOAT(args, 0), NJ_ARG_FLOAT(args, 1),
@@ -3159,7 +3155,7 @@ NJFN(m3g_xable_setTranslation)
 
 NJFN(m3g_xable_getTranslation)
 {
-    float *t = xable_part(vm, NJ_THIS(args), "_nj_t");
+    float *t = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XABLE_T);
     nj_ref out = NJ_ARG_REF(args, 0);
 
     if (!out || out->length < 3) {
@@ -3185,7 +3181,7 @@ NJFN(m3g_xable_getTranslation)
 NJFN(m3g_xable_translate)
 {
     nj_ref self = NJ_THIS(args);
-    float *t = xable_part(vm, self, "_nj_t");
+    float *t = mat_of(vm, self, NJ_HF_M3G_XABLE_T);
 
     if (t) {
         t[3] += NJ_ARG_FLOAT(args, 0);
@@ -3199,7 +3195,7 @@ NJFN(m3g_xable_translate)
 NJFN(m3g_xable_scale)
 {
     nj_ref self = NJ_THIS(args);
-    float *s = xable_part(vm, self, "_nj_s");
+    float *s = mat_of(vm, self, NJ_HF_M3G_XABLE_S);
 
     if (s) {
         s[0] *= NJ_ARG_FLOAT(args, 0);
@@ -3213,7 +3209,7 @@ NJFN(m3g_xable_scale)
 NJFN(m3g_xable_postRotate)
 {
     nj_ref self = NJ_THIS(args);
-    float *r = xable_part(vm, self, "_nj_r");
+    float *r = mat_of(vm, self, NJ_HF_M3G_XABLE_R);
     float r2[NJ_MF], cur[NJ_MF];
 
     if (r) {
@@ -3240,7 +3236,7 @@ NJFN(m3g_xable_getCompositeTransform)
 {
     float acc[NJ_MF], tmp[NJ_MF];
     nj_ref out = NJ_ARG_REF(args, 0);
-    float *dst = mat_of(vm, out, NJ_C_XFORM, "_nj_m");
+    float *dst = mat_of(vm, out, NJ_HF_M3G_XFORM_M);
     nj_ref node = NJ_THIS(args);
     float *own;
     int depth = 0;
@@ -3248,7 +3244,7 @@ NJFN(m3g_xable_getCompositeTransform)
     if (!dst) {
         return NJ_OK;
     }
-    own = mat_of(vm, node, NJ_C_XABLE, "_nj_m");
+    own = mat_of(vm, node, NJ_HF_M3G_XABLE_M);
     if (own) {
         memcpy(acc, own, sizeof(acc));
     } else {
@@ -3257,7 +3253,7 @@ NJFN(m3g_xable_getCompositeTransform)
     node = nj_rget(vm, node, nj_field_lookup(vm, NJ_C_NODE, "_nj_parent",
                                              "L" NJ_C_NODE ";", 0));
     while (node && depth < NJ_M3G_MAX_DEPTH) {
-        float *pm = mat_of(vm, node, NJ_C_XABLE, "_nj_m");
+        float *pm = mat_of(vm, node, NJ_HF_M3G_XABLE_M);
         if (pm) {
             mat_mul(pm, acc, tmp);
             memcpy(acc, tmp, sizeof(acc));
@@ -3322,7 +3318,7 @@ NJFN(m3g_node_align_set)
 
 NJFN(m3g_xf_transpose)
 {
-    float *m = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *m = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     float t[NJ_MF];
     int r, c;
 
@@ -3385,7 +3381,7 @@ NJFN(m3g_parent_get)
 NJFN(m3g_getTransformTo)
 {
     nj_ref target = NJ_ARG_REF(args, 0);
-    float *out = mat_of(vm, NJ_ARG_REF(args, 1), NJ_C_XFORM, "_nj_m");
+    float *out = mat_of(vm, NJ_ARG_REF(args, 1), NJ_HF_M3G_XFORM_M);
     nj_field *pf;
     float wa[NJ_MF], wb[NJ_MF];
     nj_ref a = NJ_THIS(args), b = target, ra = 0, rb = 0;
@@ -3403,7 +3399,7 @@ NJFN(m3g_getTransformTo)
     b = target;
     mat_identity(wa);
     for (depth = 0; a && depth < 64; depth++) {
-        float *m = mat_of(vm, a, NJ_C_XABLE, "_nj_m");
+        float *m = mat_of(vm, a, NJ_HF_M3G_XABLE_M);
         if (m) {
             float next[NJ_MF];
             /* A parent's matrix multiplies on the left: world =
@@ -3416,7 +3412,7 @@ NJFN(m3g_getTransformTo)
     }
     mat_identity(wb);
     for (depth = 0; b && depth < 64; depth++) {
-        float *m = mat_of(vm, b, NJ_C_XABLE, "_nj_m");
+        float *m = mat_of(vm, b, NJ_HF_M3G_XABLE_M);
         if (m) {
             float next[NJ_MF];
             mat_mul(m, wb, next);
@@ -3827,7 +3823,7 @@ NJFN(m3g_setParallel)
 NJFN(m3g_cam_setGeneric)
 {
     nj_ref self = NJ_THIS(args);
-    float *src = mat_of(vm, NJ_ARG_REF(args, 0), NJ_C_XFORM, "_nj_m");
+    float *src = mat_of(vm, NJ_ARG_REF(args, 0), NJ_HF_M3G_XFORM_M);
     nj_ref a = mat_new(vm);
 
     if (!src) {
@@ -3909,7 +3905,7 @@ static int cam_proj_fill(nj_vm *vm, nj_ref self, float *out)
 
 NJFN(m3g_getProjection)
 {
-    float *out = mat_of(vm, NJ_ARG_REF(args, 0), NJ_C_XFORM, "_nj_m");
+    float *out = mat_of(vm, NJ_ARG_REF(args, 0), NJ_HF_M3G_XFORM_M);
 
     if (!out) {
         ret->i = 0;
@@ -4197,7 +4193,7 @@ NJFN(m3g_setViewport)
 NJFN(m3g_setCamera)
 {
     nj_ref self = NJ_THIS(args);
-    float *m = mat_of(vm, NJ_ARG_REF(args, 1), NJ_C_XFORM, "_nj_m");
+    float *m = mat_of(vm, NJ_ARG_REF(args, 1), NJ_HF_M3G_XFORM_M);
 
     nj_rput(vm, self, nj_field_lookup(vm, NJ_C_G3D, "_nj_camera", "L" NJ_C_CAMERA ";", 0),
             NJ_ARG_REF(args, 0));
@@ -5106,7 +5102,7 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
 
         mat_identity(identity);
         if (node_render) {
-            given = mat_of(vm, NJ_ARG_REF(args, 1), NJ_C_XFORM, "_nj_m");
+            given = mat_of(vm, NJ_ARG_REF(args, 1), NJ_HF_M3G_XFORM_M);
         }
         for (;;) {
             m3g_scene_list meshes = {meshv, matv, cap, 0u};
@@ -6620,7 +6616,7 @@ nj_status nj_m3g_link_misc(nj_vm *vm, const nj_m3g_object *objs, nj_u4 nobj,
                setTransform() does, and the sampler already multiplies by
                _nj_m, so no renderer change is needed. */
             if (f->data && f->data_len == 64u) {
-                float *general = xable_part(vm, o, "_nj_x");
+                float *general = mat_of(vm, o, NJ_HF_M3G_XABLE_X);
 
                 if (general) {
                     nj_u4 g;
@@ -9353,13 +9349,13 @@ NJFN(m3g_kfs_getSample)
     const float *keys;
     float *out;
 
-    ncomp = nj_iget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_ncomp", "I"));
-    nkeys = nj_iget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_nkeys", "I"));
-    interp = nj_iget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_interp", "I"));
-    dur = nj_iget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_dur", "I"));
-    repeat = nj_iget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_repeat", "I"));
-    first = nj_iget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_vfirst", "I"));
-    last = nj_iget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_vlast", "I"));
+    ncomp = m3g_int(vm, self, NJ_HF_M3G_KFS_NCOMP);
+    nkeys = m3g_int(vm, self, NJ_HF_M3G_KFS_NKEYS);
+    interp = m3g_int(vm, self, NJ_HF_M3G_KFS_INTERP);
+    dur = m3g_int(vm, self, NJ_HF_M3G_KFS_DUR);
+    repeat = m3g_int(vm, self, NJ_HF_M3G_KFS_REPEAT);
+    first = m3g_int(vm, self, NJ_HF_M3G_KFS_VFIRST);
+    last = m3g_int(vm, self, NJ_HF_M3G_KFS_VLAST);
 
     if (!dst || ncomp < 1 || (nj_s4)nj_array_length(dst) < ncomp) {
         NJ_THROW(vm, "java/lang/IllegalArgumentException",
@@ -9367,8 +9363,8 @@ NJFN(m3g_kfs_getSample)
         return NJ_ERR;
     }
     out = (float *)nj_array_data(dst);
-    times_r = nj_rget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_times", "[I"));
-    keys_r = nj_rget(vm, self, m3g_fof(vm, NJ_C_KFS, "_nj_keys", "[F"));
+    times_r = m3g_ref(vm, self, NJ_HF_M3G_KFS_TIMES);
+    keys_r = m3g_ref(vm, self, NJ_HF_M3G_KFS_KEYS);
     if (!out || !times_r || !keys_r) {
         return NJ_OK;
     }
@@ -10179,7 +10175,7 @@ static int m3g_path_xform(nj_vm *vm, nj_ref from, nj_ref to, float *out)
     }
     mat_identity(wa);
     for (depth = 0; a && depth < 64; depth++) {
-        float *m = mat_of(vm, a, NJ_C_XABLE, "_nj_m");
+        float *m = mat_of(vm, a, NJ_HF_M3G_XABLE_M);
 
         if (m) {
             float next[NJ_MF];
@@ -10192,7 +10188,7 @@ static int m3g_path_xform(nj_vm *vm, nj_ref from, nj_ref to, float *out)
     }
     mat_identity(wb);
     for (depth = 0; b && depth < 64; depth++) {
-        float *m = mat_of(vm, b, NJ_C_XABLE, "_nj_m");
+        float *m = mat_of(vm, b, NJ_HF_M3G_XABLE_M);
 
         if (m) {
             float next[NJ_MF];
@@ -10384,7 +10380,7 @@ NJFN(m3g_skin_getBoneTransform)
     nj_ref self = NJ_THIS(args);
     nj_ref node = NJ_ARG_REF(args, 0);
     nj_ref dst = NJ_ARG_REF(args, 1);
-    float *m = mat_of(vm, dst, NJ_C_XFORM, "_nj_m");
+    float *m = mat_of(vm, dst, NJ_HF_M3G_XFORM_M);
 
     if (!m) {
         return NJ_OK;
@@ -10922,7 +10918,7 @@ M3G_I_GET(m3g_tex_getBlendColor, NJ_C_TEX2D, "_nj_blendcolor")
 NJFN(m3g_xable_preRotate)
 {
     nj_ref self = NJ_THIS(args);
-    float *r = xable_part(vm, self, "_nj_r");
+    float *r = mat_of(vm, self, NJ_HF_M3G_XABLE_R);
     float r2[NJ_MF];
     float cur[NJ_MF];
 
@@ -10941,8 +10937,8 @@ NJFN(m3g_xable_preRotate)
 /* ---- Transform ----------------------------------------------------- */
 NJFN(m3g_xf_init_copy)
 {
-    float *src = mat_of(vm, NJ_ARG_REF(args, 0), NJ_C_XFORM, "_nj_m");
-    float *dst = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *src = mat_of(vm, NJ_ARG_REF(args, 0), NJ_HF_M3G_XFORM_M);
+    float *dst = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
 
     if (src && dst) {
         memcpy(dst, src, sizeof(float) * NJ_MF);
@@ -10958,7 +10954,7 @@ NJFN(m3g_xf_postRotateQuat)
     float x = NJ_ARG_FLOAT(args, 0), y = NJ_ARG_FLOAT(args, 1);
     float z = NJ_ARG_FLOAT(args, 2), w = NJ_ARG_FLOAT(args, 3);
     float n = sqrtf(x * x + y * y + z * z + w * w);
-    float *m = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *m = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     float r[NJ_MF];
     float cur[NJ_MF];
 
@@ -11817,7 +11813,7 @@ NJFN(m3g_g3d_getCamera)
                                  "L" NJ_C_CAMERA ";"));
     nj_ref m = nj_rget(vm, NJ_THIS(args),
                        m3g_fof(vm, NJ_C_G3D, "_nj_cam_m", "[F"));
-    float *out = mat_of(vm, NJ_ARG_REF(args, 0), NJ_C_XFORM, "_nj_m");
+    float *out = mat_of(vm, NJ_ARG_REF(args, 0), NJ_HF_M3G_XFORM_M);
 
     if (out && m && m->length >= (nj_s4)NJ_MF) {
         memcpy(out, (const float *)m->u.bytes, sizeof(float) * NJ_MF);
@@ -11901,7 +11897,7 @@ NJFN(m3g_g3d_setLight)
     {
         float *dst = (float *)nj_array_data(mats) + (nj_size)index * NJ_MF;
 
-        src = mat_of(vm, NJ_ARG_REF(args, 2), NJ_C_XFORM, "_nj_m");
+        src = mat_of(vm, NJ_ARG_REF(args, 2), NJ_HF_M3G_XFORM_M);
         if (src) {
             memcpy(dst, src, sizeof(float) * NJ_MF);
         } else {
@@ -11929,7 +11925,7 @@ NJFN(m3g_g3d_getLight)
                                     "[L" NJ_C_LIGHT ";"));
     nj_ref mats = nj_rget(vm, self,
                           m3g_fof(vm, NJ_C_G3D, "_nj_lmats", "[F"));
-    float *out = mat_of(vm, NJ_ARG_REF(args, 1), NJ_C_XFORM, "_nj_m");
+    float *out = mat_of(vm, NJ_ARG_REF(args, 1), NJ_HF_M3G_XFORM_M);
 
     /*
      * The light array keeps its slots after resetLights() and it has slack
@@ -12211,7 +12207,7 @@ NJFN(m3g_img2d_isMutable)
  */
 NJFN(m3g_xf_transform_array)
 {
-    float *m = mat_of(vm, NJ_THIS(args), NJ_C_XFORM, "_nj_m");
+    float *m = mat_of(vm, NJ_THIS(args), NJ_HF_M3G_XFORM_M);
     nj_ref va = NJ_ARG_REF(args, 0);
     nj_ref out = NJ_ARG_REF(args, 1);
     nj_s4 with_w = NJ_ARG_INT(args, 2);
