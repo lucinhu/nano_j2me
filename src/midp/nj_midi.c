@@ -973,6 +973,78 @@ static void mid_apply_pitch(mid_voice *v, nj_u4 bend, nj_u4 range)
     mid_set_step(v);
 }
 
+/* Interleaved tracks can turn insertion sorting into megabytes of overlapping
+ * moves. Sort small indices by tick, then move each event once. Both event
+ * layouts start with a 32-bit tick. The stable passes preserve all same-tick
+ * ordering, including the order of events within a track. No scratch space
+ * is needed for an already sorted timeline. */
+static nj_u4 mid_event_tick(const nj_u1 *events, nj_size width, nj_u4 i)
+{
+    nj_u4 tick;
+    memcpy(&tick, events + (nj_size)i * width, sizeof(tick));
+    return tick;
+}
+
+static int mid_order_events(const nj_midi_mem *mem, void *array, nj_u4 count, nj_size width)
+{
+    nj_u1 *events = (nj_u1 *)array;
+    nj_u1 saved[sizeof(mid_note) > sizeof(mid_ctl) ? sizeof(mid_note) : sizeof(mid_ctl)];
+    nj_u2 *buf, *from, *to, *bins;
+    nj_u4 i, shift, last, changes = 0u;
+    int ordered = 1;
+    if (count < 128u || count > 65535u || width > sizeof(saved)) return 0;
+    last = mid_event_tick(events, width, 0u);
+    for (i = 1u; i < count; ++i) {
+        nj_u4 tick = mid_event_tick(events, width, i);
+        if (tick < last) ordered = 0;
+        changes |= last ^ tick;
+        last = tick;
+    }
+    if (ordered) return 1;
+    buf = (nj_u2 *)mem->alloc(mem->ud, (2u * count + 256u) * sizeof(nj_u2));
+    if (!buf) return 0; /* keep the allocation-free insertion sort */
+    from = buf;
+    to = buf + count;
+    bins = to + count;
+    for (i = 0; i < count; ++i) from[i] = (nj_u2)i;
+    for (shift = 0u; shift < 32u; shift += 8u) {
+        nj_u4 pos = 0u;
+        nj_u2 *swap;
+        if (!((changes >> shift) & 255u)) continue;
+        memset(bins, 0, 256u * sizeof(*bins));
+        for (i = 0; i < count; ++i)
+            ++bins[(mid_event_tick(events, width, i) >> shift) & 255u];
+        for (i = 0; i < 256u; ++i) {
+            nj_u4 n = bins[i];
+            bins[i] = (nj_u2)pos;
+            pos += n;
+        }
+        for (i = 0; i < count; ++i) {
+            nj_u2 src = from[i];
+            nj_u4 key = (mid_event_tick(events, width, src) >> shift) & 255u;
+            to[bins[key]++] = src;
+        }
+        swap = from;
+        from = to;
+        to = swap;
+    }
+    for (i = 0; i < count; ++i) {
+        nj_u4 dst = i;
+        if (from[i] == i) continue;
+        memcpy(saved, events + (nj_size)i * width, width);
+        while (from[dst] != i) {
+            nj_u4 src = from[dst];
+            memcpy(events + (nj_size)dst * width, events + (nj_size)src * width, width);
+            from[dst] = (nj_u2)dst;
+            dst = src;
+        }
+        memcpy(events + (nj_size)dst * width, saved, width);
+        from[dst] = (nj_u2)dst;
+    }
+    mem->free(mem->ud, buf);
+    return 1;
+}
+
 /*
  * Events are collected track by track, and a format 1 file may interleave
  * them, so put them in tick order before playback walks them.
@@ -1405,8 +1477,10 @@ static int mid_stream_init(nj_midi_stream *s, const void *data, nj_u4 size,
     }
 #endif
     s->chans = s->song.pan_used ? 2u : 1u;
-    mid_sort_notes(&s->song);
-    mid_sort_ctls(&s->song);
+    if (!mid_order_events(mem, s->song.notes, s->song.nnotes, sizeof(*s->song.notes)))
+        mid_sort_notes(&s->song);
+    if (!mid_order_events(mem, s->song.ctls, s->song.nctls, sizeof(*s->song.ctls)))
+        mid_sort_ctls(&s->song);
     memset(s->voices, 0, sizeof(s->voices));
 
     /*
