@@ -145,9 +145,40 @@ static void jr_project(const float m[16], const float v[3], float hw, float hh,
     if (ww > 1.0e-6f) { inv[0] = 1.0f / ww; }
 }
 
-static int jr_vertex(m3g_jr *r, nj_u4 v, float xy[2], float *inv, float st[2],
-                     float pe[3], float ne[3], float *ndc_z)
+/*
+ * One vertex, ready to rasterise: its screen position, its texture
+ * coordinates, its camera-space position and normal (what the lighting and
+ * the near-plane clip need), and the colour it carries.
+ */
+typedef struct {
+    float xy[2];
+    float inv;                     /* 1 / w: texture and fog only */
+    float ndc_z;                   /* clip Z / clip W, reprojected after clipping */
+    float st[2];
+    float clip[2];                 /* signed distances to near and far */
+    float pe[3];                   /* camera space: z is negative in front */
+    float ne[3];
+    nj_u4 rgb;                     /* front-face lit colour */
+    nj_u4 rgb2;                    /* back-face lit colour (two-sided only) */
+#if NJ_ENABLE_FSR2
+    nj_u4 source_index;
+#endif
+} jr_vtx;
+
+/* The camera-space point is shared by all its incident triangles. Keep
+ * both plane equations with it, including for newly clipped vertices. */
+static inline void jr_clip_distances(const float m[16], jr_vtx *v)
 {
+    const float *p = v->pe;
+    float z = m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11];
+    float w = m[12] * p[0] + m[13] * p[1] + m[14] * p[2] + m[15];
+    v->clip[0] = w + z;
+    v->clip[1] = w - z;
+}
+
+static int jr_vertex(m3g_jr *r, nj_u4 v, jr_vtx *o)
+{
+    float *pe = o->pe, *ne = o->ne, *st = o->st;
     float p[4];
     nj_u4 k;
     const nj_s2 *s;
@@ -161,7 +192,6 @@ static int jr_vertex(m3g_jr *r, nj_u4 v, float xy[2], float *inv, float st[2],
     p[0] = p[1] = p[2] = 0.0f;
     p[3] = 1.0f;
     if (!r->pos || v >= (nj_u4)r->pcount) {
-        xy[0] = xy[1] = 0.0f;
         return 0;
     }
     if (r->posed_pos && r->posed_n > 0 &&
@@ -175,6 +205,13 @@ static int jr_vertex(m3g_jr *r, nj_u4 v, float xy[2], float *inv, float st[2],
         p[3] = 1.0f;                 /* a skinned position is not quantised */
     } else {
         s = r->pos + ((nj_size)r->pfirst + (nj_size)v) * (nj_size)r->pcomp;
+#if NJ_M3G_FAST_PATHS
+        if (r->pcomp == 3 && r->ptype != 2) {
+            p[0] = (float)s[0] * r->pfac + r->pbias[0];
+            p[1] = (float)s[1] * r->pfac + r->pbias[1];
+            p[2] = (float)s[2] * r->pfac + r->pbias[2];
+        } else
+#endif
         for (k = 0u; k < 4u && k < (nj_u4)r->pcomp; k++) {
             float raw = (float)s[k];
 
@@ -184,12 +221,6 @@ static int jr_vertex(m3g_jr *r, nj_u4 v, float xy[2], float *inv, float st[2],
             p[k] = raw * r->pfac + r->pbias[k];
         }
     }
-    /* Texture and fog keep 1/w; depth independently uses projected Z/w. */
-    jr_project(r->mvp, p, r->hw, r->hh, xy, inv, ndc_z);
-    /*
-     * The eye-space position, which the lights need.  mv is view * model in
-     * the Java layout jr_project reads (translation in m[3], m[7], m[11]).
-     */
     /*
      * The camera-space position, which the lights and the fog need - and the
      * near-plane clip, which is what keeps a ground plane that passes behind
@@ -199,6 +230,14 @@ static int jr_vertex(m3g_jr *r, nj_u4 v, float xy[2], float *inv, float st[2],
     pe[0] = r->mv[0] * p[0] + r->mv[1] * p[1] + r->mv[2]  * p[2] + r->mv[3];
     pe[1] = r->mv[4] * p[0] + r->mv[5] * p[1] + r->mv[6]  * p[2] + r->mv[7];
     pe[2] = r->mv[8] * p[0] + r->mv[9] * p[1] + r->mv[10] * p[2] + r->mv[11];
+    jr_clip_distances(r->proj, o);
+    /* Only original vertices inside both depth planes can reach jr_emit.
+     * Crossing edges use the camera position, texture and colour below.
+     * jr_blend projects the intersection itself, never the old endpoints. */
+#if NJ_M3G_FAST_PATHS
+    if (o->clip[0] >= 0.0f && o->clip[1] >= 0.0f)
+#endif
+        jr_project(r->mvp, p, r->hw, r->hh, o->xy, &o->inv, &o->ndc_z);
     {
     int have_normal = 0;
     float nx = 0.0f, ny = 0.0f, nz = 0.0f;
@@ -520,37 +559,6 @@ static void jr_prepare_lighting(m3g_jr *r)
     r->lit = JR_LIGHT_CONSTANT;
 }
 
-/*
- * One vertex, ready to rasterise: its screen position, its texture
- * coordinates, its camera-space position and normal (what the lighting and
- * the near-plane clip need), and the colour it carries.
- */
-typedef struct {
-    float xy[2];
-    float inv;                     /* 1 / w: texture and fog only */
-    float ndc_z;                   /* clip Z / clip W, reprojected after clipping */
-    float st[2];
-    float clip[2];                 /* signed distances to near and far */
-    float pe[3];                   /* camera space: z is negative in front */
-    float ne[3];
-    nj_u4 rgb;                     /* front-face lit colour */
-    nj_u4 rgb2;                    /* back-face lit colour (two-sided only) */
-#if NJ_ENABLE_FSR2
-    nj_u4 source_index;
-#endif
-} jr_vtx;
-
-/* The camera-space point is shared by all its incident triangles. Keep
- * both plane equations with it, including for newly clipped vertices. */
-static inline void jr_clip_distances(const float m[16], jr_vtx *v)
-{
-    const float *p = v->pe;
-    float z = m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11];
-    float w = m[12] * p[0] + m[13] * p[1] + m[14] * p[2] + m[15];
-    v->clip[0] = w + z;
-    v->clip[1] = w - z;
-}
-
 static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
 {
     float col[3];
@@ -566,10 +574,9 @@ static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
     o->ne[0] = o->ne[1] = o->ne[2] = 0.0f;
     o->rgb = 0u;
     o->rgb2 = 0u;
-    if (!jr_vertex(r, v, o->xy, &o->inv, o->st, o->pe, o->ne, &o->ndc_z)) {
+    if (!jr_vertex(r, v, o)) {
         return 0;
     }
-    jr_clip_distances(r->proj, o);
     if (r->lit == JR_LIGHT_CONSTANT) {
         o->rgb = r->lit_colour;
         o->rgb2 = r->twosided ? o->rgb : o->rgb & 0xFF000000u;
@@ -1033,6 +1040,9 @@ static void jr_triangle_v(m3g_jr *r, const jr_vtx *v0, const jr_vtx *v1,
         jr_emit(r, v0, v1, v2);
         return;
     }
+    /* A triangle entirely outside the near plane has no crossings. */
+    if (v0->clip[0] < 0.0f && v1->clip[0] < 0.0f && v2->clip[0] < 0.0f)
+        return;
 #endif
     poly[0][0] = *v0; poly[0][1] = *v1; poly[0][2] = *v2;
     for (plane = 0; plane < 2; plane++) {

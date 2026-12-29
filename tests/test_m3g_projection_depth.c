@@ -375,7 +375,20 @@ static void clipping_matrix(nj_vm *vm,scene *s,int path)
 {
     reference_image ref;
     camera(vm,s,1);
-    snprintf(context,sizeof(context),"target%d %s near-plane clip",s->target,path_names[path]);
+    snprintf(context,sizeof(context),"target%d %s depth clipping",s->target,path_names[path]);
+    /* Reject depths 0 and 18 outside [1,17], plus invalid position bias. */
+    begin(vm,s,&ref,0,1);
+    draw(vm,s,path,0,0,0,0,255,1,1,0);
+    draw(vm,s,path,1,0,17,0,255,1,1,0);
+    draw(vm,s,path,1,0,NAN,1,255,1,1,0);
+    draw(vm,s,path,1,0,INFINITY,2,255,1,1,0);
+    draw(vm,s,path,1,0,-INFINITY,2,255,1,1,0);
+    finish(vm,s,&ref,"outside and non-finite vertices leave the target clear");
+    begin(vm,s,&ref,0,1); layer(vm,s,&ref,path,1,0,0,0,255,1,1,0,0);
+    finish(vm,s,&ref,"vertices exactly on the near plane remain visible");
+    /* Bias puts the three vertices at distances 16, 18 and 17. */
+    begin(vm,s,&ref,0,1); layer(vm,s,&ref,path,1,1,16,1,255,1,1,0,0);
+    finish(vm,s,&ref,"far clipping reprojects intersections and keeps boundary vertices");
     begin(vm,s,&ref,0,1); layer(vm,s,&ref,path,4,0,0,0,255,1,1,0,0);
     layer(vm,s,&ref,path,1,1,0,1,255,1,1,0,-1);
     finish(vm,s,&ref,"near-clipped polygon retains projected depth and per-polygon offset");
