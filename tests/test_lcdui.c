@@ -3149,10 +3149,14 @@ static void test_widgets(nj_vm *vm)
                          "()Ljava/lang/String;", NULL, &ok);
             OK(s != NULL && nj_string_equals_utf8(s, "hello"));
             a[0] = sref(nj_char_array_new(vm, 4u));
+            (void)call_int(vm, tf, NJ_C_TEXTFIELD, "getChars", "([C)I", a,
+                           &ok);
+            OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+            a[0] = sref(nj_char_array_new(vm, 5u));
             OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getChars", "([C)I", a,
-                        &ok) == 4 && ok);
+                        &ok) == 5 && ok);
             OK(nj_array_get_int(a[0].r, 0u) == 'h');
-            OK(nj_array_get_int(a[0].r, 4u) == 0);
+            OK(nj_array_get_int(a[0].r, 4u) == 'o');
             /* insert(String, int) */
             a[0] = sref(str(vm, "AB"));
             a[1] = iref(5);
@@ -3187,10 +3191,12 @@ static void test_widgets(nj_vm *vm)
                          "()Ljava/lang/String;", NULL, &ok);
             OK(s != NULL && nj_string_equals_utf8(s, "hello"));
             a[0] = iref(2);          /* NUMERIC */
-            (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
-                          NULL);
-            OK_MSG(exc_is(vm, "java/lang/IllegalArgumentException"),
-                   "NUMERIC constraints accepted for the text \"hello\"");
+            OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                       NULL) == NJ_OK);
+            s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                         "()Ljava/lang/String;", NULL, &ok);
+            OK_MSG(s != NULL && ok && nj_string_len(s) == 0u,
+                   "setConstraints did not clear incompatible text");
             a[0] = sref(str(vm, ""));
             OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
                        "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
@@ -3674,6 +3680,511 @@ static void test_widgets(nj_vm *vm)
                           NULL) == NJ_OK);
         OK(call_static_int(vm, NJ_C_ALERT, "getDefaultTimeout", "()I", NULL,
                            &ok) == 3000 && ok);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* TextField / TextBox API semantics                                   */
+/* ------------------------------------------------------------------ */
+static nj_ref text_chars(nj_vm *vm, const char *ascii)
+{
+    size_t n = strlen(ascii);
+    nj_ref a = nj_char_array_new(vm, (nj_u4)n);
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        nj_array_set_int(a, (nj_u4)i, (nj_s4)(unsigned char)ascii[i]);
+    }
+    return a;
+}
+
+static void test_text_input_api(nj_vm *vm)
+{
+    nj_value a[4];
+    nj_ref tf, tb, chars, s;
+    int ok = 0;
+
+    /* Constructor validates the complete constraint word and max size. */
+    (void)construct(vm, NJ_C_TEXTFIELD,
+                    "(Ljava/lang/String;Ljava/lang/String;II)V",
+                    (nj_value[]){ sref(str(vm, "T")), sref(str(vm, "1")),
+                                  iref(4), iref(6) });
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    (void)construct(vm, NJ_C_TEXTFIELD,
+                    "(Ljava/lang/String;Ljava/lang/String;II)V",
+                    (nj_value[]){ sref(str(vm, "T")), sref(str(vm, "1")),
+                                  iref(4), iref(0x400000) });
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    (void)construct(vm, NJ_C_TEXTFIELD,
+                    "(Ljava/lang/String;Ljava/lang/String;II)V",
+                    (nj_value[]){ sref(str(vm, "T")), sref(str(vm, "1")),
+                                  iref(0), iref(0) });
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    (void)construct(vm, NJ_C_TEXTFIELD,
+                    "(Ljava/lang/String;Ljava/lang/String;II)V",
+                    (nj_value[]){ sref(str(vm, "T")), sref(str(vm, "1-2")),
+                                  iref(4), iref(2) });
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+    tf = construct(vm, NJ_C_TEXTFIELD,
+                   "(Ljava/lang/String;Ljava/lang/String;II)V",
+                   (nj_value[]){ sref(str(vm, "T")), sref(str(vm, "12")),
+                                 iref(5), iref(2) });
+    OK(tf != NULL);
+    if (tf) {
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getConstraints", "()I", NULL,
+                    &ok) == 2 && ok);
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getCaretPosition", "()I", NULL,
+                    &ok) == 2 && ok);
+
+        /* setString(null) clears the field. */
+        a[0] = sref(NULL);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && ok && nj_string_len(s) == 0u);
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "size", "()I", NULL, &ok) == 0 && ok);
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getCaretPosition", "()I", NULL,
+                    &ok) == 0 && ok);
+
+        /* NUMERIC content validation. */
+        a[0] = sref(str(vm, "12x"));
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                      "(Ljava/lang/String;)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = sref(str(vm, "-"));
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                      "(Ljava/lang/String;)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = sref(str(vm, "1-2"));
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                      "(Ljava/lang/String;)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = sref(str(vm, "-12"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "-12"));
+
+        /* Truncation to an invalid prefix fails and leaves state untouched. */
+        a[0] = iref(1);
+        (void)call_int(vm, tf, NJ_C_TEXTFIELD, "setMaxSize", "(I)I", a, &ok);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getMaxSize", "()I", NULL,
+                    &ok) == 5 && ok);
+        a[0] = iref(2);
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "setMaxSize", "(I)I", a,
+                    &ok) == 2 && ok);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "-1"));
+        a[0] = iref(0);
+        (void)call_int(vm, tf, NJ_C_TEXTFIELD, "setMaxSize", "(I)I", a, &ok);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = iref(5);
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "setMaxSize", "(I)I", a,
+                    &ok) == 5 && ok);
+
+        /* Unknown constraint bits are rejected; flags combine with kind. */
+        a[0] = iref(6);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                      NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = iref(0x400000);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                      NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = iref(0);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        a[0] = sref(str(vm, "hello"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = iref(0x100002);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getConstraints", "()I", NULL,
+                    &ok) == 0x100002 && ok);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_len(s) == 0u);
+        a[0] = iref(5);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        a[0] = sref(str(vm, "-1.5"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, ".5"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "1."));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "-"));
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                      "(Ljava/lang/String;)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = sref(str(vm, "."));
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                      "(Ljava/lang/String;)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = sref(str(vm, "1.2.3"));
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                      "(Ljava/lang/String;)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = sref(str(vm, "1-2"));
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                      "(Ljava/lang/String;)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = iref(2);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+
+        /* getChars requires a destination large enough for all chars. */
+        a[0] = sref(str(vm, "12"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(nj_char_array_new(vm, 1u));
+        (void)call_int(vm, tf, NJ_C_TEXTFIELD, "getChars", "([C)I", a, &ok);
+        OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+        chars = nj_char_array_new(vm, 2u);
+        a[0] = sref(chars);
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getChars", "([C)I", a,
+                    &ok) == 2 && ok);
+        OK(nj_array_get_int(chars, 0u) == '1');
+        OK(nj_array_get_int(chars, 1u) == '2');
+        a[0] = sref(NULL);
+        (void)call_int(vm, tf, NJ_C_TEXTFIELD, "getChars", "([C)I", a, &ok);
+        OK(exc_is(vm, "java/lang/NullPointerException"));
+
+        /* setChars: clear on null, validate range, apply constraints. */
+        a[0] = iref(0);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        chars = text_chars(vm, "abc");
+        a[0] = sref(chars);
+        a[1] = iref(1);
+        a[2] = iref(2);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setChars", "([CII)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "bc"));
+        a[1] = iref(2);
+        a[2] = iref(2);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setChars", "([CII)V", a, NULL);
+        OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+        a[1] = iref(4);
+        a[2] = iref(0);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setChars", "([CII)V", a, NULL);
+        OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+        a[0] = sref(NULL);
+        a[1] = iref(-3);
+        a[2] = iref(99);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setChars", "([CII)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_len(s) == 0u);
+        a[0] = sref(text_chars(vm, "abcdef"));
+        a[1] = iref(0);
+        a[2] = iref(6);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "setChars", "([CII)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+        /* insert clamps the position, checks null/range/result/maxSize. */
+        a[0] = sref(str(vm, "abc"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "XY"));
+        a[1] = iref(-5);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "insert",
+                   "(Ljava/lang/String;I)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "XYabc"));
+        a[0] = sref(str(vm, "abc"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "Z"));
+        a[1] = iref(99);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "insert",
+                   "(Ljava/lang/String;I)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "abcZ"));
+        a[0] = sref(NULL);
+        a[1] = iref(0);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "insert",
+                      "(Ljava/lang/String;I)V", a, NULL);
+        OK(exc_is(vm, "java/lang/NullPointerException"));
+        a[0] = sref(str(vm, "12345"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "x"));
+        a[1] = iref(0);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "insert",
+                      "(Ljava/lang/String;I)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[0] = sref(str(vm, "ab"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        chars = text_chars(vm, "xyz");
+        a[0] = sref(chars);
+        a[1] = iref(1);
+        a[2] = iref(1);
+        a[3] = iref(-10);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "insert", "([CIII)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "yab"));
+        a[1] = iref(2);
+        a[2] = iref(2);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "insert", "([CIII)V", a, NULL);
+        OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+        a[0] = sref(NULL);
+        a[1] = iref(0);
+        a[2] = iref(0);
+        a[3] = iref(0);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "insert", "([CIII)V", a, NULL);
+        OK(exc_is(vm, "java/lang/NullPointerException"));
+        a[0] = iref(2);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        a[0] = sref(str(vm, "12"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "-"));
+        a[1] = iref(1);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "insert",
+                      "(Ljava/lang/String;I)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        a[1] = iref(0);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "insert",
+                   "(Ljava/lang/String;I)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "-12"));
+
+        /* delete validates bounds and adjusts the caret on success. */
+        a[0] = iref(0);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        a[0] = sref(str(vm, "abcd"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = iref(-1);
+        a[1] = iref(1);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "delete", "(II)V", a, NULL);
+        OK(exc_is(vm, "java/lang/StringIndexOutOfBoundsException"));
+        a[0] = iref(5);
+        a[1] = iref(0);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "delete", "(II)V", a, NULL);
+        OK(exc_is(vm, "java/lang/StringIndexOutOfBoundsException"));
+        a[0] = iref(2);
+        a[1] = iref(3);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "delete", "(II)V", a, NULL);
+        OK(exc_is(vm, "java/lang/StringIndexOutOfBoundsException"));
+        a[0] = iref(0);
+        a[1] = iref(5);
+        (void)nj_call(vm, tf, NJ_C_TEXTFIELD, "delete", "(II)V", a, NULL);
+        OK(exc_is(vm, "java/lang/StringIndexOutOfBoundsException"));
+        a[0] = iref(1);
+        a[1] = iref(2);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "delete", "(II)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "ad"));
+        OK(call_int(vm, tf, NJ_C_TEXTFIELD, "getCaretPosition", "()I", NULL,
+                    &ok) == 2 && ok);
+
+        /* The non-standard initial input mode accessors accept null. */
+        OK(call_ref(vm, tf, NJ_C_TEXTFIELD, "getInitialInputMode",
+                    "()Ljava/lang/String;", NULL, &ok) == NULL && ok);
+        a[0] = sref(str(vm, "MIDP_UPPERCASE_LATIN"));
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setInitialInputMode",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tf, NJ_C_TEXTFIELD, "getInitialInputMode",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "MIDP_UPPERCASE_LATIN"));
+        a[0] = sref(NULL);
+        OK(nj_call(vm, tf, NJ_C_TEXTFIELD, "setInitialInputMode",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        OK(call_ref(vm, tf, NJ_C_TEXTFIELD, "getInitialInputMode",
+                    "()Ljava/lang/String;", NULL, &ok) == NULL && ok);
+    }
+
+    /* ---- TextBox follows the same contract. ---- */
+    (void)construct(vm, NJ_C_TEXTBOX,
+                    "(Ljava/lang/String;Ljava/lang/String;II)V",
+                    (nj_value[]){ sref(str(vm, "B")), sref(str(vm, "1")),
+                                  iref(4), iref(6) });
+    OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+    tb = construct(vm, NJ_C_TEXTBOX,
+                   "(Ljava/lang/String;Ljava/lang/String;II)V",
+                   (nj_value[]){ sref(str(vm, "B")), sref(str(vm, "ab")),
+                                 iref(5), iref(0) });
+    OK(tb != NULL);
+    if (tb) {
+        a[0] = sref(str(vm, "hello"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(nj_char_array_new(vm, 4u));
+        (void)call_int(vm, tb, NJ_C_TEXTBOX, "getChars", "([C)I", a, &ok);
+        OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+        chars = nj_char_array_new(vm, 5u);
+        a[0] = sref(chars);
+        OK(call_int(vm, tb, NJ_C_TEXTBOX, "getChars", "([C)I", a,
+                    &ok) == 5 && ok);
+        OK(nj_array_get_int(chars, 0u) == 'h');
+        OK(nj_array_get_int(chars, 4u) == 'o');
+        a[0] = sref(NULL);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_len(s) == 0u);
+
+        a[0] = iref(0);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        a[0] = sref(str(vm, "hello"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = iref(2);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_len(s) == 0u);
+        a[0] = iref(6);
+        (void)nj_call(vm, tb, NJ_C_TEXTBOX, "setConstraints", "(I)V", a,
+                      NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+        /* Smaller maxSize truncates a valid prefix; an invalid one fails. */
+        a[0] = sref(str(vm, "-1"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = iref(3);
+        OK(call_int(vm, tb, NJ_C_TEXTBOX, "setMaxSize", "(I)I", a,
+                    &ok) == 3 && ok);
+        a[0] = iref(1);
+        (void)call_int(vm, tb, NJ_C_TEXTBOX, "setMaxSize", "(I)I", a, &ok);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+        OK(call_int(vm, tb, NJ_C_TEXTBOX, "getMaxSize", "()I", NULL,
+                    &ok) == 3 && ok);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "-1"));
+
+        /* insert position is clamped to both ends. */
+        a[0] = iref(0);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setConstraints", "(I)V", a,
+                   NULL) == NJ_OK);
+        a[0] = iref(5);
+        OK(call_int(vm, tb, NJ_C_TEXTBOX, "setMaxSize", "(I)I", a,
+                    &ok) == 5 && ok);
+        a[0] = sref(str(vm, "ab"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "XY"));
+        a[1] = iref(-5);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "insert",
+                   "(Ljava/lang/String;I)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "XYab"));
+        a[0] = sref(str(vm, "ab"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "Z"));
+        a[1] = iref(99);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "insert",
+                   "(Ljava/lang/String;I)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "abZ"));
+        a[0] = sref(NULL);
+        a[1] = iref(0);
+        (void)nj_call(vm, tb, NJ_C_TEXTBOX, "insert",
+                      "(Ljava/lang/String;I)V", a, NULL);
+        OK(exc_is(vm, "java/lang/NullPointerException"));
+        a[0] = sref(str(vm, "12345"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(str(vm, "x"));
+        a[1] = iref(0);
+        (void)nj_call(vm, tb, NJ_C_TEXTBOX, "insert",
+                      "(Ljava/lang/String;I)V", a, NULL);
+        OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+
+        chars = text_chars(vm, "xyz");
+        a[0] = sref(chars);
+        a[1] = iref(1);
+        a[2] = iref(1);
+        a[3] = iref(0);
+        a[0] = sref(str(vm, "ab"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = sref(chars);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "insert", "([CIII)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "yab"));
+        a[1] = iref(2);
+        a[2] = iref(2);
+        (void)nj_call(vm, tb, NJ_C_TEXTBOX, "insert", "([CIII)V", a, NULL);
+        OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+
+        /* setChars with null clears regardless of the other arguments. */
+        a[0] = sref(NULL);
+        a[1] = iref(-1);
+        a[2] = iref(99);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setChars", "([CII)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_len(s) == 0u);
+        a[0] = sref(chars);
+        a[1] = iref(1);
+        a[2] = iref(1);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setChars", "([CII)V", a,
+                   NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "y"));
+        a[0] = sref(chars);
+        a[1] = iref(4);
+        a[2] = iref(0);
+        (void)nj_call(vm, tb, NJ_C_TEXTBOX, "setChars", "([CII)V", a, NULL);
+        OK(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"));
+
+        a[0] = sref(str(vm, "abc"));
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setString",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+        a[0] = iref(2);
+        a[1] = iref(2);
+        (void)nj_call(vm, tb, NJ_C_TEXTBOX, "delete", "(II)V", a, NULL);
+        OK(exc_is(vm, "java/lang/StringIndexOutOfBoundsException"));
+        a[0] = iref(-1);
+        a[1] = iref(0);
+        (void)nj_call(vm, tb, NJ_C_TEXTBOX, "delete", "(II)V", a, NULL);
+        OK(exc_is(vm, "java/lang/StringIndexOutOfBoundsException"));
+        a[0] = iref(1);
+        a[1] = iref(1);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "delete", "(II)V", a, NULL) == NJ_OK);
+        s = call_ref(vm, tb, NJ_C_TEXTBOX, "getString",
+                     "()Ljava/lang/String;", NULL, &ok);
+        OK(s != NULL && nj_string_equals_utf8(s, "ac"));
+        a[0] = sref(NULL);
+        OK(nj_call(vm, tb, NJ_C_TEXTBOX, "setInitialInputMode",
+                   "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
     }
 }
 
@@ -6183,6 +6694,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_font(vm);
     test_command(vm);
     test_widgets(vm);
+    test_text_input_api(vm);
     test_screen(vm);
     test_canvas_key_methods(vm);
     test_platform_power_key(vm);

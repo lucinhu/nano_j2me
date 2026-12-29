@@ -17,7 +17,7 @@ static int tf_is_valid_char(nj_s4 constraints, nj_u2 ch)
     case 4:   /* URL */
         return ascii_printable && ch != ' ';
     case 2:   /* NUMERIC */
-        return (ch >= '0' && ch <= '9');
+        return (ch >= '0' && ch <= '9') || ch == '-';
     case 3:   /* PHONENUMBER */
         return (ch >= '0' && ch <= '9') || ch == '+' || ch == '*' ||
                ch == '#' || ch == 'p' || ch == 'w' || ch == ' ';
@@ -28,15 +28,71 @@ static int tf_is_valid_char(nj_s4 constraints, nj_u2 ch)
     }
 }
 
+/* All defined constraint kinds and modifier flags, no unknown bits. */
+static int tf_constraints_ok(nj_s4 constraints)
+{
+    if (((nj_u4)constraints & ~0x3FFFFFu) != 0u) {
+        return 0;
+    }
+    return (constraints & 0xFFFF) <= 5;
+}
+
 static int tf_allowed(nj_s4 constraints, const nj_u2 *s, int n)
 {
-    int i, dots = 0;
+    int i;
     int kind = constraints & 0xFFFF;
 
+    if (n <= 0) {
+        return 1;
+    }
+    if (kind == 2) {
+        i = (s[0] == '-') ? 1 : 0;
+        if (i == n) {
+            return 0;
+        }
+        for (; i < n; i++) {
+            if (s[i] < '0' || s[i] > '9') {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    if (kind == 5) {
+        i = (s[0] == '-') ? 1 : 0;
+        if (i == n) {
+            return 0;
+        }
+        if (s[i] == '.') {
+            i++;
+            if (i == n) {
+                return 0;
+            }
+            for (; i < n; i++) {
+                if (s[i] < '0' || s[i] > '9') {
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        for (; i < n && s[i] >= '0' && s[i] <= '9'; i++) {
+        }
+        if (i < n) {
+            if (s[i] != '.') {
+                return 0;
+            }
+            i++;
+            for (; i < n; i++) {
+                if (s[i] < '0' || s[i] > '9') {
+                    return 0;
+                }
+            }
+        }
+        return 1;
+    }
     for (i = 0; i < n; i++) {
-        if (!tf_is_valid_char(constraints, s[i])) { return 0; }
-        if ((kind == 2 || kind == 5) && s[i] == '-' && i != 0) { return 0; }
-        if (kind == 5 && s[i] == '.' && ++dots > 1) { return 0; }
+        if (!tf_is_valid_char(constraints, s[i])) {
+            return 0;
+        }
     }
     return 1;
 }
@@ -97,7 +153,7 @@ NJFN(tf_init)
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "maxSize must be positive");
     }
-    if ((constraints & 0xFFFF) > 5) {
+    if (!tf_constraints_ok(constraints)) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "unknown constraints");
     }
@@ -155,6 +211,17 @@ static nj_status tf_sync(nj_vm *vm, nj_ref self, const nj_u2 *s, int n)
     return NJ_OK;
 }
 
+static nj_status tf_clear_text(nj_vm *vm, nj_ref self)
+{
+    nj_u2 zero = 0;
+    fput(vm, self, NJ_C_TEXTFIELD, "tfCursor", D_INT, 0);
+    if (tf_sync(vm, self, &zero, 0) != NJ_OK) {
+        return NJ_ERR;
+    }
+    item_state_changed(vm, self);
+    return NJ_OK;
+}
+
 NJFN(tf_getString)
 {
     ret->r = rget(vm, NJ_THIS(args), NJ_C_TEXTFIELD, "tfText", D_STR);
@@ -168,7 +235,7 @@ NJFN(tf_setString)
     nj_s4 max = fget(vm, self, NJ_C_TEXTFIELD, "tfMax", D_INT);
 
     if (!s) {
-        return nj_throw(vm, "java/lang/NullPointerException", "text is null");
+        return tf_clear_text(vm, self);
     }
     if ((nj_s4)nj_string_len(s) > max) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
@@ -203,7 +270,7 @@ NJFN(tf_getChars)
     if (src && text) {
         n = nj_string_len(text);
         if (n > dst->length) {
-            n = dst->length;
+            return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException", NULL);
         }
         if (n > 0u) {
             memcpy(dst->u.bytes, src->u.bytes, (nj_size)n * sizeof(nj_u2));
@@ -222,9 +289,10 @@ NJFN(tf_setChars)
     nj_s4 max = fget(vm, self, NJ_C_TEXTFIELD, "tfMax", D_INT);
 
     if (!src) {
-        return nj_throw(vm, "java/lang/NullPointerException", NULL);
+        return tf_clear_text(vm, self);
     }
-    if (off < 0 || len < 0 || (nj_u4)(off + len) > src->length) {
+    if (off < 0 || len < 0 || (nj_u4)off > src->length ||
+        (nj_u4)len > src->length - (nj_u4)off) {
         return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException", NULL);
     }
     if (len > max) {
@@ -263,25 +331,42 @@ NJFN(tf_setMaxSize)
     nj_s4 max = NJ_ARG_INT(args, 0);
     nj_ref chars;
     nj_ref text = rget(vm, self, NJ_C_TEXTFIELD, "tfText", D_STR);
+    nj_s4 len = text ? (nj_s4)nj_string_len(text) : 0;
+    nj_s4 newlen;
+    nj_s4 constraints;
+    nj_s4 cursor;
 
     if (max <= 0) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "maxSize must be positive");
     }
-    if (text && (nj_s4)nj_string_len(text) > max) {
+    newlen = len > max ? max : len;
+    constraints = fget(vm, self, NJ_C_TEXTFIELD, "tfConstraints", D_INT);
+    if (newlen != len &&
+        !tf_allowed(constraints, nj_string_chars(text), (int)newlen)) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "text longer than the new maxSize");
+                        "truncated text violates the constraints");
     }
     chars = nj_char_array_new(vm, (nj_u4)max);
     if (!chars) {
         return nj_throw_oom(vm);
     }
-    if (text && nj_string_len(text) > 0u) {
+    if (newlen > 0) {
         memcpy(chars->u.bytes, nj_string_chars(text),
-               (nj_size)nj_string_len(text) * sizeof(nj_u2));
+               (nj_size)newlen * sizeof(nj_u2));
     }
     rput(vm, self, NJ_C_TEXTFIELD, "tfChars", D_CHARR, chars);
     fput(vm, self, NJ_C_TEXTFIELD, "tfMax", D_INT, max);
+    if (newlen != len) {
+        if (tf_sync(vm, self, nj_string_chars(text), (int)newlen) != NJ_OK) {
+            return NJ_ERR;
+        }
+        item_state_changed(vm, self);
+    }
+    cursor = fget(vm, self, NJ_C_TEXTFIELD, "tfCursor", D_INT);
+    if (cursor > newlen) {
+        fput(vm, self, NJ_C_TEXTFIELD, "tfCursor", D_INT, newlen);
+    }
     ret->i = max;
     return NJ_OK;
 }
@@ -298,16 +383,15 @@ NJFN(tf_setConstraints)
     nj_s4 c = NJ_ARG_INT(args, 0);
     nj_ref text = rget(vm, self, NJ_C_TEXTFIELD, "tfText", D_STR);
 
-    if ((c & 0xFFFF) > 5) {
+    if (!tf_constraints_ok(c)) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "unknown constraints");
     }
+    fput(vm, self, NJ_C_TEXTFIELD, "tfConstraints", D_INT, c);
     if (text && !tf_allowed(c, nj_string_chars(text),
                             (int)nj_string_len(text))) {
-        return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "current text violates the new constraints");
+        return tf_clear_text(vm, self);
     }
-    fput(vm, self, NJ_C_TEXTFIELD, "tfConstraints", D_INT, c);
     return NJ_OK;
 }
 
@@ -315,10 +399,6 @@ NJFN(tf_setInitialInputMode)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref s = NJ_ARG_REF(args, 0);
-    if (!s) {
-        return nj_throw(vm, "java/lang/NullPointerException",
-                        "input mode is null");
-    }
     rput(vm, self, NJ_C_TEXTFIELD, "tfInputModeName", D_STR, s);
     return NJ_OK;
 }
@@ -336,34 +416,36 @@ static nj_status tf_insert_on(nj_vm *vm, nj_ref self, nj_value *args)
     nj_s4 len = NJ_ARG_INT(args, 2);
     nj_s4 at = NJ_ARG_INT(args, 3);
     nj_ref text = rget(vm, self, NJ_C_TEXTFIELD, "tfText", D_STR);
-    const nj_u2 *srcp = (const nj_u2 *)src->u.bytes;
     nj_s4 cur = text ? (nj_s4)nj_string_len(text) : 0;
     nj_s4 max = fget(vm, self, NJ_C_TEXTFIELD, "tfMax", D_INT);
     nj_u2 *buf;
+    nj_s4 constraints;
+    const nj_u2 *srcp;
 
     if (!src) {
         return nj_throw(vm, "java/lang/NullPointerException", NULL);
     }
+    srcp = (const nj_u2 *)src->u.bytes;
     if (src->kind == NJ_OBJ_STRING) {
         srcp = nj_string_chars(src);
-        if (off < 0 || len < 0 || (nj_u4)(off + len) > nj_string_len(src)) {
+        if (off < 0 || len < 0 || (nj_u4)off > nj_string_len(src) ||
+            (nj_u4)len > nj_string_len(src) - (nj_u4)off) {
             return nj_throw(vm, "java/lang/StringIndexOutOfBoundsException", NULL);
         }
-    } else if (off < 0 || len < 0 || (nj_u4)(off + len) > src->length) {
+    } else if (off < 0 || len < 0 || (nj_u4)off > src->length ||
+               (nj_u4)len > src->length - (nj_u4)off) {
         return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException", NULL);
     }
-    if (at < 0 || at > cur) {
-        return nj_throw(vm, "java/lang/StringIndexOutOfBoundsException", NULL);
+    if (at < 0) {
+        at = 0;
+    } else if (at > cur) {
+        at = cur;
     }
-    if (cur + len > max) {
+    if (len > max - cur) {
         return nj_throw(vm, "java/lang/IllegalArgumentException",
                         "text longer than maxSize");
     }
-    if (!tf_allowed(fget(vm, self, NJ_C_TEXTFIELD, "tfConstraints", D_INT),
-                    srcp + off, (int)len)) {
-        return nj_throw(vm, "java/lang/IllegalArgumentException",
-                        "text violates the constraints");
-    }
+    constraints = fget(vm, self, NJ_C_TEXTFIELD, "tfConstraints", D_INT);
     buf = (nj_u2 *)nj_host_alloc(vm, ((nj_size)cur + (nj_size)len + 1u) *
                                      sizeof(nj_u2));
     if (!buf) {
@@ -376,6 +458,11 @@ static nj_status tf_insert_on(nj_vm *vm, nj_ref self, nj_value *args)
     if (cur > at) {
         memcpy(buf + at + len, nj_string_chars(text) + at,
                (nj_size)(cur - at) * sizeof(nj_u2));
+    }
+    if (!tf_allowed(constraints, buf, (int)(cur + len))) {
+        nj_host_free(vm, buf);
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "text violates the constraints");
     }
     {
         nj_status st = tf_sync(vm, self, buf, (int)(cur + len));
@@ -419,7 +506,7 @@ NJFN(tf_delete)
     nj_s4 cur = text ? (nj_s4)nj_string_len(text) : 0;
     nj_u2 *buf;
 
-    if (off < 0 || len < 0 || off + len > cur) {
+    if (off < 0 || len < 0 || off > cur || len > cur - off) {
         return nj_throw(vm, "java/lang/StringIndexOutOfBoundsException", NULL);
     }
     if (len == 0) {
@@ -436,6 +523,12 @@ NJFN(tf_delete)
         memcpy(buf + off, nj_string_chars(text) + off + len,
                (nj_size)(cur - off - len) * sizeof(nj_u2));
     }
+    if (!tf_allowed(fget(vm, self, NJ_C_TEXTFIELD, "tfConstraints", D_INT),
+                    buf, (int)(cur - len))) {
+        nj_host_free(vm, buf);
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "text violates the constraints");
+    }
     {
         nj_status st = tf_sync(vm, self, buf, (int)(cur - len));
         nj_host_free(vm, buf);
@@ -443,8 +536,17 @@ NJFN(tf_delete)
             return st;
         }
     }
-    if (fget(vm, self, NJ_C_TEXTFIELD, "tfCursor", D_INT) > off) {
-        fput(vm, self, NJ_C_TEXTFIELD, "tfCursor", D_INT, off);
+    {
+        nj_s4 cursor = fget(vm, self, NJ_C_TEXTFIELD, "tfCursor", D_INT);
+        if (cursor > off + len) {
+            cursor -= len;
+        } else if (cursor > off) {
+            cursor = off;
+        }
+        if (cursor > cur - len) {
+            cursor = cur - len;
+        }
+        fput(vm, self, NJ_C_TEXTFIELD, "tfCursor", D_INT, cursor);
     }
     return NJ_OK;
 }

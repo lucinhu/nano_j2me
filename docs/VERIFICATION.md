@@ -29,6 +29,27 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 TextField/TextBox API semantics
+
+- **VERIFIED** `test_lcdui` runs **14,343 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_text_input_api` covers full
+  constraint-word validation, NUMERIC/DECIMAL legality, null clearing for
+  `setString`/`setChars`, `getChars` destination bounds, `insert` position
+  clamping and result validation, `delete` bounds and caret movement,
+  maxSize truncation without partial state changes, and null initial input
+  mode handling for both TextField and TextBox.
+- Implementation: an unknown constraint kind or bit throws; NUMERIC accepts
+  only `-?digits+` and DECIMAL only one optional sign/dot form; incompatible
+  `setConstraints` clears text; `getChars` throws AIOOBE when the destination
+  is too short; insert clamps its position and validates the full result;
+  delete validates the result and adjusts the caret; `setMaxSize` validates
+  the truncated prefix before committing.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (14,343 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [TextField/TextBox API](notes/2026-12-29-textfield-textbox-api.md).
+
 ## 2026-12-29 Display API validation and method signature
 
 - **VERIFIED** `test_lcdui` runs **13,881 assertions per round, 0 failures**
