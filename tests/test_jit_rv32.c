@@ -411,6 +411,30 @@ static int reference(const nj_u1 *code, size_t length, nj_value *stack,
             memcpy(&bits, &stack[sp - 2], 8);
             bits ^= UINT64_C(0x8000000000000000);
             memcpy(&stack[sp - 2], &bits, 8);
+        } else if (op == 0x85u) {
+            stack[sp - 1].j = (nj_s8)stack[sp - 1].i;
+            stack[sp++].bits = 0;
+        } else if (op == 0x88u) {
+            --sp;
+        } else if (op == 0x79u || op == 0x7bu || op == 0x7du) {
+            unsigned n = stack[--sp].bits & 63u;
+            uint64_t x = (uint64_t)stack[sp - 2].j;
+            uint64_t r = op == 0x79u ? x << n :
+                         (op == 0x7bu && (x >> 63)) ? ~((~x) >> n) : x >> n;
+            memcpy(&stack[sp - 2], &r, sizeof(r));
+            stack[sp - 1].bits = 0;
+        } else if (op == 0x94u) {
+            nj_s8 x = stack[sp - 4].j, y = stack[sp - 2].j;
+            stack[sp - 4].i = (x > y) - (x < y);
+            sp -= 3;
+        } else if (op == 0x61u || op == 0x65u || op == 0x69u ||
+                   op == 0x7fu || op == 0x81u || op == 0x83u) {
+            uint64_t x = (uint64_t)stack[sp - 4].j, y = (uint64_t)stack[sp - 2].j;
+            uint64_t r = op == 0x61u ? x + y : op == 0x65u ? x - y :
+                         op == 0x69u ? x * y : op == 0x7fu ? x & y : op == 0x81u ? x | y : x ^ y;
+            memcpy(&stack[sp - 4], &r, sizeof(r));
+            stack[sp - 3].bits = 0;
+            sp -= 2;
         } else if (op == 0x62u || op == 0x66u || op == 0x6au || op == 0x6eu) {
             volatile float x = stack[sp - 2].f, y = stack[sp - 1].f;
             float z = op == 0x62u ? x + y : op == 0x66u ? x - y :
@@ -2461,6 +2485,50 @@ static void test_integer(void)
     test_frame f;
     size_t i, j, k;
     init_frame(&f);
+#if NJ_ENABLE_LONG
+    {
+        static const nj_u1 ops[] = {0x61,0x65,0x7f,0x81,0x83,0x94
+#if NJ_JIT_RV32_M
+            ,0x69
+#endif
+        };
+        static const nj_u1 shifts[] = {0x79,0x7b,0x7d};
+        static const nj_u4 counts[] = {0,1,15,16,31,32,33,63,64,UINT32_MAX};
+        static const nj_u1 widen[] = {0x1a,0x85,0x10,16,0x79,0x88};
+#if NJ_JIT_RV32_M
+        static const nj_u1 fixed[] = {0x1a,0x85,0x1b,0x85,0x69,0x10,16,0x7b,0x88};
+#endif
+        static const uint64_t edge[] = {
+            0, 1, UINT32_MAX, UINT64_C(0x100000000), UINT64_C(0x17fffffff),
+            UINT64_C(0x180000000), UINT64_C(0x7fffffffffffffff),
+            UINT64_C(0x8000000000000000), UINT64_C(0xffffffff00000000), UINT64_MAX
+        };
+        static const nj_u1 mask[] = {0x1e,0x20,0x7f,0x09,0x94,0x04,0x60};
+        for (i = 0; i < sizeof(edge)/sizeof(edge[0]); ++i) {
+            memcpy(&f.stack[BASE], &edge[i], 8);
+            for (j = 0; j < sizeof(counts)/sizeof(counts[0]); ++j) {
+                f.stack[BASE + 2].bits = counts[j];
+                for (k = 0; k < sizeof(shifts); ++k)
+                    program("long shifts", &shifts[k], 1, 0, 3, &f);
+            }
+            f.locals[0] = f.stack[BASE];
+            program("widen, shift and truncate", widen, sizeof(widen), 1, 0, &f);
+            for (j = 0; j < sizeof(edge)/sizeof(edge[0]); ++j) {
+                memcpy(&f.stack[BASE], &edge[i], 8);
+                memcpy(&f.stack[BASE + 2], &edge[j], 8);
+                for (k = 0; k < sizeof(ops); ++k)
+                    program("long arithmetic and signed compare", &ops[k], 1, 0, 4, &f);
+                f.locals[0] = f.stack[BASE]; f.locals[2] = f.stack[BASE + 2];
+                program("long flag mask, compare and reuse", mask, sizeof(mask), 4, 0, &f);
+#if NJ_JIT_RV32_M
+                f.locals[1].bits = (nj_u4)(edge[j] >> 32);
+                program("Q16 signed product", fixed, sizeof(fixed), 2, 0, &f);
+#endif
+            }
+        }
+        init_frame(&f);
+    }
+#endif
     for (k = 0; k < sizeof(binary); ++k)
         for (i = 0; i < sizeof(values)/sizeof(values[0]); ++i)
             for (j = 0; j < sizeof(values)/sizeof(values[0]); ++j) {
@@ -2498,7 +2566,7 @@ static void test_integer(void)
     }
 #if !NJ_JIT_RV32_M
     {
-        static const nj_u1 ops[] = {0x68,0x6c,0x70};
+        static const nj_u1 ops[] = {0x68,0x69,0x6c,0x70};
         for (i = 0; i < sizeof(ops); ++i) declined("M disabled", &ops[i], 1, 0);
     }
 #endif
@@ -2596,7 +2664,7 @@ static void test_boundaries(void)
             declined("invalid local or wide opcode", bad[i], lens[i], i == 7 ? 260 : 4);
     }
     {
-        static const nj_u1 stops[] = {0xac,0xb1,0xb8,0xbb,0xa7,0x12,0x61,0xff};
+        static const nj_u1 stops[] = {0xac,0xb1,0xb8,0xbb,0xa7,0x12,0x6d,0xff};
         for (i = 0; i < sizeof(stops); ++i) declined("unsupported instruction", &stops[i], 1, 4);
     }
     test_name = "capacity and canaries";

@@ -808,6 +808,29 @@ static int rv_decode(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_bytecode *b)
     case 0x5f: /* swap */
         b->need = 2;
         return 1;
+#if NJ_ENABLE_LONG
+    case 0x85: /* i2l */
+        b->need = 1;
+        b->change = 1;
+        return 1;
+    case 0x88: /* l2i */
+        b->need = 2;
+        b->change = -1;
+        return 1;
+    case 0x79: case 0x7b: case 0x7d: /* lshl, lshr, lushr */
+        b->need = 3;
+        b->change = -1;
+        return 1;
+#if NJ_JIT_RV32_M
+    case 0x69: /* lmul */
+#endif
+    case 0x61: case 0x65:                       /* ladd, lsub */
+    case 0x7f: case 0x81: case 0x83:            /* land, lor, lxor */
+    case 0x94:                                  /* lcmp */
+        b->need = 4;
+        b->change = op == 0x94u ? -3 : -2;
+        return 1;
+#endif
     case 0x60: case 0x64: /* iadd/isub */
     case 0x78: case 0x7a: case 0x7c: /* ishl/ishr/iushr */
     case 0x7e: case 0x80: case 0x82: /* iand/ior/ixor */
@@ -1117,6 +1140,53 @@ static void rv_array_addr(rv_writer *w, int array_slot, int index_slot,
     rv_r(w, 0x33u, 0u, 0u, RV_T0, RV_T0, index);
 }
 
+#if NJ_ENABLE_LONG
+/* T2 receives the word with bits carried in from T1. Java masks the
+ * distance to six bits, RV32 shifts use the low five. */
+static void rv_long_shift(rv_writer *w, unsigned op, int dst)
+{
+    int left = op == 0x79u, sign = op == 0x7bu;
+    unsigned shift = left ? 1u : 5u, reverse = left ? 5u : 1u;
+    int outer = left ? dst + 4 : dst, inner = left ? dst : dst + 4;
+    unsigned skip;
+#if NJ_JIT_RV32_REG_CACHE
+    nj_u4 n;
+#endif
+    rv_load(w, RV_T0, RV_SP_ARG, dst + 2 * RV_SLOT_BYTES);
+    rv_load(w, RV_T2, RV_SP_ARG, outer);
+    rv_load(w, RV_T1, RV_SP_ARG, inner);
+#if NJ_JIT_RV32_REG_CACHE
+    if (rv_constant(w, RV_T0, &n) && (n & 63u) > 0u && (n & 63u) < 32u) {
+        int bits = (int)(n & 31u);
+        rv_i(w, 0x13u, shift, RV_T2, RV_T2, bits);
+        rv_i(w, 0x13u, reverse, RV_T3, RV_T1, 32 - bits);
+        rv_i(w, 0x13u, shift, RV_T1, RV_T1, (sign ? 0x400 : 0) | bits);
+    } else
+#endif
+    {
+        rv_i(w, 0x13u, 7u, RV_T3, RV_T0, 32); /* andi */
+        skip = w->nfixups;
+        rv_branch(w, 0u, RV_T3, RV_ZERO, RV_FIX_SKIP, 0u);
+        rv_move(w, RV_T2, RV_T1);
+        if (sign) rv_i(w, 0x13u, 5u, RV_T1, RV_T1, 0x41f);
+        else rv_move(w, RV_T1, RV_ZERO);
+        if (!w->failed) rv_patch_branch(w->buf, &w->fixups[skip], w->used);
+        rv_forget_values(w);
+        /* Split the opposite shift into 1 + (31 - n). This also
+         * produces zero carry for distances 0 and 32. */
+        rv_r(w, 0x33u, 0u, shift, RV_T2, RV_T2, RV_T0);
+        rv_i(w, 0x13u, reverse, RV_T3, RV_T1, 1);
+        rv_r(w, 0x33u, sign ? 0x20u : 0u, shift, RV_T1, RV_T1, RV_T0);
+        rv_i(w, 0x13u, 4u, RV_T0, RV_T0, -1);
+        rv_r(w, 0x33u, 0u, reverse, RV_T3, RV_T3, RV_T0);
+    }
+    rv_r(w, 0x33u, 0u, 6u, RV_T2, RV_T2, RV_T3);
+    rv_store(w, RV_T2, RV_SP_ARG, outer);
+    rv_store(w, RV_T1, RV_SP_ARG, inner);
+    rv_store(w, RV_ZERO, RV_SP_ARG, dst + RV_SLOT_BYTES);
+}
+#endif
+
 static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
                     unsigned fault)
 {
@@ -1400,6 +1470,84 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
          * dneg leaves its padding alone. The upper 32 bits are not a value. */
         if (is_double && !is_neg)
             rv_store(w, RV_ZERO, RV_SP_ARG, dst + RV_SLOT_BYTES);
+        return;
+    }
+#endif
+#if NJ_ENABLE_LONG
+    case 0x85: /* i2l: retain low word, sign extend into high word */
+        rv_load(w, RV_T0, RV_SP_ARG, top - RV_SLOT_BYTES);
+        rv_i(w, 0x13u, 5u, RV_T0, RV_T0, 0x41f);
+        rv_store(w, RV_T0, RV_SP_ARG, top - RV_SLOT_BYTES + 4);
+        rv_store(w, RV_ZERO, RV_SP_ARG, top);
+        return;
+    case 0x88: /* l2i: the low word is already in place */
+        return;
+    case 0x79: case 0x7b: case 0x7d:
+        rv_long_shift(w, op, top - 3 * RV_SLOT_BYTES);
+        return;
+#if NJ_JIT_RV32_M
+    case 0x69: { /* lmul, modulo 2^64 */
+        int dst = top - 4 * RV_SLOT_BYTES, src = top - 2 * RV_SLOT_BYTES;
+        rv_load(w, RV_T0, RV_SP_ARG, dst);
+        rv_load(w, RV_T1, RV_SP_ARG, src);
+        rv_r(w, 0x33u, 1u, 3u, RV_T2, RV_T0, RV_T1); /* mulhu */
+        rv_r(w, 0x33u, 1u, 0u, RV_T3, RV_T0, RV_T1);
+        rv_load(w, RV_T0, RV_SP_ARG, dst + 4);
+        rv_r(w, 0x33u, 1u, 0u, RV_T0, RV_T0, RV_T1);
+        rv_r(w, 0x33u, 0u, 0u, RV_T2, RV_T2, RV_T0);
+        rv_load(w, RV_T0, RV_SP_ARG, dst);
+        rv_load(w, RV_T1, RV_SP_ARG, src + 4);
+        rv_r(w, 0x33u, 1u, 0u, RV_T0, RV_T0, RV_T1);
+        rv_r(w, 0x33u, 0u, 0u, RV_T2, RV_T2, RV_T0);
+        rv_store(w, RV_T3, RV_SP_ARG, dst);
+        rv_store(w, RV_T2, RV_SP_ARG, dst + 4);
+        rv_store(w, RV_ZERO, RV_SP_ARG, dst + RV_SLOT_BYTES);
+        return;
+    }
+#endif
+    case 0x61: case 0x65: case 0x7f: case 0x81: case 0x83: {
+        /* Each category-2 value is a little-endian pair of words in the
+         * first slot, followed by a padding slot. Keep carry/borrow out
+         * of the register cache and use the normal pinned slot accessors. */
+        int dst = top - 4 * RV_SLOT_BYTES, src = top - 2 * RV_SLOT_BYTES;
+        int arithmetic = op == 0x61u || op == 0x65u;
+        funct7 = op == 0x65u ? 0x20u : 0u;
+        funct3 = op == 0x7fu ? 7u : op == 0x81u ? 6u : op == 0x83u ? 4u : 0u;
+        rv_load(w, RV_T0, RV_SP_ARG, dst);
+        rv_load(w, RV_T1, RV_SP_ARG, src);
+        rv_r(w, 0x33u, funct7, funct3, RV_T2, RV_T0, RV_T1);
+        if (arithmetic) {
+            if (op == 0x61u)
+                rv_r(w, 0x33u, 0u, 3u, RV_T3, RV_T2, RV_T0); /* carry: sum < lhs */
+            else
+                rv_r(w, 0x33u, 0u, 3u, RV_T3, RV_T0, RV_T1); /* borrow: lhs < rhs */
+        }
+        rv_store(w, RV_T2, RV_SP_ARG, dst);
+        rv_load(w, RV_T0, RV_SP_ARG, dst + 4);
+        rv_load(w, RV_T1, RV_SP_ARG, src + 4);
+        rv_r(w, 0x33u, funct7, funct3, RV_T0, RV_T0, RV_T1);
+        if (arithmetic) rv_r(w, 0x33u, funct7, 0u, RV_T0, RV_T0, RV_T3);
+        rv_store(w, RV_T0, RV_SP_ARG, dst + 4);
+        rv_store(w, RV_ZERO, RV_SP_ARG, dst + RV_SLOT_BYTES);
+        return;
+    }
+    case 0x94: { /* lcmp: signed high words, then unsigned low words */
+        int dst = top - 4 * RV_SLOT_BYTES, src = top - 2 * RV_SLOT_BYTES;
+        unsigned skip;
+        rv_load(w, RV_T0, RV_SP_ARG, dst + 4);
+        rv_load(w, RV_T1, RV_SP_ARG, src + 4);
+        rv_r(w, 0x33u, 0u, 2u, RV_T2, RV_T1, RV_T0);
+        rv_r(w, 0x33u, 0u, 2u, RV_T3, RV_T0, RV_T1);
+        rv_r(w, 0x33u, 0x20u, 0u, RV_T2, RV_T2, RV_T3);
+        skip = rv_emit_skip_nonzero(w, RV_T2);
+        rv_load(w, RV_T0, RV_SP_ARG, dst);
+        rv_load(w, RV_T1, RV_SP_ARG, src);
+        rv_r(w, 0x33u, 0u, 3u, RV_T2, RV_T1, RV_T0);
+        rv_r(w, 0x33u, 0u, 3u, RV_T3, RV_T0, RV_T1);
+        rv_r(w, 0x33u, 0x20u, 0u, RV_T2, RV_T2, RV_T3);
+        if (!w->failed) rv_patch_branch(w->buf, &w->fixups[skip], w->used);
+        rv_forget_values(w);
+        rv_store(w, RV_T2, RV_SP_ARG, dst);
         return;
     }
 #endif
