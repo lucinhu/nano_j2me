@@ -3061,6 +3061,14 @@ static nj_u4 build_anim_file(nj_u1 *b, nj_u4 cap)
     return total;
 }
 
+NJ_NATIVE_FN(sample_override)
+{
+    float *out = (float *)nj_array_data(NJ_ARG_REF(args, 1));
+    out[0] = 19.0f;
+    ret->i = 37;
+    return NJ_OK;
+}
+
 static void test_animation(nj_vm *vm)
 {
     printf("== animate() writes a track's keyframes into the node ==\n");
@@ -3095,6 +3103,19 @@ static void test_animation(nj_vm *vm)
                 m = node_matrix(vm, node, 3);
                 check(fabsf(m - 2.5f) < 1e-4f,
                       "and the node's translation is the curve's halfway value");
+
+                /* Rebinding getSample after warm-up must still affect
+                 * both the destination vector and the validity hint. */
+                nj_method *sample = nj_method_lookup(kfs->cls, "getSample", "(F[F)I");
+                check(sample && sample->native, "the sampler is bound");
+                if (sample && sample->native) {
+                    nj_native_fn original = sample->native;
+                    sample->native = sample_override;
+                    call(vm, node, CLS("Object3D"), "animate", "(I)I", a, &r);
+                    sample->native = original;
+                    check(r.i == 37 && node_matrix(vm, node, 3) == 19.0f,
+                          "animate observes a replacement getSample");
+                }
 
                 a[0].i = 1500;
                 call(vm, node, CLS("Object3D"), "animate", "(I)I", a, &r);

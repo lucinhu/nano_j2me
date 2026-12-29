@@ -2677,13 +2677,29 @@ static int m3g_is_a(nj_vm *vm, nj_ref o, const char *cls);
  * red/green/blue in 0..1 (JSR 184 AnimationTrack.COLOR) and the corpus uses
  * exactly one of them: a Background in 蓝牙真3D格斗's sadan.m3g.
  */
+NJFN(m3g_kfs_getSample);
+enum { KFS_SAMPLE_METHOD = 6 };  /* kfs_methods, checked against the binding */
+
 static nj_s4 m3g_anim_sample(nj_vm *vm, nj_ref seq, float t, nj_ref scratch)
 {
-    nj_value a[2], r;
+    nj_value a[3], r;
+    nj_status st;
 
-    a[0].f = t;
-    a[1].r = scratch;
-    if (nj_call(vm, seq, NJ_C_KFS, "getSample", "(F[F)I", a, &r) != NJ_OK) {
+    a[0].r = seq;
+    a[1].f = t;
+    a[2].r = scratch;
+    /* A rig may sample hundreds of tracks per frame. Both objects are
+     * already rooted by animate(), and the built-in sampler only reads
+     * keyframes and fills the scratch array. Keep virtual calls for
+     * subclasses, replaced methods and low Java stack space. */
+    if (nj_midp_bound_native(vm, seq, m3g_field(vm, NJ_HF_M3G_KFS_NCOMP),
+                             KFS_SAMPLE_METHOD, m3g_kfs_getSample)) {
+        r.i = 0;
+        st = m3g_kfs_getSample(vm, vm->cur, a + 1, &r);
+    } else {
+        st = nj_call(vm, seq, NJ_C_KFS, "getSample", "(F[F)I", a + 1, &r);
+    }
+    if (st != NJ_OK) {
         /* One malformed sequence must not cost the game the frame, and must
            not leave the exception pending for whatever runs next. */
         (void)nj_take_exception(vm);
