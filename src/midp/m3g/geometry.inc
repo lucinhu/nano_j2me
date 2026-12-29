@@ -176,51 +176,9 @@ static inline void jr_clip_distances(const float m[16], jr_vtx *v)
     v->clip[1] = w - z;
 }
 
-static int jr_vertex(m3g_jr *r, nj_u4 v, jr_vtx *o)
+static inline void jr_position(const m3g_jr *r, const float p[3], jr_vtx *o)
 {
-    float *pe = o->pe, *ne = o->ne, *st = o->st;
-    float p[4];
-    nj_u4 k;
-    const nj_s2 *s;
-
-    /* jr_fetch(), the only caller, zeroes every output field before the call
-       - it has to, because a vertex it cannot fetch must come back as zeros.
-       Repeating those stores here cost eight float stores per vertex across
-       the whole scene.  Only p starts as zero here: it is local, and a
-       position with fewer than three components is padded with zero before
-       the projection. */
-    p[0] = p[1] = p[2] = 0.0f;
-    p[3] = 1.0f;
-    if (!r->pos || v >= (nj_u4)r->pcount) {
-        return 0;
-    }
-    if (r->posed_pos && r->posed_n > 0 &&
-        (nj_s4)((nj_u4)r->pfirst + v) < r->posed_n) {
-        const float *pp = r->posed_pos +
-            ((nj_size)r->pfirst + (nj_size)v) * 3u;
-
-        p[0] = pp[0];
-        p[1] = pp[1];
-        p[2] = pp[2];
-        p[3] = 1.0f;                 /* a skinned position is not quantised */
-    } else {
-        s = r->pos + ((nj_size)r->pfirst + (nj_size)v) * (nj_size)r->pcomp;
-#if NJ_M3G_FAST_PATHS
-        if (r->pcomp == 3 && r->ptype != 2) {
-            p[0] = (float)s[0] * r->pfac + r->pbias[0];
-            p[1] = (float)s[1] * r->pfac + r->pbias[1];
-            p[2] = (float)s[2] * r->pfac + r->pbias[2];
-        } else
-#endif
-        for (k = 0u; k < 4u && k < (nj_u4)r->pcomp; k++) {
-            float raw = (float)s[k];
-
-            /* A 4-byte component is 16.16 fixed point; the short store keeps
-               the integer half, and that is what a render can honestly use. */
-            if (r->ptype == 2) { raw = (float)(raw / 65536.0f); }
-            p[k] = raw * r->pfac + r->pbias[k];
-        }
-    }
+    float *pe = o->pe;
     /*
      * The camera-space position, which the lights and the fog need - and the
      * near-plane clip, which is what keeps a ground plane that passes behind
@@ -235,9 +193,70 @@ static int jr_vertex(m3g_jr *r, nj_u4 v, jr_vtx *o)
      * Crossing edges use the camera position, texture and colour below.
      * jr_blend projects the intersection itself, never the old endpoints. */
 #if NJ_M3G_FAST_PATHS
-    if (o->clip[0] >= 0.0f && o->clip[1] >= 0.0f)
+    if (!(o->clip[0] >= 0.0f && o->clip[1] >= 0.0f)) {
+        o->xy[0] = o->xy[1] = o->inv = o->ndc_z = 0.0f;
+        return;
+    }
 #endif
-        jr_project(r->mvp, p, r->hw, r->hh, o->xy, &o->inv, &o->ndc_z);
+    jr_project(r->mvp, p, r->hw, r->hh, o->xy, &o->inv, &o->ndc_z);
+}
+
+static inline void jr_texcoord(const m3g_jr *r, float su, float tv, float st[2])
+{
+    /* The buffer's scale and bias come last: they are the file's way of
+       placing one texture across many meshes. */
+    st[0] = su * r->tscale + r->tbias[0];
+    st[1] = tv * r->tscale + r->tbias[1];
+    if (r->tmat) {
+        float u = st[0], vtex = st[1];
+        st[0] = r->tmat[0] * u + r->tmat[1] * vtex + r->tmat[3];
+        st[1] = r->tmat[4] * u + r->tmat[5] * vtex + r->tmat[7];
+    }
+}
+
+static inline void jr_decode_xyz(const m3g_jr *r, const nj_s2 *s, float p[3])
+{
+    p[0] = (float)s[0] * r->pfac + r->pbias[0];
+    p[1] = (float)s[1] * r->pfac + r->pbias[1];
+    p[2] = (float)s[2] * r->pfac + r->pbias[2];
+}
+
+static void jr_vertex(m3g_jr *r, nj_u4 v, jr_vtx *o)
+{
+    float *ne = o->ne, *st = o->st;
+    float p[4];
+    nj_u4 k;
+    const nj_s2 *s;
+
+    /* Shorter positions are padded with zero before projection. */
+    p[0] = p[1] = p[2] = 0.0f;
+    p[3] = 1.0f;
+    if (r->posed_pos && r->posed_n > 0 &&
+        (nj_s4)((nj_u4)r->pfirst + v) < r->posed_n) {
+        const float *pp = r->posed_pos +
+            ((nj_size)r->pfirst + (nj_size)v) * 3u;
+
+        p[0] = pp[0];
+        p[1] = pp[1];
+        p[2] = pp[2];
+        p[3] = 1.0f;                 /* a skinned position is not quantised */
+    } else {
+        s = r->pos + ((nj_size)r->pfirst + (nj_size)v) * (nj_size)r->pcomp;
+#if NJ_M3G_FAST_PATHS
+        if (r->pcomp == 3 && r->ptype != 2) {
+            jr_decode_xyz(r, s, p);
+        } else
+#endif
+        for (k = 0u; k < 4u && k < (nj_u4)r->pcomp; k++) {
+            float raw = (float)s[k];
+
+            /* A 4-byte component is 16.16 fixed point; the short store keeps
+               the integer half, and that is what a render can honestly use. */
+            if (r->ptype == 2) { raw = (float)(raw / 65536.0f); }
+            p[k] = raw * r->pfac + r->pbias[k];
+        }
+    }
+    jr_position(r, p, o);
     {
     int have_normal = 0;
     float nx = 0.0f, ny = 0.0f, nz = 0.0f;
@@ -294,17 +313,8 @@ static int jr_vertex(m3g_jr *r, nj_u4 v, jr_vtx *o)
         float tv = (float)q[1];
 
         if (r->ttype == 2) { su /= 65536.0f; tv /= 65536.0f; }
-        /* The buffer's scale and bias come last: they are the file's way of
-           placing one texture across many meshes. */
-        st[0] = su * r->tscale + r->tbias[0];
-        st[1] = tv * r->tscale + r->tbias[1];
-        if (r->tmat) {
-            float u = st[0], vtex = st[1];
-            st[0] = r->tmat[0] * u + r->tmat[1] * vtex + r->tmat[3];
-            st[1] = r->tmat[4] * u + r->tmat[5] * vtex + r->tmat[7];
-        }
+        jr_texcoord(r, su, tv, st);
     }
-    return 1;
 }
 
 /*
@@ -559,24 +569,44 @@ static void jr_prepare_lighting(m3g_jr *r)
     r->lit = JR_LIGHT_CONSTANT;
 }
 
-static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
+/* Resolve the format once per strip. A software draw cannot call back
+ * into Java to mutate the buffers while these vertices are cached. */
+static inline int jr_plain_format(const m3g_jr *r)
+{
+#if NJ_M3G_FAST_PATHS
+    return r->sw.surf && !r->posed_pos && r->pcomp == 3 && r->ptype != 2 &&
+           r->tpos && r->tcomp == 2 && r->ttype != 2 && r->pcount > 0 &&
+           r->tcount >= r->pcount &&
+           r->lit == JR_LIGHT_NONE && !r->col && !r->material && r->dif == 0xFFFFFFFFu;
+#else
+    (void)r;
+    return 0;
+#endif
+}
+
+static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o, int plain)
 {
     float col[3];
     nj_u4 argb, alpha, vc;
 
-    o->xy[0] = o->xy[1] = 0.0f;
+    /* A rejected fetch never sets the cache's valid bit. */
+    if (!r->pos || v >= (nj_u4)r->pcount) return 0;
 #if NJ_ENABLE_FSR2
     o->source_index = v;
 #endif
-    o->inv = o->ndc_z = 0.0f;
-    o->st[0] = o->st[1] = 0.0f;
-    o->pe[0] = o->pe[1] = o->pe[2] = 0.0f;
     o->ne[0] = o->ne[1] = o->ne[2] = 0.0f;
-    o->rgb = 0u;
-    o->rgb2 = 0u;
-    if (!jr_vertex(r, v, o)) {
-        return 0;
+    if (plain) {
+        const nj_s2 *s = r->pos + ((nj_size)r->pfirst + (nj_size)v) * 3u;
+        const nj_s2 *q = r->tpos + ((nj_size)r->tfirst + (nj_size)v) * 2u;
+        float p[3];
+        jr_decode_xyz(r, s, p);
+        jr_position(r, p, o);
+        jr_texcoord(r, (float)q[0], (float)q[1], o->st);
+        o->rgb = r->default_colour;
+        o->rgb2 = r->default_colour & 0xFF000000u;
+        return 1;
     }
+    jr_vertex(r, v, o);
     if (r->lit == JR_LIGHT_CONSTANT) {
         o->rgb = r->lit_colour;
         o->rgb2 = r->twosided ? o->rgb : o->rgb & 0xFF000000u;
@@ -585,6 +615,7 @@ static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o)
     vc = jr_vertex_colour(r, v);
     alpha = (r->material && !r->vcolor ? r->dif : vc) & 0xFF000000u;
     if (r->lit == JR_LIGHT_VERTEX) {
+        o->rgb2 = 0u;
         jr_lit(r, o->pe, o->ne, vc, col);
         /*
          * Two-sided lighting: a back-facing polygon is lit by the same lights
@@ -1089,14 +1120,14 @@ typedef struct {
 } jr_cache;
 
 static inline const jr_vtx *jr_cached_vertex(m3g_jr *r, jr_cache *cache,
-                                            nj_u4 index, nj_u4 *pinned)
+                                            nj_u4 index, nj_u4 *pinned, int plain)
 {
     nj_u4 slot = index & (JR_CACHE_COUNT - 1u);
     while ((*pinned >> slot) & 1u) slot = (slot + 1u) & (JR_CACHE_COUNT - 1u);
     nj_u4 bit = (nj_u4)1u << slot;
     if (!(cache->valid & bit) || cache->indices[slot] != index) {
         cache->valid &= ~bit;
-        if (!jr_fetch(r, index, &cache->vertices[slot])) return NULL;
+        if (!jr_fetch(r, index, &cache->vertices[slot], plain)) return NULL;
         cache->indices[slot] = index;
         cache->valid |= bit;
     }
@@ -1113,6 +1144,7 @@ static void jr_primitives(m3g_jr *r, jr_cache *cache, const nj_s4 *idx,
     nj_u4 base = (nj_u4)first, n = (nj_u4)count;
     if (n > 0x80000000u - base) n = 0x80000000u - base;
     if (n < 3u) return;
+    int plain = jr_plain_format(r);
     for (nj_u4 i = 0u; i <= n - 3u; i += strip ? 1u : 3u) {
         nj_u4 start = base + i;
         nj_u4 a = idx ? (nj_u4)idx[start] : start;
@@ -1120,11 +1152,11 @@ static void jr_primitives(m3g_jr *r, jr_cache *cache, const nj_s4 *idx,
         nj_u4 c = idx ? (nj_u4)idx[start + 2u] : start + 2u;
         if (a == b || b == c || a == c) continue;
         nj_u4 pinned = 0u;
-        const jr_vtx *v0 = jr_cached_vertex(r, cache, a, &pinned);
+        const jr_vtx *v0 = jr_cached_vertex(r, cache, a, &pinned, plain);
         if (!v0) continue;
-        const jr_vtx *v1 = jr_cached_vertex(r, cache, b, &pinned);
+        const jr_vtx *v1 = jr_cached_vertex(r, cache, b, &pinned, plain);
         if (!v1) continue;
-        const jr_vtx *v2 = jr_cached_vertex(r, cache, c, &pinned);
+        const jr_vtx *v2 = jr_cached_vertex(r, cache, c, &pinned, plain);
         if (!v2) continue;
         if (strip && (i & 1u)) jr_triangle_v(r, v1, v0, v2);
         else jr_triangle_v(r, v0, v1, v2);
@@ -1895,7 +1927,7 @@ static void jr_draw_walk(m3g_jr *r)
              * and a title can reach the private fields through reflection; a
              * clamp keeps either from turning into a heap read overrun.  Only
              * the explicit-index form needs it: the implicit form's indices
-             * are generated and jr_vertex() rejects those past the buffer.
+             * are generated and jr_fetch() rejects those past the buffer.
              *
              * base is 64-bit on purpose: a loader-built implicit strip can
              * carry a firstIndex near Integer.MAX_VALUE in _nj_first, and
