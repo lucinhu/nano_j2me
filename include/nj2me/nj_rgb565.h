@@ -59,16 +59,32 @@ static inline void nj_rgb565_paint_pixel(nj_u2 *d, nj_u4 c)
 /* Naturally aligned, non-overlapping rows. Keep the four samples in
  * registers while checking alpha. Fully transparent blocks touch no
  * destination memory, including on a write-allocate framebuffer. */
-static inline void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
+#if defined(__riscv) && __riscv_xlen == 32 && defined(__GNUC__)
+/* Keep this loop out of the much larger region dispatcher on RV32.
+ * A separate register allocation avoids spilling the row end pointer. */
+static __attribute__((noinline, unused))
+#else
+static inline
+#endif
+void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
 {
+#if defined(__riscv) && __riscv_xlen == 32
+    /* Two group tests, with no extra branches for flat opaque colours. */
+    enum { compact = 1 };
+#else
+    enum { compact = 0 };
+#endif
     for (; n >= 4; n -= 4, d += 4, s += 4) {
         nj_u4 a = s[0], b = s[1], c = s[2], e = s[3];
-        /* Transparent borders frequently retain nonzero RGB values.
-         * Inspect the other alpha bytes only if the first one is zero. */
-        if ((a >> 24) == 0 && ((b | c | e) >> 24) == 0) continue;
+        /* Transparent borders frequently retain nonzero RGB values. */
+        if (compact) {
+            if (((a | b | c | e) >> 24) == 0) continue;
+        } else if ((a >> 24) == 0 && ((b | c | e) >> 24) == 0) {
+            continue;
+        }
         if ((a & b & c & e) >= 0xff000000u) {
             d[0] = nj_argb_to_565(a);
-            if (a == b && a == c && a == e) {
+            if (!compact && a == b && a == c && a == e) {
                 d[1] = d[2] = d[3] = d[0];
             } else {
                 d[1] = nj_argb_to_565(b);
