@@ -25,6 +25,11 @@ static void opcode_filters(void)
             op == 0xc6u || op == 0xc7u;
         CHECK(!!nj_jit_opcode_candidate((nj_u1)op) == candidate);
         CHECK(!!nj_jit_probe_boundary((nj_u1)op) == (!candidate || op >= 0x99u));
+        /* The plain switch dispatches directly to the probe after these
+         * handlers. Keep that partition in sync with the shared table. */
+        CHECK(!!nj_jit_probe_boundary((nj_u1)op) ==
+              (op == 0x14u || (op >= 0x2fu && op <= 0x31u) ||
+               (op >= 0x50u && op <= 0x53u) || op >= 0x99u));
     }
 }
 

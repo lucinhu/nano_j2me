@@ -2236,11 +2236,27 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         NJ_FETCH_OP();                                                 \
         NJ_GOTO_HANDLER();                                             \
     } while (0)
+#elif NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED && !NJ_ENABLE_SUPERINSTR
+/* In the plain switch loop, a handler already knows whether to probe
+ * its successor. The linear part (00..98) has only three exceptions:
+ * ldc2_w, wide/float array loads, and certain array stores. Every
+ * opcode from 99 onwards ends a potential block. Keep the mixed
+ * array-store handler on the opcode table and retain the quantum
+ * check and shared, bounds-checked fetch on every path. */
+#define DISPATCH() { CHECK_QUANTUM(); goto L_fetch; }
+#define DISPATCH_EDGE() { CHECK_QUANTUM(); continue; }
+#define DISPATCH_ARRAY_STORE() { CHECK_QUANTUM();                       \
+        if (!NJ_JIT_AT_BOUNDARY()) goto L_fetch;                        \
+        continue; }
 #else
 /* The portable loop can share the fetch, including its trace hook. */
 #define DISPATCH() { CHECK_QUANTUM();                                  \
         if (!NJ_JIT_AT_BOUNDARY()) goto L_fetch;                        \
         continue; }
+#endif
+#ifndef DISPATCH_EDGE
+#define DISPATCH_EDGE() DISPATCH()
+#define DISPATCH_ARRAY_STORE() DISPATCH()
 #endif
         /* Frame entry, exception recovery and switch fall-through. */
         NJ_PROBE_PC();
@@ -2380,7 +2396,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #if NJ_ENABLE_SUPERINSTR
             NJ_LDC2_LONG_FUSE();
 #endif
-            DISPATCH();
+            DISPATCH_EDGE();
         }
 
         /* ================= loads ================= */
@@ -2467,11 +2483,11 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         L_0x2e: case 0x2e: { ARRAY_HEAD();                        /* iaload */
             sp->i = nj_array_get_int(arr_, (nj_u4)idx_); sp++; DISPATCH(); }
         L_0x2f: case 0x2f: { ARRAY_HEAD();                        /* laload */
-            PUSH_W(((nj_s8 *)arr_->u.bytes)[idx_]); DISPATCH(); }
+            PUSH_W(((nj_s8 *)arr_->u.bytes)[idx_]); DISPATCH_EDGE(); }
         L_0x30: case 0x30: { ARRAY_HEAD();                        /* faload */
-            sp->f = ((float *)arr_->u.bytes)[idx_]; sp++; DISPATCH(); }
+            sp->f = ((float *)arr_->u.bytes)[idx_]; sp++; DISPATCH_EDGE(); }
         L_0x31: case 0x31: { ARRAY_HEAD();                        /* daload */
-            PUSH_W(((const nj_s8 *)arr_->u.bytes)[idx_]); DISPATCH(); }
+            PUSH_W(((const nj_s8 *)arr_->u.bytes)[idx_]); DISPATCH_EDGE(); }
         L_0x32: case 0x32: { ARRAY_HEAD();                        /* aaload */
             sp->r = (arr_->aflags == NJ_ARRAY_T_REF) ? arr_->u.refs[idx_] : NULL;
             sp++; DISPATCH(); }
@@ -2540,7 +2556,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             case 0x55: ((nj_u2 *)a_->u.bytes)[i_] = (nj_u2)(v_ & 0xFFFF); break;
             default:   ((nj_s2 *)a_->u.bytes)[i_] = (nj_s2)v_; break;
             }
-            DISPATCH(); }
+            DISPATCH_ARRAY_STORE(); }
         L_0x50: case 0x50: {                                       /* lastore */
             nj_s8 v_;
             sp -= 2; v_ = sp[0].j;
@@ -2550,7 +2566,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
               if (a_->kind != NJ_OBJ_ARRAY || (nj_u4)i_ >= a_->length)
                   THROW("java/lang/ArrayIndexOutOfBoundsException", NULL);
               ((nj_s8 *)a_->u.bytes)[i_] = v_; }
-            DISPATCH(); }
+            DISPATCH_EDGE(); }
         L_0x52: case 0x52: {                                       /* dastore */
             nj_s8 v_;
             sp -= 2; v_ = sp[0].j;
@@ -2560,7 +2576,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
               if (a_->kind != NJ_OBJ_ARRAY || (nj_u4)i_ >= a_->length)
                   THROW("java/lang/ArrayIndexOutOfBoundsException", NULL);
               ((nj_s8 *)a_->u.bytes)[i_] = v_; }
-            DISPATCH(); }
+            DISPATCH_EDGE(); }
         L_0x53: case 0x53: {                                       /* aastore */
             nj_ref v_ = (--sp)->r;
             nj_s4 i_ = (--sp)->i;
@@ -2589,7 +2605,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
                 THROW("java/lang/ArrayStoreException", NULL);
             }
             a_->u.refs[i_] = v_;
-            DISPATCH(); }
+            DISPATCH_EDGE(); }
 
         /* ================= stack manipulation ================= */
         L_0x57: case 0x57: sp--; DISPATCH();                            /* pop */
@@ -2807,6 +2823,10 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
             else sp->i = (op == 0x97) ? -1 : 1;
             sp++; DISPATCH(); }
 
+#if !NJ_THREADED_DISPATCH && NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED && !NJ_ENABLE_SUPERINSTR
+#undef DISPATCH
+#define DISPATCH() DISPATCH_EDGE()
+#endif
         /* ================= branches ================= */
 #if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
 #define NJ_INT_JUMP(o) do {                                            \
@@ -3659,6 +3679,9 @@ unwind_saved:
         return NJ_ERR_HALT;
     }
 
+#undef DISPATCH_ARRAY_STORE
+#undef DISPATCH_EDGE
+#undef DISPATCH
 #undef DO_RETURN
 #undef U1
 #undef S1
