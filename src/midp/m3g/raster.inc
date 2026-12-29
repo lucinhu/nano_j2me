@@ -668,18 +668,30 @@ static inline nj_u4 sw_fog_d(m3g_sw *sw, float d, nj_u4 c)
  */
 static inline int sw_floor_i(float f)
 {
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    int i;
+    __asm__("fcvt.w.s %0, %1, rdn" : "=r"(i) : "f"(f));
+    return i;
+#else
     int i = (int)f;
 
     if ((float)i > f) { i--; }
     return i;
+#endif
 }
 
 static inline int sw_ceil_i(float f)
 {
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    int i;
+    __asm__("fcvt.w.s %0, %1, rup" : "=r"(i) : "f"(f));
+    return i;
+#else
     int i = (int)f;
 
     if ((float)i < f) { i++; }
     return i;
+#endif
 }
 
 #include "depth.h"

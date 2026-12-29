@@ -1,3 +1,25 @@
+/* Finite viewport bounds stay finite even if an edge overflows.
+ * RISC-V min/max also retain the previous bound for a NaN crossing. */
+static inline float sw_lower_edge(float lo, float x)
+{
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    __asm__("fmax.s %0, %1, %2" : "=f"(lo) : "f"(lo), "f"(x));
+    return lo;
+#else
+    return x > lo ? x : lo;
+#endif
+}
+
+static inline float sw_upper_edge(float hi, float x)
+{
+#if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
+    __asm__("fmin.s %0, %1, %2" : "=f"(hi) : "f"(hi), "f"(x));
+    return hi;
+#else
+    return x < hi ? x : hi;
+#endif
+}
+
 static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
                     const double depth[3], const float st[6], int has_tex,
                     const nj_u4 rgb[3], const nj_u4 rgb2[3], int twosided, int band, int cut)
@@ -399,6 +421,7 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     span.dxgc = dxgc;
     span.dxb = dxb;
     span.dxa = dxa;
+    span.rr = span.rgc = span.rbc = span.ra = 0.f;
     /* All rows in this band share a shader. Select it once so the
      * register-heavy general loop is never entered on a dedicated path. */
     nj_u4 (*shade)(const m3g_span *) = sw_span;
@@ -460,7 +483,6 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
     for (py = miny; py <= endy; py++) {
       if (band != 1 || py >= midpoint) {
         float rg = g, rh = h, rk = k;
-        float rr = cr, rgc = cg, rbc = cb, ra = ca_row;
         float lo = fminx, hi = fmaxx;
         int xl, xr;
         nj_size o;
@@ -469,40 +491,28 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
 
         if (dir0 > 0) {
             float x = fminx + (-w0) / sd0;
-            if (x > lo) {
-                lo = x;
-            }
+            lo = sw_lower_edge(lo, x);
         } else if (dir0 < 0) {
             float x = fminx + w0 / (-sd0);
-            if (x < hi) {
-                hi = x;
-            }
+            hi = sw_upper_edge(hi, x);
         } else if (w0 < 0.0f || (w0 == 0.0f && sw0 < 0.0f)) {
             empty = 1;
         }
         if (dir1 > 0) {
             float x = fminx + (-w1) / sd1;
-            if (x > lo) {
-                lo = x;
-            }
+            lo = sw_lower_edge(lo, x);
         } else if (dir1 < 0) {
             float x = fminx + w1 / (-sd1);
-            if (x < hi) {
-                hi = x;
-            }
+            hi = sw_upper_edge(hi, x);
         } else if (w1 < 0.0f || (w1 == 0.0f && sw1 < 0.0f)) {
             empty = 1;
         }
         if (dir2 > 0) {
             float x = fminx + (-w2) / sd2;
-            if (x > lo) {
-                lo = x;
-            }
+            lo = sw_lower_edge(lo, x);
         } else if (dir2 < 0) {
             float x = fminx + w2 / (-sd2);
-            if (x < hi) {
-                hi = x;
-            }
+            hi = sw_upper_edge(hi, x);
         } else if (w2 < 0.0f || (w2 == 0.0f && sw2 < 0.0f)) {
             empty = 1;
         }
@@ -549,10 +559,6 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             float pg = rg + dxg * skip;
             float ph = rh + dxh * skip, pk = rk + dxk * skip;
 
-            rr += dxr * skip;
-            rgc += dxgc * skip;
-            rbc += dxb * skip;
-            ra += dxa * skip;
             drow = dst + (nj_size)py * (nj_size)sw->surf->stride + (nj_size)xl * bpp;
             /* Per-row state only: the rest was written once before the
              * band loop. */
@@ -564,10 +570,12 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
             span.pg = pg;
             span.ph = ph;
             span.pk = pk;
-            span.rr = rr;
-            span.rgc = rgc;
-            span.rbc = rbc;
-            span.ra = ra;
+            if (gouraud || alpha_ramp) {
+                span.rr = cr + dxr * skip;
+                span.rgc = cg + dxgc * skip;
+                span.rbc = cb + dxb * skip;
+                span.ra = ca_row + dxa * skip;
+            }
 #if NJ_ENABLE_GFX_ACCEL
             if (sw->collect) {
                 double pz = depth_constant ? zrow :
@@ -601,10 +609,12 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
         g += dyg;
         h += dyh;
         k += dyk;
-        cr += dyr;
-        cg += dygc;
-        cb += dyb;
-        ca_row += dya;
+        if (gouraud || alpha_ramp) {
+            cr += dyr;
+            cg += dygc;
+            cb += dyb;
+            ca_row += dya;
+        }
     }
     return drawn;
 }
