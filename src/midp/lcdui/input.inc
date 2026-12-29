@@ -120,7 +120,7 @@ static int form_item_key(nj_vm *vm, nj_ref form, int delta)
         return 0;
     }
     if (isa(vm, it, NJ_C_DATEFIELD)) {
-        nj_s8 t = df_millis(vm, it);
+        nj_s8 t = df_is_valid(vm, it) ? df_millis(vm, it) : nj_now_ms(vm);
         nj_s4 mode = fget(vm, it, NJ_C_DATEFIELD, "dfMode", D_INT);
         nj_s8 step = (mode == 2) ? 60000 : (nj_s8)86400000;   /* TIME vs DATE */
         t += (nj_s8)delta * step;

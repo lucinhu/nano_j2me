@@ -238,6 +238,7 @@ static int item_draw(nj_vm *vm, nj_gfx *g, nj_ref item, const ui_frame *uf,
 /* Defined with DateField, used by the Form key handler above it. */
 static nj_s8 df_millis(nj_vm *vm, nj_ref self);
 static void df_set_millis(nj_vm *vm, nj_ref self, nj_s8 t);
+static int df_is_valid(nj_vm *vm, nj_ref self);
 
 /* ------------------------------------------------------------------ */
 /* Screen chrome                                                       */

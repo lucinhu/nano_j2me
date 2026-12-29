@@ -1231,61 +1231,144 @@ NJFN(cg_njHeight)
 /* DateField                                                           */
 /* ------------------------------------------------------------------ */
 /*
- * Fields of a DateField:  dfTime (J, milliseconds since the epoch),
- * dfMode (I: DATE / TIME / DATE_TIME), dfInputMode (I).
- * The textual value is produced here rather than by java.util.Calendar so that
- * the UI keeps working even when a trimmed build leaves Calendar out.
+ * Fields of a DateField: dfTime (J, milliseconds since the epoch),
+ * dfValid (Z, false until setDate supplies a value), dfMode (I: DATE /
+ * TIME / DATE_TIME), dfInputMode (legacy mirror of dfMode), and dfZone
+ * (a TimeZone or null for the default zone).
+ *
+ * Calendar calculations use the fixed raw offset of the TimeZone (the
+ * runtime's TimeZone does not model daylight saving), so the value is
+ * displayed and rounded in the field's chosen zone without needing
+ * java.util.Calendar in trimmed builds.
  */
-static void df_format(nj_s8 t, nj_s4 mode, char *out, int cap)
+static nj_s8 df_days_from_civil(int y, int m, int d)
 {
-    nj_s4 days, rem, hh, mm;
-    int year = 1970, month = 0, day = 0;
+    nj_s8 era, yoe, doy, doe;
+
+    y -= (m <= 2);
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (nj_s8)y - era * 400;
+    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+static void df_civil_from_days(nj_s8 z, int *year, int *month, int *day)
+{
+    nj_s8 era, doe, yoe, doy, mp;
+    int y, m, d;
+
+    z += 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = z - era * 146097;
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = (int)yoe + (int)(era * 400);
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    m = (int)(mp + (mp < 10 ? 3 : -9));
+    y += (m <= 2);
+    *year = y;
+    *month = m - 1;
+    *day = d;
+}
+
+/* Raw offset in milliseconds for the field's zone (or the default zone). */
+static nj_s4 df_zone_offset(nj_vm *vm, nj_ref self)
+{
+    nj_ref z = rget(vm, self, NJ_C_DATEFIELD, "dfZone",
+                    "Ljava/util/TimeZone;");
+    nj_value r;
+
+    r.bits = 0u;
+    if (!z) {
+        if (nj_call_static(vm, "java/util/TimeZone", "getDefault",
+                           "()Ljava/util/TimeZone;", NULL, &r) != NJ_OK ||
+            !r.r) {
+            return 0;
+        }
+        z = r.r;
+    }
+    r.bits = 0u;
+    if (nj_call(vm, z, "java/util/TimeZone", "getRawOffset", "()I", NULL,
+                &r) != NJ_OK) {
+        return 0;
+    }
+    return r.i;   /* TimeZone.getRawOffset() is already in milliseconds */
+}
+
+/* Break a UTC instant into local civil fields. */
+static void df_break(nj_s8 t, nj_s4 off, int *year, int *month, int *day,
+                     int *hh, int *mm)
+{
+    nj_s8 local = t + off;
+    nj_s8 days = local / 86400000;
+    nj_s8 rem = local % 86400000;
+
+    if (rem < 0) {
+        rem += 86400000;
+        days -= 1;
+    }
+    df_civil_from_days(days, year, month, day);
+    *hh = (int)(rem / 3600000);
+    *mm = (int)((rem % 3600000) / 60000);
+}
+
+static nj_s8 df_make_local(int year, int month, int day, int hh, int mm,
+                           nj_s4 off)
+{
+    return df_days_from_civil(year, month + 1, day) * 86400000 +
+           (nj_s8)hh * 3600000 + (nj_s8)mm * 60000 - off;
+}
+
+/* Get the civil fields used by the field's mode (precision: minute). */
+static void df_view(nj_vm *vm, nj_ref self, nj_s8 t, int *year, int *month,
+                    int *day, int *hh, int *mm, nj_s4 *off)
+{
+    nj_s4 mode = fget(vm, self, NJ_C_DATEFIELD, "dfMode", D_INT);
+
+    *off = df_zone_offset(vm, self);
+    df_break(t, *off, year, month, day, hh, mm);
+    if (mode == 2) {          /* TIME: display/return the zero-epoch date */
+        *year = 1970;
+        *month = 0;
+        *day = 1;
+    } else if (mode == 1) {   /* DATE: time component is zero */
+        *hh = 0;
+        *mm = 0;
+    }
+}
+
+static void df_format(nj_s8 t, nj_s4 mode, nj_s4 off, char *out, int cap)
+{
+    int year, month, day, hh, mm;
     int n = 0;
-    static const int mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
 
     if (cap < 24) {
         out[0] = '\0';
         return;
     }
-    days = (nj_s4)(t / 86400000);
-    rem = (nj_s4)(t % 86400000);
-    if (rem < 0) {
-        rem += 86400000;
-        days -= 1;
+    df_break(t, off, &year, &month, &day, &hh, &mm);
+    if (mode == 2) {
+        year = 1970;
+        month = 0;
+        day = 1;
+    } else if (mode == 1) {
+        hh = 0;
+        mm = 0;
     }
-    hh = rem / 3600000;
-    mm = (rem % 3600000) / 60000;
-    while (days < 0) {
-        year -= 1;
-        days += 365 + ((year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 1 : 0);
-    }
-    for (;;) {
-        int leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 1 : 0;
-        int len = 365 + leap;
-        if (days < len) {
-            break;
-        }
-        days -= len;
-        year++;
-    }
-    for (month = 0; month < 12; month++) {
-        int len = mdays[month] + ((month == 1) ? ((year % 4 == 0 &&
-                  (year % 100 != 0 || year % 400 == 0)) ? 1 : 0) : 0);
-        if (days < len) {
-            break;
-        }
-        days -= len;
-    }
-    day = days + 1;
     /* Format YYYY-MM-DD HH:MM (or the part the mode asks for). */
     {
-        char tmp[8];
+        char tmp[16];
         int k = 0, y = year;
         if (y == 0) { tmp[k++] = '0'; }
-        while (y > 0 && k < 6) { tmp[k++] = (char)('0' + y % 10); y /= 10; }
+        while (y > 0 && k < 10) {
+            tmp[k++] = (char)('0' + y % 10);
+            y /= 10;
+        }
         while (k > 0 && n < cap - 1) { out[n++] = tmp[--k]; }
     }
-    if (mode != 1) {
+    if (mode != 2) {
         out[n++] = '-';
         out[n++] = (char)('0' + (month + 1) / 10);
         out[n++] = (char)('0' + (month + 1) % 10);
@@ -1293,12 +1376,12 @@ static void df_format(nj_s8 t, nj_s4 mode, char *out, int cap)
         out[n++] = (char)('0' + day / 10);
         out[n++] = (char)('0' + day % 10);
     }
-    if (mode != 0) {
+    if (mode != 1) {
         out[n++] = ' ';
-        out[n++] = (char)('0' + (hh / 10) % 10);
+        out[n++] = (char)('0' + hh / 10);
         out[n++] = (char)('0' + hh % 10);
         out[n++] = ':';
-        out[n++] = (char)('0' + (mm / 10) % 10);
+        out[n++] = (char)('0' + mm / 10);
         out[n++] = (char)('0' + mm % 10);
     }
     out[n] = '\0';
@@ -1311,12 +1394,46 @@ static nj_s8 df_millis(nj_vm *vm, nj_ref self)
     return f ? nj_field_read_long(vm, self, f) : 0;
 }
 
+static int df_is_valid(nj_vm *vm, nj_ref self)
+{
+    return fget(vm, self, NJ_C_DATEFIELD, "dfValid", D_BOOL) != 0;
+}
+
+static void df_clear_value(nj_vm *vm, nj_ref self)
+{
+    nj_field *f = fld(vm, NJ_C_DATEFIELD, "dfTime", "J", 0);
+    if (f) {
+        nj_field_write_long(vm, self, f, 0);
+    }
+    fput(vm, self, NJ_C_DATEFIELD, "dfValid", D_BOOL, 0);
+}
+
 static void df_set_millis(nj_vm *vm, nj_ref self, nj_s8 t)
 {
     nj_field *f = fld(vm, NJ_C_DATEFIELD, "dfTime", "J", 0);
     if (f) {
         nj_field_write_long(vm, self, f, t);
     }
+    fput(vm, self, NJ_C_DATEFIELD, "dfValid", D_BOOL, 1);
+}
+
+/* In TIME mode the value's local date must be the zero epoch (1970-01-01). */
+static int df_value_valid(nj_vm *vm, nj_ref self, nj_s8 t)
+{
+    nj_s4 mode;
+    int year, month, day, hh, mm;
+
+    if (!df_is_valid(vm, self)) {
+        return 0;
+    }
+    mode = fget(vm, self, NJ_C_DATEFIELD, "dfMode", D_INT);
+    if (mode == 2) {
+        df_break(t, df_zone_offset(vm, self), &year, &month, &day, &hh, &mm);
+        if (year != 1970 || month != 0 || day != 1) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* DateField(String label, int mode[, TimeZone zone]) */
@@ -1332,10 +1449,10 @@ static nj_status df_init_common(nj_vm *vm, nj_ref self, nj_value *args,
     }
     rput(vm, self, NJ_C_ITEM, "itLabel", D_STR, NJ_ARG_REF(args, 0));
     rput(vm, self, NJ_C_DATEFIELD, "dfLabel", D_STR, NJ_ARG_REF(args, 0));
-    /* MIDP starts a DateField at "now". */
-    df_set_millis(vm, self, nj_now_ms(vm));
+    /* MIDP starts a DateField in the uninitialized state. */
+    df_clear_value(vm, self);
     fput(vm, self, NJ_C_DATEFIELD, "dfMode", D_INT, mode);
-    fput(vm, self, NJ_C_DATEFIELD, "dfInputMode", D_INT, -1);
+    fput(vm, self, NJ_C_DATEFIELD, "dfInputMode", D_INT, mode);
     rput(vm, self, NJ_C_DATEFIELD, "dfZone", "Ljava/util/TimeZone;",
          with_zone ? NJ_ARG_REF(args, 2) : NULL);
     return vm->exception ? NJ_ERR : NJ_OK;
@@ -1357,11 +1474,21 @@ NJFN(df_getDate)
     nj_ref self = NJ_THIS(args);
     nj_ref d = nj_object_new(vm, "java/util/Date");
     nj_value a[2];
+    int year, month, day, hh, mm;
+    nj_s4 off;
+    nj_s8 t;
 
     if (!d) {
         return new_failed(vm);
     }
-    a[0].j = df_millis(vm, self);
+    if (!df_value_valid(vm, self, df_millis(vm, self))) {
+        ret->r = NULL;
+        return NJ_OK;
+    }
+    df_view(vm, self, df_millis(vm, self), &year, &month, &day, &hh, &mm,
+            &off);
+    t = df_make_local(year, month, day, hh, mm, off);
+    a[0].j = t;
     a[1].bits = 0u;
     if (nj_call_special(vm, d, "java/util/Date", "<init>", "(J)V", a,
                         NULL) != NJ_OK) {
@@ -1375,9 +1502,16 @@ NJFN(df_setDate)
 {
     nj_ref self = NJ_THIS(args);
     nj_ref d = NJ_ARG_REF(args, 0);
-    nj_s8 t = 0;
+    nj_s8 t;
+    nj_s4 mode, off;
+    int year, month, day, hh, mm;
 
-    if (d) {
+    if (!d) {
+        df_clear_value(vm, self);
+        item_state_changed(vm, self);
+        return NJ_OK;
+    }
+    {
         nj_value r;
         r.bits = 0u;
         if (nj_call(vm, d, "java/util/Date", "getTime", "()J", NULL,
@@ -1386,7 +1520,21 @@ NJFN(df_setDate)
         }
         t = r.j;
     }
-    df_set_millis(vm, self, t);
+    mode = fget(vm, self, NJ_C_DATEFIELD, "dfMode", D_INT);
+    off = df_zone_offset(vm, self);
+    df_break(t, off, &year, &month, &day, &hh, &mm);
+    if (mode == 2) {
+        /* TIME fields require the local zero-epoch date. */
+        if (year != 1970 || month != 0 || day != 1) {
+            df_clear_value(vm, self);
+            item_state_changed(vm, self);
+            return NJ_OK;
+        }
+    } else if (mode == 1) {
+        hh = 0;
+        mm = 0;
+    }
+    df_set_millis(vm, self, df_make_local(year, month, day, hh, mm, off));
     item_state_changed(vm, self);
     return NJ_OK;
 }
@@ -1411,33 +1559,36 @@ NJFN(df_setInputMode)
 {
     nj_ref self = NJ_THIS(args);
     nj_s4 t = NJ_ARG_INT(args, 0);
-    if (t != -1) {
-        switch (t) {
-        case 0: case 1: case 2: case 3: case 4: case 5:
-        case 6: case 7: case 8: case 9: case 10:
-            break;
-        default:
-            return nj_throw(vm, "java/lang/IllegalArgumentException",
-                            "unknown input mode");
-        }
+    if (t != 1 && t != 2 && t != 3) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "unknown input mode");
     }
+    fput(vm, self, NJ_C_DATEFIELD, "dfMode", D_INT, t);
     fput(vm, self, NJ_C_DATEFIELD, "dfInputMode", D_INT, t);
+    item_state_changed(vm, self);
     return NJ_OK;
 }
 
 NJFN(df_getInputMode)
 {
-    ret->i = fget(vm, NJ_THIS(args), NJ_C_DATEFIELD, "dfInputMode", D_INT);
+    ret->i = fget(vm, NJ_THIS(args), NJ_C_DATEFIELD, "dfMode", D_INT);
     return NJ_OK;
 }
 
 NJFN(df_njText)
 {
     nj_ref self = NJ_THIS(args);
-    nj_s8 t = df_millis(vm, self);
     char buf[40];
-    df_format(t, fget(vm, self, NJ_C_DATEFIELD, "dfMode", D_INT), buf,
-              (int)sizeof(buf));
+
+    if (!df_value_valid(vm, self, df_millis(vm, self))) {
+        buf[0] = '-';
+        buf[1] = '-';
+        buf[2] = '\0';
+    } else {
+        df_format(df_millis(vm, self),
+                  fget(vm, self, NJ_C_DATEFIELD, "dfMode", D_INT),
+                  df_zone_offset(vm, self), buf, (int)sizeof(buf));
+    }
     ret->r = nj_string_new(vm, buf);
     return ret->r ? NJ_OK : nj_throw_oom(vm);
 }

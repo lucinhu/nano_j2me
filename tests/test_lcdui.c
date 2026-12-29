@@ -264,6 +264,29 @@ static nj_ref image_new(nj_vm *vm, nj_s4 w, nj_s4 h)
                            a, NULL);
 }
 
+static nj_ref date_new(nj_vm *vm, nj_s8 ms)
+{
+    nj_value a[2];
+    a[0].j = ms;
+    a[1].bits = 0u;
+    return construct(vm, "java/util/Date", "(J)V", a);
+}
+
+static int date_ms(nj_vm *vm, nj_ref d, nj_s8 *out)
+{
+    nj_value r;
+    if (!d) {
+        return 0;
+    }
+    r.bits = 0u;
+    if (nj_call(vm, d, "java/util/Date", "getTime", "()J", NULL, &r) !=
+        NJ_OK) {
+        return 0;
+    }
+    *out = r.j;
+    return 1;
+}
+
 static void test_image(nj_vm *vm, const blob *png, const blob *png_alpha)
 {
     nj_ref img;
@@ -3190,12 +3213,30 @@ static void test_widgets(nj_vm *vm)
                        (nj_value[]){ sref(str(vm, "When")), iref(3) });
         OK(df != NULL);
         if (df) {
-            /* getDate()/setDate() speak java.util.Date, as MIDP specifies. */
-            nj_ref when = construct(vm, "java/util/Date", "(J)V",
-                                    (nj_value[]){ (nj_value){ .j = 86400000 },
-                                                  (nj_value){ .bits = 0 } });
+            nj_ref when;
             nj_ref back;
+            nj_ref tz;
+            nj_ref dft;
+            nj_ref dfz;
+            nj_s8 got = -1;
             nj_value da[2];
+
+            /* A new DateField starts uninitialized. */
+            OK(call_ref(vm, df, NJ_C_DATEFIELD, "getDate",
+                        "()Ljava/util/Date;", NULL, &ok) == NULL && ok);
+            OK(call_int(vm, df, NJ_C_DATEFIELD, "getInputMode", "()I",
+                        NULL, &ok) == 3 && ok);
+            OK(call_ref(vm, df, NJ_C_DATEFIELD, "getTimeZone",
+                        "()Ljava/util/TimeZone;", NULL, &ok) == NULL && ok);
+            da[0].r = NULL;
+            da[1].bits = 0u;
+            OK(nj_call(vm, df, NJ_C_DATEFIELD, "setDate",
+                       "(Ljava/util/Date;)V", da, NULL) == NJ_OK);
+            OK(call_ref(vm, df, NJ_C_DATEFIELD, "getDate",
+                        "()Ljava/util/Date;", NULL, &ok) == NULL && ok);
+
+            /* Minute precision, then DATE mode strips the time of day. */
+            when = date_new(vm, 86459000);
             OK(when != NULL);
             da[0] = sref(when);
             da[1].bits = 0u;
@@ -3203,23 +3244,90 @@ static void test_widgets(nj_vm *vm)
                        "(Ljava/util/Date;)V", da, NULL) == NJ_OK);
             back = call_ref(vm, df, NJ_C_DATEFIELD, "getDate",
                             "()Ljava/util/Date;", NULL, &ok);
-            OK(back != NULL && ok);
-            if (back) {
-                nj_value r;
-                r.bits = 0u;
-                OK(nj_call(vm, back, "java/util/Date", "getTime", "()J", NULL,
-                           &r) == NJ_OK);
-                OK_MSG(r.j == 86400000, "DateField date = %ld", (long)r.j);
-            }
-            OK(call_ref(vm, df, NJ_C_DATEFIELD, "getTimeZone",
-                        "()Ljava/util/TimeZone;", NULL, &ok) == NULL && ok);
-            OK(call_int(vm, df, NJ_C_DATEFIELD, "getInputMode", "()I", NULL,
-                        &ok) == -1 && ok);
+            OK(back != NULL && ok && date_ms(vm, back, &got));
+            OK_MSG(got == 86400000, "DateField date = %ld", (long)got);
+
             da[0].i = 5;
+            OK(nj_call(vm, df, NJ_C_DATEFIELD, "setInputMode", "(I)V", da,
+                       NULL) != NJ_OK);
+            OK(exc_is(vm, "java/lang/IllegalArgumentException"));
+            OK(call_int(vm, df, NJ_C_DATEFIELD, "getInputMode", "()I", NULL,
+                        &ok) == 3 && ok);
+
+            da[0].i = 1;
             OK(nj_call(vm, df, NJ_C_DATEFIELD, "setInputMode", "(I)V", da,
                        NULL) == NJ_OK);
             OK(call_int(vm, df, NJ_C_DATEFIELD, "getInputMode", "()I", NULL,
-                        &ok) == 5 && ok);
+                        &ok) == 1 && ok);
+            when = date_new(vm, 86400000 + 12 * 3600000 + 30 * 60000);
+            da[0] = sref(when);
+            da[1].bits = 0u;
+            OK(nj_call(vm, df, NJ_C_DATEFIELD, "setDate",
+                       "(Ljava/util/Date;)V", da, NULL) == NJ_OK);
+            back = call_ref(vm, df, NJ_C_DATEFIELD, "getDate",
+                            "()Ljava/util/Date;", NULL, &ok);
+            got = -1;
+            OK(back != NULL && ok && date_ms(vm, back, &got));
+            OK_MSG(got == 86400000, "DateField DATE = %ld", (long)got);
+
+            /* TIME requires the zero-epoch date and truncates seconds. */
+            dft = construct(vm, NJ_C_DATEFIELD, "(Ljava/lang/String;I)V",
+                            (nj_value[]){ sref(str(vm, "When")), iref(2) });
+            OK(dft != NULL);
+            if (dft) {
+                when = date_new(vm, 45045000);
+                da[0] = sref(when);
+                da[1].bits = 0u;
+                OK(nj_call(vm, dft, NJ_C_DATEFIELD, "setDate",
+                           "(Ljava/util/Date;)V", da, NULL) == NJ_OK);
+                back = call_ref(vm, dft, NJ_C_DATEFIELD, "getDate",
+                                "()Ljava/util/Date;", NULL, &ok);
+                got = -1;
+                OK(back != NULL && ok && date_ms(vm, back, &got));
+                OK_MSG(got == 45000000, "DateField TIME = %ld", (long)got);
+                when = date_new(vm, 86400000);
+                da[0] = sref(when);
+                da[1].bits = 0u;
+                OK(nj_call(vm, dft, NJ_C_DATEFIELD, "setDate",
+                           "(Ljava/util/Date;)V", da, NULL) == NJ_OK);
+                OK(call_ref(vm, dft, NJ_C_DATEFIELD, "getDate",
+                            "()Ljava/util/Date;", NULL, &ok) == NULL && ok);
+            }
+
+            /* Switching a non-epoch value to TIME leaves getDate null. */
+            da[0].i = 2;
+            OK(nj_call(vm, df, NJ_C_DATEFIELD, "setInputMode", "(I)V", da,
+                       NULL) == NJ_OK);
+            OK(call_ref(vm, df, NJ_C_DATEFIELD, "getDate",
+                        "()Ljava/util/Date;", NULL, &ok) == NULL && ok);
+            da[0].i = 1;
+            OK(nj_call(vm, df, NJ_C_DATEFIELD, "setInputMode", "(I)V", da,
+                       NULL) == NJ_OK);
+
+            /* Non-default TimeZone shifts DATE truncation. */
+            tz = call_static_ref(vm, "java/util/TimeZone", "getTimeZone",
+                                 "(Ljava/lang/String;)Ljava/util/TimeZone;",
+                                 (nj_value[]){ sref(str(vm, "GMT+02:00")) },
+                                 &ok);
+            OK(tz != NULL && ok);
+            dfz = construct(vm, NJ_C_DATEFIELD,
+                            "(Ljava/lang/String;ILjava/util/TimeZone;)V",
+                            (nj_value[]){ sref(str(vm, "When")), iref(1),
+                                          sref(tz) });
+            OK(dfz != NULL);
+            if (dfz) {
+                when = date_new(vm, 0);
+                da[0] = sref(when);
+                da[1].bits = 0u;
+                OK(nj_call(vm, dfz, NJ_C_DATEFIELD, "setDate",
+                           "(Ljava/util/Date;)V", da, NULL) == NJ_OK);
+                back = call_ref(vm, dfz, NJ_C_DATEFIELD, "getDate",
+                                "()Ljava/util/Date;", NULL, &ok);
+                got = 0;
+                OK(back != NULL && ok && date_ms(vm, back, &got));
+                OK_MSG(got == -7200000, "DateField zone = %ld",
+                       (long)got);
+            }
         }
 
         spacer = construct(vm, NJ_C_SPACER, "(II)V",

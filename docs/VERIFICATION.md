@@ -49,6 +49,22 @@ repeated unless the code changed the path the verification used.
   completes (Doom.Doom, 1,156 host blocks released).
 - Details: [Display API validation](notes/2026-12-29-display-api-validation.md).
 
+## 2026-12-29 DateField state, input mode and time zone
+
+- **VERIFIED** `test_lcdui` runs **13,947 assertions per round, 0 failures**
+  in three create/run/destroy rounds. `test_widgets` covers the uninitialized
+  field returning null, `setDate(null)`, minute precision, DATE time clearing,
+  TIME zero-epoch validation, invalid input modes throwing without changing
+  the mode, and a GMT+02:00 DATE conversion.
+- Implementation: DateField keeps an explicit `dfValid` state; input mode is
+  handled by `dfMode` with validation; date arithmetic uses the selected or
+  default TimeZone and truncates to minute precision as required by the mode.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (13,947 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [DateField state/mode/timezone](notes/2026-12-29-datefield-state-mode-timezone.md).
+
 ## 2026-12-29 Alert image snapshots and null title/type
 
 - **VERIFIED** `test_lcdui` runs **13,767 assertions per round, 0 failures**

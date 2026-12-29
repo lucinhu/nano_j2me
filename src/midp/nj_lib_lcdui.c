@@ -1018,6 +1018,7 @@ static const nj_builtin_method textfield_methods[] = {
 static const nj_builtin_field datefield_fields[] = {
     FLD("dfLabel",     D_STR, 0),
     FLD("dfTime",      "J",   0),
+    FLD("dfValid",     D_BOOL, 0),
     FLD("dfZone",      "Ljava/util/TimeZone;", 0),
     FLD("dfMode",      D_INT, 0),
     FLD("dfInputMode", D_INT, 0),
