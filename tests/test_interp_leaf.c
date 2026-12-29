@@ -1,0 +1,124 @@
+/* Exercise the private portable-dispatch leaf cache even in threaded builds.
+ * Keep the library's public entry points and VM layout unchanged. */
+#include "nj2me/nj_config.h"
+#undef NJ_THREADED_DISPATCH
+#undef NJ_ENABLE_SUPERINSTR
+#define NJ_THREADED_DISPATCH 0
+#define NJ_ENABLE_SUPERINSTR 0
+#define nj_interp_run leaf_test_interp_run
+#define nj_invoke_native leaf_test_invoke_native
+#include "nj_interp.c"
+#include "nj2me/nj_port_headless.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(c) do { if (!(c)) { \
+    fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); \
+} } while (0)
+
+/* Rejection must leave the original call intact, including resolution. */
+static void reject(nj_vm *vm, nj_method m, nj_value *args)
+{
+    interp_leaf plans[LEAF_COUNT] = {{0}};
+    nj_value saved[3];
+    nj_u8 hits = vm->cp_cache_hits;
+    memcpy(saved, args, sizeof(saved));
+    CHECK(!interp_leaf_run(vm, &m, args, plans));
+    CHECK(!memcmp(saved, args, sizeof(saved)) && !vm->exception && vm->cp_cache_hits == hits);
+}
+
+static void guards(nj_vm *vm, nj_method m, nj_value *args, const char *wrong_desc)
+{
+    nj_method bad = m;
+    bad.max_stack--; reject(vm, bad, args);
+    bad = m; bad.max_locals--; reject(vm, bad, args);
+    bad = m; bad.flags |= NJ_ACC_SYNCHRONIZED; reject(vm, bad, args);
+    bad = m; bad.handler_count = 1; reject(vm, bad, args);
+    bad = m; bad.desc = wrong_desc; reject(vm, bad, args); /* same slot count */
+    m.owner->state = NJ_CLASS_LINKED; reject(vm, m, args);
+    m.owner->state = NJ_CLASS_READY;
+}
+
+int main(void)
+{
+    static const nj_u1 fixed[] = {0x1a,0x85,0x1b,0x85,0x69,0x10,16,0x7b,0x88,0xac};
+    static const nj_u1 scale[] = {0x1a,0x86,0x12,1,0x6a,0xae};
+    static const nj_u1 convert[] = {0x22,0x12,1,0x6a,0x8b,0xac};
+    static const nj_u1 bits[] = {0x2a,0xb4,0,2,0x1f,0x7f,9,0x94,0x99,0,5,4,0xac,3,0xac};
+    static const nj_u1 value[] = {0x2a,0xb4,0,2,2,0xa0,0,5,4,0xac,3,0xac};
+    static const nj_u1 data[] = {0,0x40,0,0,0}; /* 2.0f */
+    nj_u4 info[] = {0,16 | NJ_CP_FLOAT,0};
+    nj_class c = {.name="Leaf", .state=NJ_CLASS_READY, .instance_size=sizeof(nj_object)+8,
+                  .data=data, .data_len=sizeof(data), .cp_info=info, .cp_count=3};
+    nj_method mul = {.owner=&c, .desc="(II)I", .code=fixed, .code_len=sizeof(fixed),
+                     .flags=NJ_ACC_STATIC, .max_stack=4, .max_locals=2, .arg_slots=2};
+    nj_method from = {.owner=&c, .desc="(I)F", .code=scale, .code_len=sizeof(scale),
+                      .flags=NJ_ACC_STATIC, .max_stack=2, .max_locals=1, .arg_slots=1};
+    nj_method to = {.owner=&c, .desc="(F)I", .code=convert, .code_len=sizeof(convert),
+                    .flags=NJ_ACC_STATIC, .max_stack=2, .max_locals=1, .arg_slots=1};
+    nj_method mask = {.owner=&c, .desc="(J)Z", .code=bits, .code_len=sizeof(bits),
+                      .max_stack=4, .max_locals=3, .arg_slots=2};
+    nj_method cmp = {.owner=&c, .desc="()Z", .code=value, .code_len=sizeof(value),
+                     .max_stack=2, .max_locals=1};
+    nj_field field = {.owner=&c, .desc="J", .ptype=NJ_PT_LONG, .offset=sizeof(nj_object)};
+    interp_leaf plans[LEAF_COUNT] = {{0}};
+    nj_value a[3] = {{0}};
+    nj_port port;
+    nj_vm *vm;
+    nj_ref obj;
+    nj_cpentry *e;
+    CHECK(nj_port_headless(&port) == NJ_OK);
+    vm = nj_vm_create(&port, 1024u * 1024u);
+    CHECK(vm && vm->cp_cache_size);
+    guards(vm, mul, a, "(J)I");
+    guards(vm, from, a, "(F)F");
+    guards(vm, to, a, "(I)I");
+    a[0].i = -1234567; a[1].i = 65537;
+    CHECK(interp_leaf_run(vm, &mul, a, plans) == 9 && a[0].i == -1234586);
+#if NJ_ENABLE_ENGINE
+    {
+        struct nj_engine *old = nj_engine_current(vm);
+        CHECK(nj_engine_install(vm, nj_engine_null()) == NJ_OK);
+        reject(vm, mul, a);
+        CHECK(!interp_leaf_run(vm, &mul, a, plans) && a[0].i == -1234586);
+        CHECK(nj_engine_install(vm, old) == NJ_OK);
+    }
+#endif
+    info[1] = 16 | NJ_CP_STRING; reject(vm, from, a);
+    info[1] = 16 | NJ_CP_FLOAT;
+    a[0].i = -7;
+    CHECK(interp_leaf_run(vm, &from, a, plans) == 5 && a[0].f == -14.0f);
+    a[0].bits = 0x7fc00000u;
+    CHECK(interp_leaf_run(vm, &to, a, plans) == 5 && a[0].i == 0);
+    a[0].bits = 0x7f800000u;
+    CHECK(interp_leaf_run(vm, &to, a, plans) == 5 && a[0].i == INT32_MAX);
+
+    obj = nj_new_instance(vm, &c);
+    CHECK(obj);
+    a[0].r = obj;
+    reject(vm, mask, a); /* unresolved */
+    e = &vm->cp_cache[nj_cp_key_hash(&c, 2) & (vm->cp_cache_size - 1u)];
+    nj_cpentry saved = *e;
+    *e = (nj_cpentry){.used=1, .cls=&c, .cp_index=2, .target=&field, .kind=NJ_LINK_FIELD_STATIC};
+    reject(vm, mask, a);
+    e->kind = NJ_LINK_FIELD_INST;
+    guards(vm, mask, a, "(II)Z");
+    field.desc = "I"; reject(vm, mask, a);
+    field.desc = "J";
+    a[0].r = NULL; reject(vm, mask, a);
+    nj_field_write_long_fast(vm, obj, &field, (nj_s8)1 << 40);
+    a[0].r = obj; a[1].j = 1;
+    CHECK(interp_leaf_run(vm, &mask, a, plans) == 9 && a[0].i == 0);
+    a[0].r = obj; a[1].j = (nj_s8)1 << 40;
+    CHECK(interp_leaf_run(vm, &mask, a, plans) == 9 && a[0].i == 1);
+    field.desc = "I"; field.ptype = NJ_PT_INT;
+    nj_field_write_int_fast(vm, obj, &field, -1);
+    a[0].r = obj;
+    guards(vm, cmp, a, "()I");
+    CHECK(interp_leaf_run(vm, &cmp, a, plans) == 6 && a[0].i == 1);
+    *e = saved;
+    nj_vm_destroy(vm);
+    nj_port_shutdown(&port);
+    return 0;
+}

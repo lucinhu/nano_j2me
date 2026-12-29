@@ -29,6 +29,7 @@ endfunction()
 
 # Encoders run on every host; native calls require a matching architecture.
 nj_add_test(test_jit tests/test_jit.c)
+nj_add_test(test_interp_leaf tests/test_interp_leaf.c)
 if(NJ_ENABLE_JIT)
   # Respect the deployment ISA here. Separate matrix scripts enable other
   # extensions only inside a suitable native execution harness.

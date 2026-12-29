@@ -1520,6 +1520,139 @@ static inline int interp_try_jit(
 #include "nj_interp_loop.h"
 #endif
 
+/* Java's f2i saturates out-of-range values and maps NaN to zero. */
+static inline nj_s4 interp_f2i(float f)
+{
+    if (f != f) return 0;
+    if (f >= 2147483648.0f) return 0x7FFFFFFF;
+    if (f <= -2147483904.0f) return (nj_s4)0x80000000;
+    return (nj_s4)f;
+}
+
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+/* One entry per common leaf shape, local to this interpreter activation.
+ * Only immutable constants and linked fields survive dispatches here. Never
+ * keep a receiver or a pointer into the growable constant-pool cache. */
+typedef struct {
+    const nj_method *method;
+    union { nj_u4 bits; float scale; const nj_field *field; } operand;
+} interp_leaf;
+
+enum { LEAF_FIXED, LEAF_I2F, LEAF_F2I, LEAF_BITS, LEAF_VALUE, LEAF_COUNT };
+
+static int interp_leaf_decode(nj_vm *vm, const nj_method *m, unsigned kind, interp_leaf *plan)
+{
+    static const char *const desc[LEAF_COUNT] = {
+        "(II)I", "(I)F", "(F)I", "(J)Z", "()Z"
+    };
+    const nj_u1 *c = m->code;
+    if (!m->owner || m->owner->state != NJ_CLASS_READY || !m->desc ||
+        strcmp(m->desc, desc[kind]) || m->handler_count ||
+        (m->flags & (NJ_ACC_SYNCHRONIZED | NJ_ACC_ABSTRACT | NJ_ACC_NATIVE)))
+        return 0;
+    if (kind <= LEAF_F2I) {
+        if (!(m->flags & NJ_ACC_STATIC) || m->arg_slots != m->max_locals) return 0;
+        if (kind == LEAF_FIXED) {
+            if (m->arg_slots != 2u || m->max_stack < 4u ||
+                c[0] != 0x1a || c[1] != 0x85 || c[2] != 0x1b || c[3] != 0x85 ||
+                c[4] != 0x69 || c[5] != 0x10 || c[7] != 0x7b || c[8] != 0x88 ||
+                c[9] != 0xac) return 0;
+            plan->operand.bits = c[6] & 63u;
+        } else {
+            nj_u2 idx;
+            nj_u4 bits;
+            if (m->arg_slots != 1u || m->max_stack < 2u) return 0;
+            if (kind == LEAF_I2F) {
+                if (c[1] != 0x86 || c[2] != 0x12 || c[4] != 0x6a || c[5] != 0xae)
+                    return 0;
+                idx = c[3];
+            } else {
+                if (c[0] != 0x22 || c[1] != 0x12 || c[3] != 0x6a ||
+                    c[4] != 0x8b || c[5] != 0xac) return 0;
+                idx = c[2];
+            }
+            if (!nj_bc_numeric_constant(m, idx, &bits) ||
+                (m->owner->cp_info[idx] & 15u) != NJ_CP_FLOAT) return 0;
+            plan->operand.bits = bits;
+        }
+    } else {
+        nj_u4 p = m->code_len - 7u;
+        const nj_field *f;
+        if ((m->flags & NJ_ACC_STATIC) || m->max_locals != m->arg_slots + 1u ||
+            c[0] != 0x2a || c[1] != 0xb4 || c[p + 1] != 0 || c[p + 2] != 5 ||
+            c[p + 3] != 4 || c[p + 4] != 0xac || c[p + 5] != 3 || c[p + 6] != 0xac)
+            return 0;
+        if (kind == LEAF_BITS) {
+            if (m->arg_slots != 2u || m->max_stack < 4u || c[4] != 0x1f ||
+                c[5] != 0x7f || c[6] != 0x09 || c[7] != 0x94 ||
+                (c[8] != 0x99 && c[8] != 0x9a)) return 0;
+        } else if (m->arg_slots || m->max_stack < 2u || c[4] < 2 || c[4] > 8 ||
+                   (c[5] != 0x9f && c[5] != 0xa0)) return 0;
+        f = nj_bc_instance_field(vm, m->owner, (c[2] << 8) | c[3]);
+        if (!f || f->owner != m->owner || !f->desc ||
+            strcmp(f->desc, kind == LEAF_BITS ? "J" : "I") ||
+            f->ptype != (kind == LEAF_BITS ? NJ_PT_LONG : NJ_PT_INT)) return 0;
+        plan->operand.field = f;
+    }
+    plan->method = m;
+    return 1;
+}
+
+/* The caller has already dispatched the target and initialized the class.
+ * Match complete methods only. No allocation, Java exception, or scheduler
+ * handoff is possible inside these leaves. A miss cannot consume operands. */
+static unsigned interp_leaf_run(nj_vm *vm, const nj_method *m, nj_value *args,
+                                interp_leaf *plans)
+{
+    unsigned kind;
+    interp_leaf *plan;
+#if NJ_ENABLE_ENGINE
+    /* An external engine may delegate into the interpreter for tracing.
+     * Only our own JIT shares this exact instruction/quantum accounting. */
+    if (vm->engine
+#if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
+        && (const void *)vm->engine != (const void *)vm->jit
+#endif
+    ) return 0;
+#endif
+    switch (m->code_len) {
+    case 6: kind = m->code[0] == 0x1a ? LEAF_I2F : LEAF_F2I; break;
+    case 10: kind = LEAF_FIXED; break;
+    case 12: kind = LEAF_VALUE; break;
+    case 15: kind = LEAF_BITS; break;
+    default: return 0;
+    }
+    plan = &plans[kind];
+    if (plan->method != m && !interp_leaf_decode(vm, m, kind, plan)) return 0;
+    if (kind == LEAF_FIXED) {
+        /* (int) (((long) a * b) >> shift), including negative products. */
+        nj_s8 p = (nj_s8)args[0].i * args[1].i;
+        args[0].i = (nj_s4)(p >> plan->operand.bits);
+        return 9;
+    }
+    if (kind == LEAF_I2F || kind == LEAF_F2I) {
+        if (kind == LEAF_I2F) args[0].f = (float)args[0].i * plan->operand.scale;
+        else args[0].i = interp_f2i(args[0].f * plan->operand.scale);
+        return 5;
+    } else {
+        nj_ref obj = args[0].r;
+        const nj_field *f = plan->operand.field;
+        int equal;
+        if (!nj_heap_owns_object_fast(vm, obj) || obj->cls != f->owner ||
+            obj->size < (nj_u4)f->offset + (kind == LEAF_BITS ? 8u : 4u)) return 0;
+        /* Return 1 iff the ifeq/ifne or if_icmpeq/if_icmpne falls through. */
+        if (kind == LEAF_BITS)
+            equal = !(nj_field_read_long_fast(vm, obj, f) & args[1].j);
+        else
+            equal = nj_field_read_int_fast(vm, obj, f) == (nj_s4)m->code[4] - 3;
+        args[0].j = 0;
+        args[0].i = equal ^ (m->code[m->code_len - 7] & 1);
+        vm->cp_cache_hits++;
+        return kind == LEAF_BITS ? 9u : 6u;
+    }
+}
+#endif
+
 nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 {
 #if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
@@ -1540,6 +1673,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
     nj_u4 insns_ = 0u;       /* bytecodes dispatched by this activation */
 #if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
     interp_int_field int_fields[8] = {{0}};
+    interp_leaf leaves[LEAF_COUNT] = {{0}};
     /* Only cache 32-bit numeric constants. Strings and classes require the
      * resolver and GC ownership. A switch of caller cannot reuse its index. */
     struct { nj_class *owner; nj_u4 bits; nj_u2 index; } numbers[4] = {{0}};
@@ -2620,10 +2754,7 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
         L_0x8a: case 0x8a: { sp -= 2;
                      sp[0].j = nj_d2j((double)sp[0].j); sp[1].bits = 0u; sp += 2; DISPATCH(); }
         L_0x8b: case 0x8b: { float f = (--sp)->f;                  /* f2i */
-                     if (f != f) sp->i = 0;
-                     else if (f >= 2147483648.0f) sp->i = 0x7FFFFFFF;
-                     else if (f <= -2147483904.0f) sp->i = (nj_s4)0x80000000;
-                     else sp->i = (nj_s4)f;
+                     sp->i = interp_f2i(f);
                      sp++; DISPATCH(); }
         L_0x8c: case 0x8c: { float f = (--sp)->f;                  /* f2l */
                      nj_s8 r;
@@ -3242,6 +3373,25 @@ L_loop_edge:
 
             total = (nj_u2)(target->arg_slots +
                             ((target->flags & NJ_ACC_STATIC) ? 0u : 1u));
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+            /* Leave frame overflow, monitor acquisition, tracing and any
+             * partial quantum to the ordinary interpreter. */
+            if (target->code && target->code_len <= 15u && quantum > 9u &&
+                total <= sp - stack && th->nframes < NJ_MAX_FRAMES &&
+                (nj_u4)(th->stack_end - sp) >= (nj_u4)target->max_stack + 4u
+#if NJ_ENABLE_DEBUG
+                && !vm->trace
+#endif
+            ) {
+                unsigned n = interp_leaf_run(vm, target, sp - total, leaves);
+                if (n) {
+                    sp = sp - total + 1;
+                    insns_ += n;
+                    quantum -= n;
+                    DISPATCH();
+                }
+            }
+#endif
             /*
              * Publish pc/sp into the frame BEFORE pushing the callee: if the
              * callee is Java, interp_invoke makes its frame current and the
