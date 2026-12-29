@@ -1,6 +1,7 @@
 /* Check the fixed-point sampler and packed blend against the original scalar
  * equations. Exercise unaligned pixels, clamp borders and half-weight ties. */
 #include "../src/midp/m3g/pixels.h"
+#include "nj2me/nj_port.h"
 #define NJ_M3G_HALF_RESOLVE_ONLY
 #include "../src/midp/m3g/half_world.inc"
 #undef NJ_M3G_HALF_RESOLVE_ONLY
@@ -120,22 +121,37 @@ static int check_repeat(void)
            sw_clamp_unit(-INFINITY) == 0.f;
 }
 
+static void reverse_planes(void *ud, void (*work)(void *, nj_u4),
+                           void *ctx, nj_u4 count)
+{
+    if (count != 2u) abort();
+    ++*(unsigned *)ud;
+    work(ctx, 1);
+    work(ctx, 0);
+}
+
 /* The reduced pass lives in the upper left of its own output. Derive
  * expected bytes from the untouched input and check both row paddings. */
 static int check_half_resolve(void)
 {
-    enum { W = 9, H = 5, BYTES = 16 + 2 * H * (8 * W + 3),
+    enum { W = 67, H = 63, BYTES = 16 + 2 * H * (8 * W + 3),
            KEYS = 2 + 2 * H * (2 * W + 3) };
     nj_u1 buf[BYTES], ref[BYTES];
     nj_s4 z[KEYS], ref_z[KEYS];
+    const int widths[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, W - 2, W - 1, W};
+    unsigned jobs = 0;
+    nj_port port = {0};
+    port.ud = &jobs;
+    port.parallel_for = reverse_planes;
     for (int bpp = 2; bpp <= 4; bpp += 2)
-        for (int w = 1; w <= W; ++w)
+        for (unsigned wi = 0; wi < sizeof(widths) / sizeof(*widths); ++wi)
             for (int off = 0; off < 4; ++off)
                 for (int pad = 0; pad < 4; ++pad) {
+                    int w = widths[wi];
                     int base = 4 + off, stride = 2 * w * bpp + pad;
                     int pitch = 2 * w + pad;
                     for (int i = 0; i < BYTES; ++i) buf[i] = (nj_u1)(i * 73 + 47);
-                    for (int i = 0; i < KEYS; ++i) z[i] = (i - KEYS/2) * 1010101;
+                    for (int i = 0; i < KEYS; ++i) z[i] = (i - KEYS/2) * 10101;
                     memcpy(ref, buf, sizeof(buf));
                     memcpy(ref_z, z, sizeof(z));
                     for (int y = 0; y < 2 * H; ++y)
@@ -145,9 +161,12 @@ static int check_half_resolve(void)
                             ref_z[1 + y * pitch + x] = z[1 + (y/2) * pitch + x/2];
                         }
                     m3g_half_pass p = {buf + base, z + 1, stride, pitch, w, H, bpp == 2};
-                    m3g_half_finish(&p);
+                    unsigned before = jobs;
+                    const nj_port *worker = (pad & 1) ? &port : NULL;
+                    m3g_half_finish(&p, worker);
                     if (p.pixels) return 0;
-                    m3g_half_finish(&p);
+                    m3g_half_finish(&p, worker);
+                    if (jobs - before != (unsigned)(worker && w * H >= 4096)) return 0;
                     if (memcmp(buf, ref, sizeof(buf)) || memcmp(z, ref_z, sizeof(z))) {
                         fprintf(stderr, "half resolve bpp=%d w=%d off=%d pad=%d\n",
                                 bpp, w, off, pad);

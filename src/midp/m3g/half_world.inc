@@ -25,16 +25,12 @@ static inline nj_u4 m3g_double565(const nj_u1 *src)
 #endif
 }
 
-static void m3g_half_finish(m3g_half_pass *p)
+static void m3g_half_colour(const m3g_half_pass *p)
 {
-    if (!p->pixels) return;
     for (int y = p->height - 1; y >= 0; --y) {
         const nj_u1 *src = p->pixels + (nj_size)y * p->stride;
         nj_u1 *dst = p->pixels + (nj_size)(2 * y) * p->stride;
         nj_u1 *next = dst + p->stride;
-        const nj_s4 *z = p->depth + (nj_size)y * p->pitch;
-        nj_s4 *out = p->depth + (nj_size)(2 * y) * p->pitch;
-        nj_s4 *next_z = out + p->pitch;
         /* Row zero overlaps itself. Read the whole group before writing
          * either row, for both pixels and depth. Handle the left tail last. */
         if (p->rgb565) {
@@ -69,6 +65,15 @@ static void m3g_half_finish(m3g_half_pass *p)
                 memcpy(next + 8 * x + 4, &c, sizeof(c));
             }
         }
+    }
+}
+
+static void m3g_half_depth(const m3g_half_pass *p)
+{
+    for (int y = p->height - 1; y >= 0; --y) {
+        const nj_s4 *z = p->depth + (nj_size)y * p->pitch;
+        nj_s4 *out = p->depth + (nj_size)(2 * y) * p->pitch;
+        nj_s4 *next_z = out + p->pitch;
         int x = p->width;
         while (x >= 4) {
             x -= 4;
@@ -90,6 +95,26 @@ static void m3g_half_finish(m3g_half_pass *p)
             out[2 * x] = out[2 * x + 1] = key;
             next_z[2 * x] = next_z[2 * x + 1] = key;
         }
+    }
+}
+
+/* The source overlaps the destination, so splitting at a row boundary
+ * would race. Each plane is independent and walks backwards in full. */
+static void m3g_half_work(void *ctx, nj_u4 plane)
+{
+    const m3g_half_pass *p = (const m3g_half_pass *)ctx;
+    if (plane == 0) m3g_half_colour(p);
+    else m3g_half_depth(p);
+}
+
+static void m3g_half_finish(m3g_half_pass *p, const nj_port *port)
+{
+    if (!p->pixels) return;
+    if (port && port->parallel_for && (nj_size)p->width * p->height >= 4096u) {
+        port->parallel_for(port->ud, m3g_half_work, p, 2u);
+    } else {
+        m3g_half_colour(p);
+        m3g_half_depth(p);
     }
     p->pixels = NULL;
 }

@@ -11713,7 +11713,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
         if (cn && (strcmp(cn, NJ_C_SPRITE3D) == 0 || strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
             /* Sprite sizes are logical pixels. Finish before switching
              * renderers, and never restart on top of a partial pass. */
-            if (half) { m3g_half_finish(&pass); half = 0; }
+            if (half) { m3g_half_finish(&pass, vm->port); half = 0; }
             drawn += jr_sprite(vm, self, meshes[i], root,
                                mats + (nj_size)i * 16u, &frame);
             continue;
@@ -11747,7 +11747,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                     nj_value arg, rr;
                     last_vb = NULL;
                     if (pass.pixels) {
-                        m3g_half_finish(&pass);
+                        m3g_half_finish(&pass, vm->port);
                         half = 0;
                     }
                     frame.valid = 0;
@@ -11775,7 +11775,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                         r.posed_n = posed_n;
                     }
                     if (half && !m3g_half_setup(&pass, &r)) {
-                        m3g_half_finish(&pass);
+                        m3g_half_finish(&pass, vm->port);
                         half = 0;
                     }
                     if (plain && m3g_can_reuse_mesh(&r)) {
@@ -11793,7 +11793,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
                m3g_skin_pose), so there is nothing to free here. */
         }
     }
-    if (pass.pixels) m3g_half_finish(&pass);
+    if (pass.pixels) m3g_half_finish(&pass, vm->port);
     return drawn;
 }
 
