@@ -380,6 +380,18 @@ static void test_reordered_classes(const nj_port *port, const nj_u1 *jar,
             }
         } else {
             nj_class *classes[2];
+            nj_ref obj = nj_object_new(target, "java/util/Hashtable");
+            nj_value result;
+            memset(&result, 0, sizeof(result));
+            CHECK(obj && !obj->cls->class_obj,
+                  "fresh class has no mirror in the snapshot");
+            CHECK(obj && nj_call(target, obj, "java/lang/Object", "getClass",
+                                 "()Ljava/lang/Class;", NULL, &result) == NJ_OK &&
+                  result.r && result.r->cls == nj_class_find(target, "java/lang/Class") &&
+                  result.r->kind == NJ_OBJ_CLASS && result.r->u.mirror == obj->cls,
+                  "Object.getClass allocates a new mirror after cold restore");
+            CHECK(result.r && result.r == nj_class_object(target, "java/util/Hashtable"),
+                  "class lookup reuses the post-restore mirror");
             classes[0] = restored_child;
             classes[1] = nj_class_find(target, "FieldDemo");
             for (i = 0; i < 2; i++) {

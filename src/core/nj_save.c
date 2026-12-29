@@ -1849,10 +1849,10 @@ static void clear_host_caches(nj_vm *vm)
         vm->bridge_memo[i].start = NULL;
         vm->bridge_memo[i].method = NULL;
     }
-    vm->cls_string = NULL;
-    vm->cls_class = NULL;
-    vm->cls_object = NULL;
-    vm->cls_throwable = NULL;
+    /* Keep the linked Object, Class, String and Throwable descriptors.
+     * They belong to this VM and linking a ready class is a no-op.
+     * reset_refs() clears their old Java mirrors. Object.getClass()
+     * needs cls_class to create a fresh mirror after restoration. */
     vm->cls_object_array = NULL;
     vm->resolve_fail = NJ_RESOLVE_OK;
     vm->resolve_cls = NULL;
