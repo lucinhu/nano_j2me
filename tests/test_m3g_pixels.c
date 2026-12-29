@@ -83,7 +83,8 @@ static int check_repeat(void)
     const float probes[] = {
         0.f, 1.f, -1.f, 0.375f, -0.125f, 7.125f, -7.125f,
         -0x1p-32f, 0x1.fffffep-1f, -0x1.fffffep-1f,
-        -0x1.000002p-8f, 131072.5f, 4194304.5f,
+        -0x1.000002p-8f, -0x1p-149f, -0.f, 0x1p-149f,
+        65535.5f, 65536.f, 65536.5f, 131072.5f, 4194304.5f,
         8388607.5f, -8388607.5f, 8388608.f, -8388608.f,
         1e24f, -1e24f, INFINITY, -INFINITY, NAN
     };

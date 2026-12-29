@@ -103,10 +103,11 @@ static inline int sw_repeat_pow2_coord(float s, int size)
 #if defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 32
     nj_u4 index;
     float scaled = s * (float)size;
-    __asm__("fcvt.wu.s %0, %1, rtz" : "=r"(index) : "f"(scaled));
-    /* Large textures can saturate the scaled index even when the original
-     * coordinate retains a fraction. Use the fractional path on overflow. */
-    if (index != UINT32_MAX && (index != 0u || !(s < 0.f)))
+    /* Rounding down maps even tiny negative inputs to a negative integer.
+     * The unsigned comparison also rejects the INT32_MAX saturation value
+     * for positive overflow and NaN. Both cases use the exact wrap below. */
+    __asm__("fcvt.w.s %0, %1, rdn" : "=r"(index) : "f"(scaled));
+    if (index < (nj_u4)INT32_MAX)
         return (int)(index & ((nj_u4)size - 1u));
 #endif
     return sw_repeat_coord(s, size);
