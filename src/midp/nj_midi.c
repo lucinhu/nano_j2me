@@ -813,6 +813,7 @@ typedef struct {
     nj_s4 lp;                   /* one-pole low pass state */
     nj_u4 decay_left;           /* samples of decay left (0 = held) */
     nj_u4 decay_span;           /* samples the decay was meant to take */
+    nj_u4 decay_recip;          /* UINT32_MAX / decay_span, for active decay */
     nj_s4 amp0;                 /* the amplitude the decay started from */
     nj_s4 sustain;              /* the level the decay settles on */
     nj_u4 attack;               /* samples to reach full level */
@@ -820,6 +821,21 @@ typedef struct {
     nj_u4 start;                /* sample the note starts at */
     nj_u4 end;                  /* sample the note stops at (0 = never) */
 } mid_voice;
+
+/* Decay is linear in the current starting amplitude (which can change
+ * after a volume event). Only the divisor stays constant. Multiplying
+ * by the rounded-down reciprocal misses the exact quotient by at most
+ * one for a 32-bit numerator. Retain full precision for longer spans. */
+static nj_s4 mid_decay_amplitude(const mid_voice *v)
+{
+    nj_u8 product = (nj_u8)v->amp0 * v->decay_left;
+    if (product > UINT32_MAX)
+        return (nj_s4)(product / v->decay_span);
+    nj_u4 scaled = (nj_u4)product;
+    nj_u4 level = (nj_u4)(((nj_u8)v->decay_recip * scaled) >> 32);
+    if (scaled - level * v->decay_span >= v->decay_span) ++level;
+    return (nj_s4)level;
+}
 
 /*
  * A block of eight programs shares a waveform, but not every program in the
@@ -1982,6 +1998,7 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
                     if (span != 0u) {
                         s->voices[v].decay_left = span;
                         s->voices[v].decay_span = span;
+                        s->voices[v].decay_recip = UINT32_MAX / span;
                     }
                 }
                 s->voices[v].sustain = (nj_s4)(s->voices[v].amp
@@ -2072,14 +2089,8 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
                 /* A struck note loses amplitude as its decay runs out,
                  * whether or not the file ever sends a note off, but only
                  * down to the level its family sustains at. */
-                nj_u8 decay;
-
                 s->voices[v].decay_left--;
-                decay = (nj_u8)s->voices[v].amp0 * s->voices[v].decay_left;
-                /* Avoid a 64-bit divide on 32-bit targets when the product fits. */
-                s->voices[v].amp = (nj_s4)(decay <= UINT32_MAX
-                    ? (nj_u4)decay / s->voices[v].decay_span
-                    : decay / s->voices[v].decay_span);
+                s->voices[v].amp = mid_decay_amplitude(&s->voices[v]);
                 if (s->voices[v].amp <= s->voices[v].sustain) {
                     s->voices[v].amp = s->voices[v].sustain;
                     if (s->voices[v].sustain <= 0) {
