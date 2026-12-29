@@ -1538,12 +1538,12 @@ typedef struct {
     union { nj_u4 bits; float scale; const nj_field *field; } operand;
 } interp_leaf;
 
-enum { LEAF_FIXED, LEAF_I2F, LEAF_F2I, LEAF_BITS, LEAF_VALUE, LEAF_COUNT };
+enum { LEAF_FIXED, LEAF_I2F, LEAF_F2I, LEAF_BITS, LEAF_VALUE, LEAF_ZERO, LEAF_INT_AT, LEAF_COUNT };
 
 static int interp_leaf_decode(nj_vm *vm, const nj_method *m, unsigned kind, interp_leaf *plan)
 {
     static const char *const desc[LEAF_COUNT] = {
-        "(II)I", "(I)F", "(F)I", "(J)Z", "()Z"
+        "(II)I", "(I)F", "(F)I", "(J)Z", "()Z", "()Z", "(I)I"
     };
     const nj_u1 *c = m->code;
     if (!m->owner || m->owner->state != NJ_CLASS_READY || !m->desc ||
@@ -1575,6 +1575,17 @@ static int interp_leaf_decode(nj_vm *vm, const nj_method *m, unsigned kind, inte
                 (m->owner->cp_info[idx] & 15u) != NJ_CP_FLOAT) return 0;
             plan->operand.bits = bits;
         }
+    } else if (kind == LEAF_INT_AT) {
+        const nj_field *f;
+        /* aload_0; getfield [I; iload_1; iaload; ireturn */
+        if ((m->flags & NJ_ACC_STATIC) || m->max_locals != 2u ||
+            m->arg_slots != 1u || m->max_stack < 2u || c[0] != 0x2a ||
+            c[1] != 0xb4 || c[4] != 0x1b || c[5] != 0x2e || c[6] != 0xac)
+            return 0;
+        f = nj_bc_instance_field(vm, m->owner, (c[2] << 8) | c[3]);
+        if (!f || f->owner != m->owner || f->ptype != NJ_PT_OBJECT ||
+            !f->desc || strcmp(f->desc, "[I")) return 0;
+        plan->operand.field = f;
     } else {
         nj_u4 p = m->code_len - 7u;
         const nj_field *f;
@@ -1586,6 +1597,9 @@ static int interp_leaf_decode(nj_vm *vm, const nj_method *m, unsigned kind, inte
             if (m->arg_slots != 2u || m->max_stack < 4u || c[4] != 0x1f ||
                 c[5] != 0x7f || c[6] != 0x09 || c[7] != 0x94 ||
                 (c[8] != 0x99 && c[8] != 0x9a)) return 0;
+        } else if (kind == LEAF_ZERO) {
+            if (m->arg_slots || !m->max_stack || (c[4] != 0x99 && c[4] != 0x9a))
+                return 0;
         } else if (m->arg_slots || m->max_stack < 2u || c[4] < 2 || c[4] > 8 ||
                    (c[5] != 0x9f && c[5] != 0xa0)) return 0;
         f = nj_bc_instance_field(vm, m->owner, (c[2] << 8) | c[3]);
@@ -1617,7 +1631,9 @@ static unsigned interp_leaf_run(nj_vm *vm, const nj_method *m, nj_value *args,
 #endif
     switch (m->code_len) {
     case 6: kind = m->code[0] == 0x1a ? LEAF_I2F : LEAF_F2I; break;
+    case 7: kind = LEAF_INT_AT; break;
     case 10: kind = LEAF_FIXED; break;
+    case 11: kind = LEAF_ZERO; break;
     case 12: kind = LEAF_VALUE; break;
     case 15: kind = LEAF_BITS; break;
     default: return 0;
@@ -1639,16 +1655,32 @@ static unsigned interp_leaf_run(nj_vm *vm, const nj_method *m, nj_value *args,
         const nj_field *f = plan->operand.field;
         int equal;
         if (!nj_heap_owns_object_fast(vm, obj) || obj->cls != f->owner ||
-            obj->size < (nj_u4)f->offset + (kind == LEAF_BITS ? 8u : 4u)) return 0;
+            obj->size < (nj_u4)f->offset + (kind == LEAF_BITS ? 8u :
+                        kind == LEAF_INT_AT ? sizeof(nj_ref) : 4u)) return 0;
+        if (kind == LEAF_INT_AT) {
+            nj_ref a = nj_field_read_ref_fast(vm, obj, f);
+            nj_u4 index = (nj_u4)args[1].i;
+            /* Read the current field on every hit. Leave exceptions to the
+             * regular bytecodes, with receiver, index and PC still intact. */
+            if (!a || !nj_heap_owns_object_fast(vm, a) || a->kind != NJ_OBJ_ARRAY ||
+                a->aflags != NJ_ARRAY_T_INT || index >= a->length || !a->u.bytes)
+                return 0;
+            args[0].j = 0;
+            args[0].i = ((const nj_s4 *)a->u.bytes)[index];
+            vm->cp_cache_hits++;
+            return 5u;
+        }
         /* Return 1 iff the ifeq/ifne or if_icmpeq/if_icmpne falls through. */
         if (kind == LEAF_BITS)
             equal = !(nj_field_read_long_fast(vm, obj, f) & args[1].j);
+        else if (kind == LEAF_ZERO)
+            equal = !nj_field_read_int_fast(vm, obj, f);
         else
             equal = nj_field_read_int_fast(vm, obj, f) == (nj_s4)m->code[4] - 3;
         args[0].j = 0;
         args[0].i = equal ^ (m->code[m->code_len - 7] & 1);
         vm->cp_cache_hits++;
-        return kind == LEAF_BITS ? 9u : 6u;
+        return kind == LEAF_BITS ? 9u : kind == LEAF_ZERO ? 5u : 6u;
     }
 }
 #endif
@@ -1674,6 +1706,12 @@ nj_status nj_interp_run(nj_vm *vm, nj_thread *th, int stop_depth)
 #if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
     interp_int_field int_fields[8] = {{0}};
     interp_leaf leaves[LEAF_COUNT] = {{0}};
+    struct leaf_site {
+        const nj_class *owner;
+        const nj_method *target;
+        nj_u2 cp;
+        nj_u1 op, slots;
+    } leaf_sites[2] = {{0}};
     /* Only cache 32-bit numeric constants. Strings and classes require the
      * resolver and GC ownership. A switch of caller cannot reuse its index. */
     struct { nj_class *owner; nj_u4 bits; nj_u2 index; } numbers[4] = {{0}};
@@ -3170,6 +3208,28 @@ L_loop_edge:
             } else {
                 idx = U2();
             }
+#if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+            /* A successful leaf dispatch already established the immutable
+             * link. A virtual leaf still checks the exact class and liveness
+             * of this receiver; a miss must redo normal resolution. */
+            struct leaf_site *site = &leaf_sites[idx & 1u];
+            if (site->owner == m->owner && site->cp == idx && site->op == op &&
+                quantum > 9u && site->slots <= sp - stack && th->nframes < NJ_MAX_FRAMES &&
+                (nj_u4)(th->stack_end - sp) >= (nj_u4)site->target->max_stack + 4u
+#if NJ_ENABLE_DEBUG
+                && !vm->trace
+#endif
+            ) {
+                unsigned n = interp_leaf_run(vm, site->target, sp - site->slots, leaves);
+                if (n) {
+                    vm->cp_cache_hits++;
+                    sp = sp - site->slots + 1;
+                    insns_ += n;
+                    quantum -= n;
+                    DISPATCH();
+                }
+            }
+#endif
             e = nj_cp_hit(vm, m->owner, idx);
             if (!e) {
                 SAVE();
@@ -3423,6 +3483,13 @@ L_loop_edge:
             ) {
                 unsigned n = interp_leaf_run(vm, target, sp - total, leaves);
                 if (n) {
+                    if (op == 0xb8 || !(target->flags & NJ_ACC_STATIC)) {
+                        site->owner = m->owner;
+                        site->target = target;
+                        site->cp = idx;
+                        site->op = op;
+                        site->slots = (nj_u1)total;
+                    }
                     sp = sp - total + 1;
                     insns_ += n;
                     quantum -= n;

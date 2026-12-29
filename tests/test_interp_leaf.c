@@ -117,6 +117,88 @@ int main(void)
     a[0].r = obj;
     guards(vm, cmp, a, "()I");
     CHECK(interp_leaf_run(vm, &cmp, a, plans) == 6 && a[0].i == 1);
+    {
+        static const nj_u1 zero[] = {0x2a,0xb4,0,2,0x9a,0,5,4,0xac,3,0xac};
+        static const nj_u1 nonzero[] = {0x2a,0xb4,0,2,0x99,0,5,4,0xac,3,0xac};
+        nj_method eq = {.owner=&c, .desc="()Z", .code=zero, .code_len=sizeof(zero),
+                        .max_stack=1, .max_locals=1};
+        nj_method ne = eq;
+        ne.code = nonzero;
+        a[0].r = obj;
+        guards(vm, eq, a, "()I");
+        CHECK(interp_leaf_run(vm, &eq, a, plans) == 5 && !a[0].i);
+        a[0].r = obj;
+        CHECK(interp_leaf_run(vm, &ne, a, plans) == 5 && a[0].i);
+        nj_field_write_int_fast(vm, obj, &field, 0);
+        a[0].r = obj;
+        CHECK(interp_leaf_run(vm, &ne, a, plans) == 5 && !a[0].i);
+        a[0].r = obj;
+        CHECK(interp_leaf_run(vm, &eq, a, plans) == 5 && a[0].i);
+    }
+    {
+        static const nj_u1 read[] = {0x2a,0xb4,0,2,0x1b,0x2e,0xac};
+        nj_method at = {.owner=&c, .desc="(I)I", .code=read, .code_len=sizeof(read),
+                        .max_stack=2, .max_locals=2, .arg_slots=1};
+        nj_ref arr = nj_new_array(vm, NULL, 2, NJ_ARRAY_T_INT);
+        nj_ref other = nj_new_array(vm, NULL, 1, NJ_ARRAY_T_BYTE);
+        CHECK(arr && other);
+        a[0].r = obj; a[1].i = 1;
+        reject(vm, at, a);
+        field.desc = "[I"; field.ptype = NJ_PT_OBJECT;
+        guards(vm, at, a, "(I)F");
+        nj_field_write_ref_fast(vm, obj, &field, NULL);
+        reject(vm, at, a);
+        nj_field_write_ref_fast(vm, obj, &field, arr);
+        nj_array_set_int(arr, 1, INT32_MIN);
+        CHECK(interp_leaf_run(vm, &at, a, plans) == 5 && a[0].i == INT32_MIN);
+        a[0].r = obj; a[1].i = -1;
+        reject(vm, at, a);
+        a[1].i = 2; reject(vm, at, a);
+        a[1].i = 0;
+        nj_field_write_ref_fast(vm, obj, &field, other);
+        CHECK(!interp_leaf_run(vm, &at, a, plans) && a[0].r == obj && !a[1].i);
+        nj_field_write_ref_fast(vm, obj, &field, arr);
+        nj_array_set_int(arr, 0, 123);
+        CHECK(interp_leaf_run(vm, &at, a, plans) == 5 && a[0].i == 123);
+        {
+            /* The same virtual link first hits twice, then sees an override
+             * whose receiver must not be read using the old field layout. */
+            static const nj_u1 calls[] = {
+                0x2a,3,0xb6,0,1,0x57, 0x2a,3,0xb6,0,1,0x57,
+                0x2b,3,0xb6,0,1,0xac
+            };
+            static const nj_u1 ret[] = {0x10,9,0xac};
+            nj_class sub = {.name="Child", .state=NJ_CLASS_READY, .super=&c,
+                            .instance_size=sizeof(nj_object)+8};
+            nj_method override = {.owner=&sub, .desc="(I)I", .code=ret, .code_len=sizeof(ret),
+                                  .max_stack=1, .max_locals=2, .arg_slots=1};
+            nj_method caller = {.owner=&c, .desc="(LLeaf;LLeaf;)I", .code=calls,
+                                .code_len=sizeof(calls), .max_stack=2, .max_locals=2,
+                                .arg_slots=2, .flags=NJ_ACC_STATIC};
+            nj_thread *th = nj_thread_create(vm, NULL, 0);
+            nj_thread *old = vm->cur;
+            unsigned i = nj_cp_key_hash(&c, 1) & (vm->cp_cache_size - 1u);
+            nj_cpentry *site;
+            nj_status st;
+            nj_u8 before = vm->insns;
+            while (vm->cp_cache[i].used) i = (i + 1u) & (vm->cp_cache_size - 1u);
+            site = &vm->cp_cache[i];
+            *site = (nj_cpentry){.used=1, .cls=&c, .cp_index=1, .kind=NJ_LINK_METHOD_INST,
+                                 .target=&at, .recv_cls=&c, .ic_target=&at,
+                                 .recv_cls2=&sub, .ic_target2=&override};
+            CHECK(th);
+            vm->cur = th;
+            th->top[0].r = obj;
+            th->top[1].r = nj_new_instance(vm, &sub);
+            CHECK(th->top[1].r && nj_frame_push(vm, th, &caller, th->top, 2) == NJ_OK);
+            do { st = leaf_test_interp_run(vm, th, 0); } while (st == NJ_ERR_YIELD);
+            CHECK(st == NJ_OK && !vm->exception && th->ret_value.i == 9);
+            CHECK(vm->insns - before == 24);
+            nj_thread_destroy(vm, th);
+            vm->cur = old;
+            *site = (nj_cpentry){0};
+        }
+    }
     *e = saved;
     nj_vm_destroy(vm);
     nj_port_shutdown(&port);
