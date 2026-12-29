@@ -1210,6 +1210,17 @@ static int nj_clip_segment(const nj_gfx *g, nj_s8 *px1, nj_s8 *py1,
         return 0;
     }
 
+    /* Most HUD and map segments need no intersection arithmetic. The
+     * caller has already advanced the dotted phase for the full edge. */
+    if ((x1 < xmin && x2 < xmin) || (x1 > xmax && x2 > xmax) ||
+        (y1 < ymin && y2 < ymin) || (y1 > ymax && y2 > ymax)) {
+        return 0;
+    }
+    if (x1 >= xmin && x1 <= xmax && x2 >= xmin && x2 <= xmax &&
+        y1 >= ymin && y1 <= ymax && y2 >= ymin && y2 <= ymax) {
+        return 1;
+    }
+
     p[0] = -dx; q[0] = x1 - xmin;
     p[1] =  dx; q[1] = xmax - x1;
     p[2] = -dy; q[2] = y1 - ymin;
