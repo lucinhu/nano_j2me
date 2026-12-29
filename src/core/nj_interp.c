@@ -1480,7 +1480,7 @@ NJ_ALWAYS_INLINE int interp_try_jit(
 
     do {
         nj_u4 n;
-        if (!nj_jit_probe(vm, fr, pc, sp, quantum, &ticket)) break;
+        if (!nj_jit_probe_live(vm, fr, pc, sp, quantum, &ticket)) break;
         /* Only compilation can enter port callbacks. A cached leaf keeps
          * PC, SP and the instruction count local until the next safepoint. */
         if (!ticket.entry) {

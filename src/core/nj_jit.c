@@ -32,8 +32,6 @@
 #define JIT_CELL_READY 0x6000u
 #define JIT_CELL_STATE_MASK 0xe000u
 #define JIT_CELL_INSNS_MASK 0x1fffu
-#define JIT_CELL_COMPILED 0x8000u
-#define JIT_CELL_SLOT_MASK 0x3ffu
 #define JIT_CELL_HEAT_MASK 0x3fffu
 
 nj_size nj_jit_metadata_size(void)
@@ -47,17 +45,6 @@ static void jit_probe_full_update(struct nj_jit *jit)
     jit->vm->jit_probe_full = (nj_u1)(jit->mode == NJ_JIT_MODE_PROBE_ONLY ||
                                       jit->allocation_backoff == 0u);
 }
-
-#if NJ_JIT_STATS
-#  define JIT_COUNT(jit, field, n) ((jit)->pending.field += (n))
-#else
-#  define JIT_COUNT(jit, field, n) ((void)0)
-#endif
-#if NJ_JIT_STATS && NJ_JIT_DETAILED_STATS
-#  define JIT_DETAIL(jit, field) JIT_COUNT(jit, field, 1u)
-#else
-#  define JIT_DETAIL(jit, field) ((void)0)
-#endif
 
 /* The cache, scheduling and code-memory lifecycle are shared by backends. */
 #if NJ_JIT_HOST_RV32
@@ -402,22 +389,6 @@ static void jit_map_forget(struct nj_jit *jit, const nj_method *m, nj_u4 pc)
     jit->cells[slot->off + pc] = (nj_u2)(JIT_CELL_READMIT | (JIT_READMIT_DELAY - 1u));
 }
 
-static int jit_guard(struct nj_jit *jit, const nj_jit_block *b,
-                     const nj_frame *fr, nj_value *sp, nj_u4 budget)
-{
-    (void)jit;
-    if (b->insns > budget) {
-        JIT_DETAIL(jit, budget_skips);
-        return 0;
-    }
-    if (sp < fr->stack || sp > fr->stack_limit ||
-        sp - fr->stack < b->min_stack || fr->stack_limit - sp < b->max_growth) {
-        JIT_DETAIL(jit, stack_skips);
-        return 0;
-    }
-    return 1;
-}
-
 /* Find an already compiled block for this site. A probe map can be evicted by
  * the arena LRU policy while its code survives; reconnect it directly instead
  * of reheating, re-analyzing or emitting a duplicate. */
@@ -691,38 +662,15 @@ nj_u4 nj_jit_method_probe_mask(nj_vm *vm, const nj_method *m)
 }
 
 #if NJ_JIT_HOST_SUPPORTED
-/* Return -1 for a stale map cell, 0 for a guard/refusal, 1 for a ticket.
- * The map can outlive the code that once occupied this slot. */
-static inline int jit_probe_hit(struct nj_jit *jit, const nj_frame *fr, nj_u4 pc,
-                                nj_value *sp, nj_u4 budget, nj_jit_ticket *ticket,
-                                nj_u2 *cell)
-{
-    nj_u2 v = *cell;
-    nj_jit_entry *e = &jit->entries[v & JIT_CELL_SLOT_MASK];
-    if (!e->code || e->method != fr->m || e->pc != pc) return -1;
-    if (jit->code_refused[v & JIT_CELL_SLOT_MASK]) {
-        *cell = JIT_CELL_REFUSED;
-        JIT_DETAIL(jit, negative_hits);
-        return 0;
-    }
-    JIT_DETAIL(jit, code_hits);
-    if (jit->mode == NJ_JIT_MODE_PROBE_ONLY) {
-        JIT_DETAIL(jit, probe_only_skips);
-        return 0;
-    }
-    if (!jit_guard(jit, &e->block, fr, sp, budget)) return 0;
-    ticket->entry = e;
-    ticket->cell = cell;
-    return 1;
-}
-
-static NJ_JIT_COLD_CALL int jit_probe_slow(struct nj_jit *jit, const nj_frame *fr,
-                                            nj_u4 pc, nj_value *sp, nj_u4 budget,
-                                            nj_jit_ticket *ticket)
+NJ_JIT_COLD_CALL int nj_jit_probe_slow(struct nj_jit *jit, const nj_frame *fr,
+                                       nj_u4 pc, nj_value *sp, nj_u4 budget,
+                                       nj_jit_ticket *ticket)
 {
     nj_vm *vm = jit->vm;
     const nj_method *m = fr->m;
     nj_u2 *map, *cell, v;
+    ticket->entry = NULL;
+    ticket->cell = NULL;
     if (jit->mode == NJ_JIT_MODE_EXECUTE && jit->allocation_backoff) {
         nj_u4 slot;
         nj_jit_entry *e;
@@ -735,7 +683,7 @@ static NJ_JIT_COLD_CALL int jit_probe_slow(struct nj_jit *jit, const nj_frame *f
             return 0;
         }
         JIT_DETAIL(jit, code_hits);
-        if (!jit_guard(jit, &e->block, fr, sp, budget)) return 0;
+        if (!nj_jit_guard(jit, &e->block, fr, sp, budget)) return 0;
         ticket->entry = e;
         return 1;
     }
@@ -754,7 +702,7 @@ static NJ_JIT_COLD_CALL int jit_probe_slow(struct nj_jit *jit, const nj_frame *f
         }
     }
     if ((v & JIT_CELL_COMPILED) != 0u) {
-        int hit = jit_probe_hit(jit, fr, pc, sp, budget, ticket, cell);
+        int hit = nj_jit_probe_hit(jit, fr, pc, sp, budget, ticket, cell);
         if (hit >= 0) return hit;
         /* The code entry was evicted and its slot reused: this site is cold
          * again, so the stale cell is cleared before the heat path. */
@@ -838,31 +786,9 @@ int nj_jit_probe(nj_vm *vm, const nj_frame *fr, nj_u4 pc, nj_value *sp,
 {
 #if NJ_JIT_HOST_SUPPORTED
     struct nj_jit *jit = vm ? vm->jit : NULL;
-    const nj_method *m;
-    if (!jit || vm->engine != &jit->base || !ticket || !fr || !fr->m ||
-        !fr->m->code || pc >= fr->m->code_len || !budget) return 0;
-#if NJ_ENABLE_DEBUG
-    if (vm->trace) return 0;
-#endif
-    JIT_DETAIL(jit, queries);
-    ticket->entry = NULL;
-    ticket->cell = NULL;
-    m = fr->m;
-    /* Reuse the live map itself. No second cache to invalidate on a
-     * compaction or eviction. Backoff must still consume every probe. */
-    if (m == jit->cur_method && jit->cur_map && !jit->allocation_backoff) {
-        nj_u2 *cell = &jit->cur_map[pc];
-        nj_u2 v = *cell;
-        if (v == JIT_CELL_REFUSED) {
-            JIT_DETAIL(jit, negative_hits);
-            return 0;
-        }
-        if (v & JIT_CELL_COMPILED) {
-            int hit = jit_probe_hit(jit, fr, pc, sp, budget, ticket, cell);
-            if (hit >= 0) return hit;
-        }
-    }
-    return jit_probe_slow(jit, fr, pc, sp, budget, ticket);
+    if (!jit || !ticket || !fr || !fr->m || !fr->m->code ||
+        pc >= fr->m->code_len) return 0;
+    return nj_jit_probe_live(vm, fr, pc, sp, budget, ticket);
 #else
     (void)vm; (void)fr; (void)pc; (void)sp; (void)budget; (void)ticket;
     return 0;
@@ -890,7 +816,7 @@ static nj_u4 jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
      * newer than the saved frame. Only the compile path requires SAVE. */
     if (!e) {
         e = jit_compile(jit, ticket->cell, fr->m, *pc);
-        if (!e || !jit_guard(jit, &e->block, fr, *sp, budget)) return 0;
+        if (!e || !nj_jit_guard(jit, &e->block, fr, *sp, budget)) return 0;
     }
     memcpy(&fn, &e->code, sizeof(fn));
     incoming = *sp;

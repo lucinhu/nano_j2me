@@ -292,6 +292,8 @@ typedef struct nj_jit_ticket {
 #define JIT_ARENA_CELLS (NJ_JIT_METHOD_ARENA_BYTES / 2u)
 #define JIT_METHOD_BUCKETS 256u
 
+#define JIT_CELL_COMPILED 0x8000u
+#define JIT_CELL_SLOT_MASK 0x3ffu
 #define JIT_CELL_REFUSED 0x4000u
 
 #define JIT_COUNTERS(X) \
@@ -366,6 +368,96 @@ static inline int nj_jit_site_refused(const nj_vm *vm, const nj_method *m, nj_u4
            jit->cur_map[pc] == JIT_CELL_REFUSED;
 #endif
 }
+
+#if NJ_JIT_STATS
+#  define JIT_COUNT(jit, field, n) ((jit)->pending.field += (n))
+#else
+#  define JIT_COUNT(jit, field, n) ((void)0)
+#endif
+#if NJ_JIT_STATS && NJ_JIT_DETAILED_STATS
+#  define JIT_DETAIL(jit, field) JIT_COUNT(jit, field, 1u)
+#else
+#  define JIT_DETAIL(jit, field) ((void)0)
+#endif
+
+#if NJ_JIT_HOST_SUPPORTED
+static inline int nj_jit_guard(struct nj_jit *jit, const nj_jit_block *b,
+                               const nj_frame *fr, nj_value *sp, nj_u4 budget)
+{
+    (void)jit;
+    if (b->insns > budget) {
+        JIT_DETAIL(jit, budget_skips);
+        return 0;
+    }
+    if (sp < fr->stack || sp > fr->stack_limit ||
+        sp - fr->stack < b->min_stack || fr->stack_limit - sp < b->max_growth) {
+        JIT_DETAIL(jit, stack_skips);
+        return 0;
+    }
+    return 1;
+}
+
+/* Return -1 for a stale map cell, 0 for a guard/refusal, 1 for a ticket.
+ * The map can outlive the code that once occupied this slot. */
+static inline int nj_jit_probe_hit(struct nj_jit *jit, const nj_frame *fr, nj_u4 pc,
+                                   nj_value *sp, nj_u4 budget, nj_jit_ticket *ticket,
+                                   nj_u2 *cell)
+{
+    nj_u2 v = *cell;
+    nj_jit_entry *e = &jit->entries[v & JIT_CELL_SLOT_MASK];
+    if (!e->code || e->method != fr->m || e->pc != pc) return -1;
+    if (jit->code_refused[v & JIT_CELL_SLOT_MASK]) {
+        *cell = JIT_CELL_REFUSED;
+        JIT_DETAIL(jit, negative_hits);
+        return 0;
+    }
+    JIT_DETAIL(jit, code_hits);
+    if (jit->mode == NJ_JIT_MODE_PROBE_ONLY) {
+        JIT_DETAIL(jit, probe_only_skips);
+        return 0;
+    }
+    if (!nj_jit_guard(jit, &e->block, fr, sp, budget)) return 0;
+    ticket->entry = e;
+    ticket->cell = cell;
+    return 1;
+}
+
+int nj_jit_probe_slow(struct nj_jit *jit, const nj_frame *fr,
+                      nj_u4 pc, nj_value *sp, nj_u4 budget,
+                      nj_jit_ticket *ticket);
+
+/* Called only with a live frame and a pc inside its method. The interpreter
+ * checks each native exit before probing again. Reuse its map lookup without
+ * revalidating the ticket storage, frame and code bounds on every hit. */
+NJ_ALWAYS_INLINE int nj_jit_probe_live(nj_vm *vm, const nj_frame *fr, nj_u4 pc,
+                                       nj_value *sp, nj_u4 budget,
+                                       nj_jit_ticket *ticket)
+{
+    struct nj_jit *jit = vm->jit;
+    const nj_method *m;
+    if (!jit || vm->engine != &jit->base || !budget) return 0;
+#if NJ_ENABLE_DEBUG
+    if (vm->trace) return 0;
+#endif
+    JIT_DETAIL(jit, queries);
+    m = fr->m;
+    /* Reuse the live map itself. No second cache to invalidate on a
+     * compaction or eviction. Backoff must still consume every probe. */
+    if (m == jit->cur_method && jit->cur_map && !jit->allocation_backoff) {
+        nj_u2 *cell = &jit->cur_map[pc];
+        nj_u2 v = *cell;
+        if (v == JIT_CELL_REFUSED) {
+            JIT_DETAIL(jit, negative_hits);
+            return 0;
+        }
+        if (v & JIT_CELL_COMPILED) {
+            int hit = nj_jit_probe_hit(jit, fr, pc, sp, budget, ticket, cell);
+            if (hit >= 0) return hit;
+        }
+    }
+    return nj_jit_probe_slow(jit, fr, pc, sp, budget, ticket);
+}
+#endif
 
 /* Frame-local conservative PC mask (bit pc % 32). Refresh on frame changes,
  * quantum resume and failed execution. During allocation backoff it includes

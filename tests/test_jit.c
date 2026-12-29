@@ -607,6 +607,27 @@ static void probe_contract(void)
     /* Snapshot includes the not-yet-flushed batch, even outside nj_exec. */
     CHECK(stats.executed_blocks == 1 && stats.bytecodes == NJ_JIT_MIN_BLOCK_INSNS);
 #endif
+    /* The interpreter probes a checked bytecode PC with its unpublished sp.
+     * A live hit must return the same ticket without changing the saved frame,
+     * reporting a hit twice, or consuming the last partial quantum. */
+    {
+        nj_jit_ticket cached, regular;
+        nj_jit_stats after;
+        nj_frame original;
+        memcpy(&original, &fr, sizeof(fr));
+        CHECK(!nj_jit_probe_live(vm, &fr, 0, values, 0, &cached));
+        CHECK(!nj_jit_probe_live(vm, &fr, 0, values, NJ_JIT_MIN_BLOCK_INSNS - 1u, &cached));
+        CHECK(nj_jit_probe_live(vm, &fr, 0, values, 128, &cached));
+        CHECK(nj_jit_probe(vm, &fr, 0, values, 128, &regular));
+        CHECK(cached.entry && cached.entry == regular.entry && cached.cell == regular.cell);
+        CHECK(memcmp(&original, &fr, sizeof(fr)) == 0);
+        CHECK(nj_jit_get_stats(vm, &after));
+#if NJ_JIT_DETAILED_STATS
+        CHECK(after.queries - stats.queries == 2u + (NJ_JIT_MIN_BLOCK_INSNS > 1u));
+        CHECK(after.code_hits - stats.code_hits == 2u + (NJ_JIT_MIN_BLOCK_INSNS > 1u));
+#endif
+        stats = after;
+    }
     /* An empty quantum folds the pending batch without executing bytecodes.
      * A second empty quantum must not count the batch again. */
     {
