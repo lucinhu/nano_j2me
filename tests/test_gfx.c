@@ -462,6 +462,29 @@ static void test_lines(tctx *t)
     PX(t, &ts, 6, 6, C_WHITE, "clipped diagonal outside (far)");
     PX(t, &ts, 3, 2, C_WHITE, "clipped line stays on the diagonal");
 
+    /* The clip is inclusive at (2,2)..(5,5). Entirely outside
+     * segments must be rejected even after translation, and a pair of
+     * outside endpoints on opposite sides can still cross the clip. */
+    ts_clear(&ts, C_WHITE);
+    nj_gfx_translate(&g, 1, 1);
+    nj_gfx_line(&g, -1, 0, 0, 6);
+    nj_gfx_line(&g, 5, 0, 6, 6);
+    nj_gfx_line(&g, 0, -1, 6, 0);
+    nj_gfx_line(&g, 0, 5, 6, 6);
+    nj_gfx_line(&g, 1, 1, 4, 1);
+    nj_gfx_set_stroke(&g, NJ_STROKE_DOTTED);
+    nj_gfx_line(&g, 4, 4, 1, 4);
+    nj_gfx_line(&g, 0, 2, 6, 2);
+    {
+        static const char *const clipped[8] = {
+            "........", "........", "..####..", "...#.#..",
+            "........", "...#.#..", "........", "........"
+        };
+        check_bitmap(t, &ts, clipped, C_BLACK, C_WHITE, __LINE__);
+    }
+    nj_gfx_set_stroke(&g, NJ_STROKE_SOLID);
+    nj_gfx_translate(&g, -1, -1);
+
     /* Extreme endpoints must not overflow or hang. */
     ts_clear(&ts, C_WHITE);
     nj_gfx_set_clip(&g, 0, 0, 8, 8);
