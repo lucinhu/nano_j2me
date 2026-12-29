@@ -21,6 +21,10 @@ static inline nj_u4 nj_blend_pair(nj_u4 dst, nj_u4 src, nj_u4 a)
 
 static inline nj_u2 nj_rgb565_blend(nj_u2 v, nj_u4 argb)
 {
+    /* A half-black mask rounds to exactly half of each original 5/6-bit
+     * channel after expansion, blending and quantisation. */
+    if (argb == 0x80000000u)
+        return (nj_u2)((v & 0xf7deu) >> 1);
     nj_u4 a = argb >> 24;
     /* Expand 5-bit red and blue in separate lanes by replicating their
      * three high bits. Green needs two replicated bits. */
@@ -48,9 +52,16 @@ static inline void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
         nj_u4 a = s[0], b = s[1], c = s[2], e = s[3];
         if ((a & b & c & e) >= 0xff000000u) {
             d[0] = nj_argb_to_565(a);
-            d[1] = nj_argb_to_565(b);
-            d[2] = nj_argb_to_565(c);
-            d[3] = nj_argb_to_565(e);
+            if (a == b && a == c && a == e) {
+                d[1] = d[2] = d[3] = d[0];
+            } else {
+                d[1] = nj_argb_to_565(b);
+                d[2] = nj_argb_to_565(c);
+                d[3] = nj_argb_to_565(e);
+            }
+        } else if (a == 0x80000000u && a == b && a == c && a == e) {
+            for (int i = 0; i < 4; ++i)
+                d[i] = (nj_u2)((d[i] & 0xf7deu) >> 1);
         } else if ((a | b | c | e) >> 24) {
             nj_rgb565_paint_pixel(d, a);
             nj_rgb565_paint_pixel(d + 1, b);

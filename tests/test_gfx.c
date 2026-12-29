@@ -977,26 +977,31 @@ static void test_paint565(tctx *t)
     img.has_alpha = 1;
     img.width = 256;
     img.height = 1;
-    for (unsigned high = 0; high < 256; ++high) {
-        for (unsigned x = 0; x < 256; ++x) {
-            nj_u2 dst = (nj_u2)((high << 8) | x);
-            memcpy(ts.buf + 2*x, &dst, 2);
-            seed = seed * 1664525u + 1013904223u;
-            src[x] = (seed & 0xffffffu) | (((x + high) & 255u) << 24);
-        }
-        nj_gfx_draw_image_rop(&g, &img, 0, 0, 0, 0, 256, 1, NJ_ROP_PAINT, NJ_TRANS_NONE);
-        for (unsigned x = 0; x < 256; ++x) {
-            nj_u4 v = (high << 8) | x, a = src[x] >> 24;
-            nj_u4 r = v >> 11, green = (v >> 5) & 63u, b = v & 31u;
-            r = (r << 3) | (r >> 2);
-            green = (green << 2) | (green >> 4);
-            b = (b << 3) | (b >> 2);
-            r = (r * (255-a) + ((src[x] >> 16) & 255u) * a + 127) / 255;
-            green = (green * (255-a) + ((src[x] >> 8) & 255u) * a + 127) / 255;
-            b = (b * (255-a) + (src[x] & 255u) * a + 127) / 255;
-            nj_u2 actual;
-            memcpy(&actual, ts.buf + 2*x, 2);
-            CHECK(t, actual == ((r >> 3) << 11 | (green >> 2) << 5 | (b >> 3)));
+    /* Repeat the complete destination range with a uniform half-black
+     * source, for both the row blitter and the mirrored scalar path. */
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        for (unsigned high = 0; high < 256; ++high) {
+            for (unsigned x = 0; x < 256; ++x) {
+                nj_u2 dst = (nj_u2)((high << 8) | x);
+                memcpy(ts.buf + 2*x, &dst, 2);
+                seed = seed * 1664525u + 1013904223u;
+                src[x] = pass ? 0x80000000u : (seed & 0xffffffu) | (((x + high) & 255u) << 24);
+            }
+            nj_gfx_draw_image_rop(&g, &img, 0, 0, 0, 0, 256, 1, NJ_ROP_PAINT,
+                                  pass == 2 ? NJ_TRANS_MIRROR : NJ_TRANS_NONE);
+            for (unsigned x = 0; x < 256; ++x) {
+                nj_u4 v = (high << 8) | x, a = src[x] >> 24;
+                nj_u4 r = v >> 11, green = (v >> 5) & 63u, b = v & 31u;
+                r = (r << 3) | (r >> 2);
+                green = (green << 2) | (green >> 4);
+                b = (b << 3) | (b >> 2);
+                r = (r * (255-a) + ((src[x] >> 16) & 255u) * a + 127) / 255;
+                green = (green * (255-a) + ((src[x] >> 8) & 255u) * a + 127) / 255;
+                b = (b * (255-a) + (src[x] & 255u) * a + 127) / 255;
+                nj_u2 actual;
+                memcpy(&actual, ts.buf + 2*x, 2);
+                CHECK(t, actual == ((r >> 3) << 11 | (green >> 2) << 5 | (b >> 3)));
+            }
         }
     }
     CHECK(t, ts_pad_ok(&ts));
@@ -1021,6 +1026,8 @@ static void test_paint565_groups(tctx *t)
                 nj_u4 v = (nj_u4)(x + y * 39 + width) * 2654435761u;
                 if (x < 4) v &= 0x00ffffffu;
                 else if (x < 8) v |= 0xff000000u;
+                else if (x < 12) v = 0xff38e70fu;
+                else if (x < 16) v = 0x80000000u;
                 src[y * 39 + x] = v;
                 nj_gfx_blend_pixel(&reference.s, x + 1, y, v, 255);
             }
