@@ -4614,6 +4614,9 @@ typedef struct {
     nj_ref *objects;
     float *matrices;
     nj_u4 capacity, count;
+    /* Exact class names seen in this traversal. The VM owns these strings.
+     * Never retain a Java object or a child array across a recursive call. */
+    const char *mesh_name, *group_name;
 } m3g_scene_list;
 
 static void collect_walk(nj_vm *vm, nj_ref o, m3g_scene_list *meshes,
@@ -4642,13 +4645,21 @@ static void collect_walk(nj_vm *vm, nj_ref o, m3g_scene_list *meshes,
      * Skip its matrix as well when neither list needs it. */
     if (!cn) return;
     m3g_scene_list *dst = NULL;
-    if (meshes && (strcmp(cn, NJ_C_MESH) == 0 || strcmp(cn, NJ_C_MORPH) == 0 ||
-                   strcmp(cn, NJ_C_SKIN) == 0 || strcmp(cn, NJ_C_SPRITE3D) == 0 ||
-                   strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
+    m3g_scene_list *names = meshes ? meshes : lights;
+    if (!names) return;
+    if (cn == names->group_name ||
+        (cn != names->mesh_name && strcmp(cn, NJ_C_GROUP) == 0)) {
+        names->group_name = cn;
+    } else if (cn == names->mesh_name || strcmp(cn, NJ_C_MESH) == 0) {
+        names->mesh_name = cn;
+        if (!meshes) return;
+        dst = meshes;
+    } else if (meshes && (strcmp(cn, NJ_C_MORPH) == 0 || strcmp(cn, NJ_C_SKIN) == 0 ||
+                          strcmp(cn, NJ_C_SPRITE3D) == 0 || strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
         dst = meshes;
     } else if (lights && strcmp(cn, NJ_C_LIGHT) == 0) {
         dst = lights;
-    } else if (strcmp(cn, NJ_C_GROUP) != 0 && strcmp(cn, NJ_C_WORLD) != 0) {
+    } else if (strcmp(cn, NJ_C_WORLD) != 0) {
         return;
     }
     if (dst) {
@@ -4767,7 +4778,7 @@ static int cam_walk(nj_vm *vm, nj_ref o, nj_ref cam, float *out, int depth)
 nj_u4 nj_m3g_collect_meshes_m(nj_vm *vm, nj_ref root, nj_ref *out, float *mats,
                               nj_u4 cap)
 {
-    m3g_scene_list meshes = {out, mats, cap, 0};
+    m3g_scene_list meshes = {out, mats, cap, 0, NULL, NULL};
     float id[16];
 
     if (!vm || !root) {
@@ -5005,7 +5016,7 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
     nj_ref target;
     nj_ref slights[16];
     float slmats[16 * 16];
-    m3g_scene_list lights = {slights, slmats, 16u, 0u};
+    m3g_scene_list lights = {slights, slmats, 16u, 0u, NULL, NULL};
     const char *root_name = nj_ref_class_name(root);
     int world = root_name && strcmp(root_name, NJ_C_WORLD) == 0;
     int half = 0;
@@ -5105,7 +5116,7 @@ static nj_status m3g_render_scene(nj_vm *vm, nj_thread *th NJ_MAYBE_UNUSED,
             given = mat_of(vm, NJ_ARG_REF(args, 1), NJ_HF_M3G_XFORM_M);
         }
         for (;;) {
-            m3g_scene_list meshes = {meshv, matv, cap, 0u};
+            m3g_scene_list meshes = {meshv, matv, cap, 0u, NULL, NULL};
             /* A larger second pass only needs to recollect meshes. */
             collect_walk(vm, root, &meshes,
                          world && !node_render && !heap ? &lights : NULL,
@@ -11701,6 +11712,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
     m3g_frame frame;                /* the Graphics3D half, per pass */
     m3g_jr r;
     nj_ref last_vb = NULL, last_ib = NULL, last_app = NULL;
+    const char *mesh_name = NULL;
 
     frame.valid = 0;
 
@@ -11708,9 +11720,10 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
         nj_ref vb, ib = 0, app = 0, subs;
         const float *model = mats + (nj_size)i * 16u;
         const char *cn = nj_ref_class_name(meshes[i]);
-        int plain = cn && strcmp(cn, NJ_C_MESH) == 0;
+        int plain = cn && (cn == mesh_name || strcmp(cn, NJ_C_MESH) == 0);
+        if (plain) mesh_name = cn;
         if (!plain) last_vb = NULL;
-        if (cn && (strcmp(cn, NJ_C_SPRITE3D) == 0 || strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
+        if (!plain && cn && (strcmp(cn, NJ_C_SPRITE3D) == 0 || strcmp(cn, NJ_C_M3G_SPRITE) == 0)) {
             /* Sprite sizes are logical pixels. Finish before switching
              * renderers, and never restart on top of a partial pass. */
             if (half) { m3g_half_finish(&pass, vm->port); half = 0; }
@@ -11736,7 +11749,7 @@ static nj_u4 m3g_world_draw(nj_vm *vm, nj_ref self, nj_ref root,
              * cannot be evaluated the arrays stay NULL and the bind pose in
              * the vertex buffer draws exactly as any other mesh would.
              */
-            if (cn && strcmp(cn, NJ_C_SKIN) == 0) {
+            if (!plain && cn && strcmp(cn, NJ_C_SKIN) == 0) {
                 (void)m3g_skin_pose(vm, meshes[i], &posed, &posed_nrm,
                                     &posed_n);
             }

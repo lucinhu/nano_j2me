@@ -7568,6 +7568,30 @@ int main(void)
               "a mesh is itself a mesh");
         check(nj_m3g_collect_meshes(vm, cam, found, 4u) == 0u,
               "and a camera is not walked as a container");
+        /* A second Group and Mesh hit the two class hints on either side
+         * of a Camera. Mixed nodes must retain their depth-first order. */
+        {
+            nj_ref branch = make(vm, CLS("Group"));
+            nj_ref other = make(vm, CLS("Mesh"));
+            nj_ref skin = make(vm, CLS("SkinnedMesh"));
+            nj_ref sprite = make(vm, CLS("Sprite3D"));
+            check(branch && other && skin && sprite, "mixed scene nodes exist");
+            a.r = branch;
+            call(vm, w, CLS("Group"), "addChild", "(L" CLS("Node") ";)V", &a, &r);
+            a.r = skin;
+            call(vm, branch, CLS("Group"), "addChild", "(L" CLS("Node") ";)V", &a, &r);
+            a.r = other;
+            call(vm, branch, CLS("Group"), "addChild", "(L" CLS("Node") ";)V", &a, &r);
+            a.r = sprite;
+            call(vm, w, CLS("Group"), "addChild", "(L" CLS("Node") ";)V", &a, &r);
+            memset(found, 0, sizeof(found));
+            check(nj_m3g_collect_meshes(vm, w, found, 2u) == 4u &&
+                  found[0] == mesh && found[1] == skin && !found[2],
+                  "a short mesh list counts every child without overwriting the tail");
+            check(nj_m3g_collect_meshes(vm, w, found, 4u) == 4u &&
+                  found[0] == mesh && found[1] == skin && found[2] == other && found[3] == sprite,
+                  "repeated groups and meshes keep their order around a camera, skin and sprite");
+        }
     }
     test_camera_clip(vm);
     test_parallel_zero_planes(vm);
