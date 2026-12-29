@@ -1237,6 +1237,8 @@ static void test_mem_api(const nj_port *port, const nj_u1 *jar, nj_u4 jar_len)
     nj_u1 *blob = NULL, *blob2 = NULL, *orig = NULL;
     nj_u1 *padded = NULL, *corrupt = NULL, *nolen = NULL;
     nj_size len = 0u, len2 = 0u, blob_max;
+    nj_size hole_off, guard_off;
+    nj_u1 marker[4097];
     nj_ref b;
     FILE *state = NULL;
     int i;
@@ -1310,6 +1312,25 @@ static void test_mem_api(const nj_port *port, const nj_u1 *jar, nj_u4 jar_len)
         source->in_paint = 0;
     }
 
+    /* A live string after a discarded array makes this an interior hole.
+     * Mark only the reclaimed payload, beyond the allocator's next pointer.
+     * The odd length also exercises the end of a multi-chunk write. */
+    {
+        nj_ref dead = nj_byte_array_new(source, (nj_u4)sizeof(marker));
+        nj_ref guard = nj_intern(source, nj_string_new(source, "after the hole"));
+        CHECK(dead && guard, "mem: allocate a temporary array and a live guard");
+        if (!dead || !guard) goto done;
+        hole_off = (nj_size)((nj_u1 *)dead - source->heap.base) + sizeof(void *);
+        guard_off = (nj_size)((nj_u1 *)guard - source->heap.base);
+        if (nj_gc_run(source) != NJ_OK || nj_heap_owns_object(source, dead) ||
+            hole_off + sizeof(marker) + NJ_BLOCK_HDR > guard_off) {
+            CHECK(0, "mem: GC leaves an internal free block before the guard");
+            goto done;
+        }
+        memset(marker, 0xa5, sizeof(marker));
+        memcpy(source->heap.base + hole_off, marker, sizeof(marker));
+    }
+
     CHECK(nj_vm_save_mem(source, &blob, &len) == NJ_OK, "nj_vm_save_mem()");
     CHECK(blob != NULL && len > 0u, "save_mem returns a non-empty, malloc'd blob");
     CHECK(len <= blob_max, "nj_vm_blob_max() bounds the real blob");
@@ -1323,12 +1344,18 @@ static void test_mem_api(const nj_port *port, const nj_u1 *jar, nj_u4 jar_len)
         CHECK(recorded == (nj_u4)len,
               "the header records the true blob length at offset 172");
     }
+    CHECK(memcmp(source->heap.base + hole_off, marker, sizeof(marker)) == 0,
+          "saving leaves the live heap's discarded bytes untouched");
+    /* Change only the hole. The serialized bytes and both CRCs must be
+     * identical to those of an already-zero payload. */
+    memset(marker, 0, sizeof(marker));
+    memcpy(source->heap.base + hole_off, marker, sizeof(marker));
     CHECK(nj_vm_save_mem(source, &blob2, &len2) == NJ_OK,
           "a second save_mem() succeeds");
     CHECK(blob2 != NULL && blob2 != blob && len2 == len,
           "each save_mem() returns its own independent blob");
     CHECK(blob2 && len2 == len && memcmp(blob, blob2, (size_t)len) == 0,
-          "two memory snapshots are byte-identical");
+          "memory snapshots omit stale data from internal free blocks");
 
     orig = (nj_u1 *)malloc((size_t)len);
     CHECK(orig != NULL, "mem: reference copy of the blob");
@@ -1401,6 +1428,12 @@ static void test_mem_api(const nj_port *port, const nj_u1 *jar, nj_u4 jar_len)
     target_app = nj_app_open(target, jar, jar_len);
     CHECK(target_app != NULL, "mem: the target VM attaches the same JAR");
     CHECK(nj_vm_load_mem(target, blob, len) == NJ_OK, "nj_vm_load_mem()");
+    CHECK(target->heap.base && guard_off < target->heap.bump &&
+          interned_holds(target, (nj_ref)(void *)(target->heap.base + guard_off)),
+          "the live string after the free block keeps its arena offset");
+    CHECK(target->heap.base && hole_off + sizeof(marker) <= target->heap.bump &&
+          memcmp(target->heap.base + hole_off, marker, sizeof(marker)) == 0,
+          "the restored free payload contains zeros");
     CHECK(nj_midp_current(target) != NULL,
           "the restored VM still has its current Displayable");
     b = field_child_b(target);

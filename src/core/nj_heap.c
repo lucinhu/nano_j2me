@@ -53,9 +53,7 @@
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
 /* ------------------------------------------------------------------ */
-/* NJ_BLOCK_MAGIC, NJ_BLOCK_HDR and nj_block live in nj_internal.h: the
- * interpreter inlines the live-object check and needs the header layout. */
-#define NJ_BLOCK_FREE    0x00000000u
+/* Block layout and tags are shared with the interpreter and save writer. */
 
 #define NJ_BIN_STEP      16u
 #define NJ_MIN_SPLIT     32u           /* don't split below this            */

@@ -44,7 +44,7 @@
  *                 u16 instance_size, u16 field_count, u16 method_count,
  *                 u16 is_array, u16 state, u16 pad, u32 statics_base
  *   statics       nstatics * 8 bytes, verbatim
- *   arena         through the last live block, verbatim (including holes)
+ *   arena         through the last live block, unused free space zeroed
  *   interned      ninterned * u32 arena offsets (0xFFFFFFFF = NULL)
  *   objects       per live arena block: u16 class index, plus u16 mirror class
  *                 index when the object is an NJ_OBJ_CLASS
@@ -1329,6 +1329,44 @@ static void save_header(nj_u1 *h, nj_vm *vm, nj_u4 abi, nj_u4 arena_crc,
     put_u32(h + NJ_SAVE_HDR_LEN_OFF, 0u);
 }
 
+/* Preflight has validated the block chain. Keep the layout, live bytes and
+ * allocator links intact, but don't serialize stale contents of freed objects.
+ * This gives compressed snapshots long runs of zeros even in fragmented heaps.
+ * Use the same byte sequence for the arena CRC and the body writer. No GC,
+ * mutation of the running heap, or arena-sized scratch buffer is needed. */
+static int arena_part(nj_swriter *w, nj_u4 *crc, const nj_u1 *data, nj_size n)
+{
+    if (w) return sw_body(w, data, n);
+    *crc = nj_crc32(data, n, *crc);
+    return 1;
+}
+
+static int arena_image(nj_vm *vm, nj_size len, nj_swriter *w, nj_u4 *crc)
+{
+    static const nj_u1 zeros[1024] = {0};
+    const nj_size keep = NJ_BLOCK_HDR + sizeof(void *);
+    const nj_u1 *p = vm->heap.base, *run = p, *end = p + len;
+
+    while (p < end) {
+        const nj_block *b = (const nj_block *)(const void *)p;
+        nj_size size = b->size;
+        if (size < NJ_BLOCK_HDR || size > (nj_size)(end - p) ||
+            (size & (NJ_OBJ_ALIGN - 1u)) != 0u) return 0;
+        if (b->magic == NJ_BLOCK_FREE && size > keep) {
+            nj_size left = size - keep;
+            if (!arena_part(w, crc, run, (nj_size)(p - run) + keep)) return 0;
+            while (left) {
+                nj_size n = left < sizeof(zeros) ? left : (nj_size)sizeof(zeros);
+                if (!arena_part(w, crc, zeros, n)) return 0;
+                left -= n;
+            }
+            run = p + size;
+        }
+        p += size;
+    }
+    return run == end || arena_part(w, crc, run, (nj_size)(end - run));
+}
+
 /*
  * Write one complete snapshot to `w`: preflight, header, body, CRC.  Both the
  * FILE path (nj_vm_save) and the in-memory path (nj_vm_save_mem) go through
@@ -1375,7 +1413,8 @@ static int save_blob(nj_vm *vm, nj_swriter *w)
             abi = class_abi_hash(abi, c, c->method_count);
         }
     }
-    arena_crc = nj_crc32(vm->heap.base, image_len, 0u);
+    arena_crc = 0u;
+    if (!arena_image(vm, image_len, NULL, &arena_crc)) return NJ_ERR_STATE;
     /* Reading the clock folds the port's millis into scheduler_ticks; do it
      * before the header is built so the saved clock is the fresh one. */
     midlet_ms = (nj_u8)nj_now_ms(vm);
@@ -1441,7 +1480,7 @@ static int save_blob(nj_vm *vm, nj_swriter *w)
         }
     }
     /* The arena image. */
-    if (!sw_body(w, vm->heap.base, image_len)) {
+    if (!arena_image(vm, image_len, w, NULL)) {
         return NJ_ERR;
     }
     /* Interned strings. */

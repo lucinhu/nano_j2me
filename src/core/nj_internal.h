@@ -1170,6 +1170,7 @@ void nj_m3g_hd_dispose(nj_vm *vm);
  * reading the magic is what tells the two apart.
  */
 #define NJ_BLOCK_MAGIC   0x4E4A424Bu   /* 'NJBK' */
+#define NJ_BLOCK_FREE    0x00000000u
 #define NJ_BLOCK_HDR     16u           /* sizeof(nj_block), 16-byte aligned */
 
 typedef struct nj_block {
