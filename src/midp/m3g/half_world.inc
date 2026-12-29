@@ -35,6 +35,12 @@ static void m3g_half_colour(const m3g_half_pass *p)
          * either row, for both pixels and depth. Handle the left tail last. */
         if (p->rgb565) {
             int x = p->width;
+            /* RV32 can pipeline two groups without spilling the next
+             * row's pointers. Keep the original reverse traversal so
+             * aliased samples on the first row are read before stores. */
+#if defined(__riscv) && __riscv_xlen == 32 && defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC unroll 2
+#endif
             while (x >= 4) {
                 x -= 4;
                 nj_u4 a = m3g_double565(src + 2 * x + 0);
@@ -56,6 +62,9 @@ static void m3g_half_colour(const m3g_half_pass *p)
                 memcpy(next + 4 * x, &pair, sizeof(pair));
             }
         } else {
+#if defined(__riscv) && __riscv_xlen == 32 && defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC unroll 4
+#endif
             for (int x = p->width - 1; x >= 0; --x) {
                 nj_u4 c;
                 memcpy(&c, src + 4 * x, sizeof(c));
@@ -75,6 +84,9 @@ static void m3g_half_depth(const m3g_half_pass *p)
         nj_s4 *out = p->depth + (nj_size)(2 * y) * p->pitch;
         nj_s4 *next_z = out + p->pitch;
         int x = p->width;
+#if defined(__riscv) && __riscv_xlen == 32 && defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC unroll 2
+#endif
         while (x >= 4) {
             x -= 4;
             nj_s4 a = z[x];
