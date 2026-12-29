@@ -664,6 +664,7 @@ NJFN(img_getRGB)
     nj_u4 *px;
     int iw = 0, ih = 0;
     nj_s4 row, col;
+    nj_s8 abs_scan, first, last, low, high;
 
     if (!dst) {
         return nj_throw(vm, "java/lang/NullPointerException", "rgb is null");
@@ -671,53 +672,61 @@ NJFN(img_getRGB)
     if (!img_dims(vm, self, &iw, &ih)) {
         return nj_throw(vm, "java/lang/NullPointerException", NULL);
     }
-    if (w < 0 || h < 0) {
-        return nj_throw(vm, "java/lang/IllegalArgumentException", "negative size");
+    /* J2ME Image.getRGB requires the requested region to lie inside the
+     * image.  It must throw IllegalArgumentException rather than clip:
+     *   x >= 0, y >= 0, x + width <= image width, y + height <= image height
+     * A non-positive width or height is not itself an error, but the bounds
+     * conditions still have to hold; in that case no pixel data is copied. */
+    if (x < 0 || y < 0 ||
+        (nj_s8)x + (nj_s8)w > (nj_s8)iw ||
+        (nj_s8)y + (nj_s8)h > (nj_s8)ih) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "area exceeds image bounds");
     }
-    if (x < 0 || y < 0) {
-        x = 0;
-        y = 0;
+    if (w <= 0 || h <= 0) {
+        return NJ_OK;
     }
-    if (x + w > iw) { w = iw - x; }
-    if (y + h > ih) { h = ih - y; }
-    if (w < 0) { w = 0; }
-    if (h < 0) { h = 0; }
+    /* |scanlength| must be at least width so destination rows do not
+     * overlap.  Compute the absolute value in 64 bits: -INT_MIN is not
+     * representable in nj_s4. */
+    abs_scan = scan < 0 ? -(nj_s8)scan : (nj_s8)scan;
+    if (abs_scan < (nj_s8)w) {
+        return nj_throw(vm, "java/lang/IllegalArgumentException",
+                        "scanlength smaller than width");
+    }
+    /* Validate the complete destination range before writing anything:
+     * getRGB promises the destination array is unchanged on AIOOBE. */
+    first = (nj_s8)off;
+    last = (nj_s8)off + (nj_s8)(h - 1) * (nj_s8)scan;
+    low = first < last ? first : last;
+    high = (first > last ? first : last) + (nj_s8)(w - 1);
+    if (low < 0 || high >= (nj_s8)dst->length) {
+        return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException", NULL);
+    }
     /* Queued Graphics3D draws must land before Java observes the pixels. */
     nj_m3g_flush_why(vm, NJ_M3G_FLUSH_READBACK);
     px = nj_midp_image_pixels(vm, self);
     if (!px) {
         return nj_throw(vm, "java/lang/IllegalStateException", "image has no pixels");
     }
-    if (w == 0 || h == 0) {
-        return NJ_OK;
-    }
     if (dst->kind == NJ_OBJ_ARRAY && dst->aflags == NJ_ARRAY_T_INT) {
-        nj_s8 first = (nj_s8)off;
-        nj_s8 last = (nj_s8)off + (nj_s8)(h - 1) * (nj_s8)scan;
-        nj_s8 low = first < last ? first : last;
-        nj_s8 high = (first > last ? first : last) + (w - 1);
-        if (low >= 0 && high < (nj_s8)dst->length) {
-            nj_u4 *outp = (nj_u4 *)dst->u.bytes;
-            if (scan == iw && x == 0 && w == iw) {
-                memcpy(outp + off, px + (nj_size)y * (nj_size)iw,
-                       (nj_size)h * (nj_size)iw * sizeof(nj_u4));
-            } else {
-                nj_size row_bytes = (nj_size)w * sizeof(nj_u4);
-                for (row = 0; row < h; row++) {
-                    memcpy(outp + (nj_s8)off + (nj_s8)row * (nj_s8)scan,
-                           px + (nj_size)(y + row) * (nj_size)iw + (nj_size)x,
-                           row_bytes);
-                }
+        nj_u4 *outp = (nj_u4 *)dst->u.bytes;
+        if (scan == iw && x == 0 && w == iw) {
+            memcpy(outp + off, px + (nj_size)y * (nj_size)iw,
+                   (nj_size)h * (nj_size)iw * sizeof(nj_u4));
+        } else {
+            nj_size row_bytes = (nj_size)w * sizeof(nj_u4);
+            for (row = 0; row < h; row++) {
+                memcpy(outp + (nj_s8)off + (nj_s8)row * (nj_s8)scan,
+                       px + (nj_size)(y + row) * (nj_size)iw + (nj_size)x,
+                       row_bytes);
             }
-            return NJ_OK;
         }
+        return NJ_OK;
     }
     for (row = 0; row < h; row++) {
         for (col = 0; col < w; col++) {
-            nj_s4 di = off + row * scan + col;
-            if (di < 0 || (nj_u4)di >= dst->length) {
-                return nj_throw(vm, "java/lang/ArrayIndexOutOfBoundsException", NULL);
-            }
+            nj_s8 di = (nj_s8)off + (nj_s8)row * (nj_s8)scan + (nj_s8)col;
             nj_array_set_int(dst, (nj_u4)di,
                              (nj_s4)px[(nj_size)(y + row) * (nj_size)iw +
                                        (nj_size)(x + col)]);

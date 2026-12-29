@@ -570,6 +570,137 @@ static void test_image(nj_vm *vm, const blob *png, const blob *png_alpha)
            "createImage(-3,4) did not throw");
 }
 
+static int call_getrgb(nj_vm *vm, nj_ref img, nj_ref dst, int off, int scan,
+                       int x, int y, int w, int h)
+{
+    nj_value a[7];
+
+    a[0] = sref(dst);
+    a[1] = iref(off);
+    a[2] = iref(scan);
+    a[3] = iref(x);
+    a[4] = iref(y);
+    a[5] = iref(w);
+    a[6] = iref(h);
+    return nj_call(vm, img, NJ_C_IMAGE, "getRGB", "([IIIIIII)V", a, NULL);
+}
+
+static void test_image_getrgb_rules(nj_vm *vm)
+{
+    nj_ref src = nj_int_array_new(vm, 12u);
+    nj_ref rgb = nj_int_array_new(vm, 12u);
+    nj_ref small = nj_int_array_new(vm, 5u);
+    nj_ref img;
+    nj_value a[4];
+    int ok = 0, i, row, col;
+
+    OK(src != NULL && rgb != NULL && small != NULL);
+    if (!src || !rgb || !small) {
+        return;
+    }
+    for (i = 0; i < 12; i++) {
+        nj_array_set_int(src, (nj_u4)i, (nj_s4)(i + 1));
+    }
+    a[0] = sref(src);
+    a[1] = iref(4);
+    a[2] = iref(3);
+    a[3] = iref(0);
+    img = call_static_ref(vm, NJ_C_IMAGE, "createRGBImage",
+                          "([IIIZ)L" NJ_C_IMAGE ";", a, &ok);
+    OK(img != NULL && ok);
+    if (!img) {
+        return;
+    }
+
+    /* Negative scanlength is allowed as long as its absolute value is at
+     * least the region width; each row lands at offset + row*scanlength. */
+    for (i = 0; i < 12; i++) {
+        nj_array_set_int(rgb, (nj_u4)i, 0);
+    }
+    OK(call_getrgb(vm, img, rgb, 8, -4, 0, 0, 4, 3) == NJ_OK);
+    for (row = 0; row < 3; row++) {
+        for (col = 0; col < 4; col++) {
+            nj_u4 want = 0xFF000000u | (nj_u4)(row * 4 + col + 1);
+            nj_u4 got = (nj_u4)nj_array_get_int(
+                rgb, (nj_u4)(8 + row * -4 + col));
+            OK_MSG(got == want,
+                   "negative scan row %d col %d = 0x%08X, want 0x%08X",
+                   row, col, (unsigned)got, (unsigned)want);
+        }
+    }
+
+    /* Null destination array. */
+    OK(call_getrgb(vm, img, NULL, 0, 4, 0, 0, 1, 1) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/NullPointerException"),
+           "getRGB(null) did not throw NullPointerException");
+
+    /* The source region must be inside the image; clipping is not allowed. */
+    OK(call_getrgb(vm, img, rgb, 0, 4, -1, 0, 1, 1) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/IllegalArgumentException"),
+           "getRGB(x=-1) did not throw IllegalArgumentException");
+    OK(call_getrgb(vm, img, rgb, 0, 4, 0, -1, 1, 1) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/IllegalArgumentException"),
+           "getRGB(y=-1) did not throw IllegalArgumentException");
+    OK(call_getrgb(vm, img, rgb, 0, 4, 3, 0, 2, 1) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/IllegalArgumentException"),
+           "getRGB(x+w>iw) did not throw IllegalArgumentException");
+    OK(call_getrgb(vm, img, rgb, 0, 4, 0, 2, 1, 2) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/IllegalArgumentException"),
+           "getRGB(y+h>ih) did not throw IllegalArgumentException");
+
+    /* A zero width or height is legal and copies nothing. */
+    for (i = 0; i < 12; i++) {
+        nj_array_set_int(rgb, (nj_u4)i, (nj_s4)0x11223344u);
+    }
+    OK(call_getrgb(vm, img, rgb, 0, 0, 4, 0, 0, 1) == NJ_OK);
+    OK(call_getrgb(vm, img, rgb, 0, 1, 0, 3, 4, 0) == NJ_OK);
+    for (i = 0; i < 12; i++) {
+        OK((nj_u4)nj_array_get_int(rgb, (nj_u4)i) == 0x11223344u);
+    }
+
+    /* |scanlength| less than width is rejected, for both signs. */
+    OK(call_getrgb(vm, img, rgb, 0, 3, 0, 0, 4, 1) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/IllegalArgumentException"),
+           "getRGB(scan=3,width=4) did not throw IllegalArgumentException");
+    OK(call_getrgb(vm, img, rgb, 0, -3, 0, 0, 4, 1) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/IllegalArgumentException"),
+           "getRGB(scan=-3,width=4) did not throw IllegalArgumentException");
+
+    /* Destination bounds are validated before any pixel is written, so a
+     * failing call leaves the array completely unchanged. */
+    for (i = 0; i < 5; i++) {
+        nj_array_set_int(small, (nj_u4)i, (nj_s4)0x55667788u);
+    }
+    OK(call_getrgb(vm, img, small, 0, 3, 0, 0, 3, 2) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"),
+           "getRGB overflow did not throw AIOOBE");
+    for (i = 0; i < 5; i++) {
+        OK((nj_u4)nj_array_get_int(small, (nj_u4)i) == 0x55667788u);
+    }
+    OK(call_getrgb(vm, img, small, -1, 3, 0, 0, 3, 2) != NJ_OK);
+    OK_MSG(exc_is(vm, "java/lang/ArrayIndexOutOfBoundsException"),
+           "getRGB negative offset did not throw AIOOBE");
+    for (i = 0; i < 5; i++) {
+        OK((nj_u4)nj_array_get_int(small, (nj_u4)i) == 0x55667788u);
+    }
+
+    /* Non-zero offset, positive stride, and a sub-rectangle. */
+    for (i = 0; i < 12; i++) {
+        nj_array_set_int(rgb, (nj_u4)i, (nj_s4)0x11223344u);
+    }
+    OK(call_getrgb(vm, img, rgb, 2, 5, 1, 1, 2, 2) == NJ_OK);
+    OK((nj_u4)nj_array_get_int(rgb, 2u) == 0xFF000006u);
+    OK((nj_u4)nj_array_get_int(rgb, 3u) == 0xFF000007u);
+    OK((nj_u4)nj_array_get_int(rgb, 7u) == 0xFF00000Au);
+    OK((nj_u4)nj_array_get_int(rgb, 8u) == 0xFF00000Bu);
+    OK((nj_u4)nj_array_get_int(rgb, 0u) == 0x11223344u);
+    OK((nj_u4)nj_array_get_int(rgb, 4u) == 0x11223344u);
+    OK((nj_u4)nj_array_get_int(rgb, 5u) == 0x11223344u);
+    OK((nj_u4)nj_array_get_int(rgb, 6u) == 0x11223344u);
+    OK((nj_u4)nj_array_get_int(rgb, 9u) == 0x11223344u);
+    OK((nj_u4)nj_array_get_int(rgb, 11u) == 0x11223344u);
+}
+
 /* ------------------------------------------------------------------ */
 /* Graphics                                                            */
 /* ------------------------------------------------------------------ */
@@ -578,6 +709,15 @@ static nj_u4 img_pixel(nj_vm *vm, nj_ref img, int x, int y)
     nj_ref px = nj_int_array_new(vm, 1u);
     nj_value ga[7];
     nj_u4 v;
+    int w = 0, h = 0;
+
+    /* Out-of-range probes are used by the paint tests to mean "nothing was
+     * drawn outside the image".  Image.getRGB itself must throw for such
+     * requests, so filter them here instead of relying on clipping. */
+    if (!nj_midp_image_size(vm, img, &w, &h) ||
+        x < 0 || y < 0 || x >= w || y >= h) {
+        return 0u;
+    }
 
     ga[0] = sref(px);
     ga[1] = iref(0);
@@ -1264,12 +1404,10 @@ static void test_graphics(nj_vm *vm)
                    "(L" NJ_C_IMAGE ";IIIIIIII)V", ra, NULL) == NJ_OK);
         /* An anchored region must land where the anchor says. */
         {
-            nj_u4 before = img_pixel(vm, img, 20, 10);
             ra[8] = iref(NJ_ANCHOR_HCENTER | NJ_ANCHOR_TOP);
             OK(nj_call(vm, g, NJ_C_GRAPHICS, "drawRegion",
                        "(L" NJ_C_IMAGE ";IIIIIIII)V", ra, NULL) == NJ_OK);
             OK(vm->exception == NULL);
-            (void)before;
         }
     }
 
@@ -6833,6 +6971,7 @@ static int round_full(const blob *jar, const blob *png, const blob *png_alpha,
     test_alert_indicator_rules(vm);
     test_item_commands(vm);
     test_image(vm, png, png_alpha);
+    test_image_getrgb_rules(vm);
     test_drawrgb_views(vm);
     test_graphics_state(vm);
     test_graphics(vm);

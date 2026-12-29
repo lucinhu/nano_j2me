@@ -29,6 +29,23 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Image.getRGB bounds and stride validation
+
+- **VERIFIED** `test_lcdui` runs **14,631 assertions per round, 0 failures**
+  in three create/run/destroy rounds. New `test_image_getrgb_rules` covers
+  source-region bounds, non-positive sizes, invalid scan lengths of both
+  signs, negative scan length layout, destination overflow atomicity, null
+  arrays and offset sub-rectangles.
+- `Image.getRGB` now throws `IllegalArgumentException` instead of clipping an
+  out-of-image region, validates `|scanlength| >= width`, returns without
+  copying for non-positive width/height, and validates the complete
+  destination span before modifying the array.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (14,631 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Image.getRGB validation](notes/2026-12-29-image-getrgb-validation.md).
+
 ## 2026-12-29 Ticker.setString display restart
 
 - **VERIFIED** `test_lcdui` runs **14,427 assertions per round, 0 failures**
