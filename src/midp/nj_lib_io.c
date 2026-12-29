@@ -282,7 +282,7 @@ static nj_field *fld(nj_vm *vm, const char *cls, const char *name,
 #define BAIS "java/io/ByteArrayInputStream"
 #define RS   "nano_j2me/ResourceStream"
 
-enum { BAIS_READ_METHOD = 2 }; /* read()I in bais_methods */
+enum { BAIS_READ_METHOD = 2, RS_READ_METHOD = 1 };
 
 NJFN(bais_init)
 {
@@ -1077,21 +1077,34 @@ static nj_s4 dis_one(nj_vm *vm, nj_ref in)
     return c;
 }
 
-/* Only bypass read() for the exact builtin class with its original native
- * already bound. A cold or replaced binding still goes through the VM. */
-static nj_status dis_bais_fixed(nj_vm *vm, nj_ref in, int len, nj_u8 *result)
+/* Both array-backed streams return -1 from read() at EOF. ResourceStream
+ * has different range-read semantics, so leave that overload virtual. */
+static nj_status dis_array_fixed(nj_vm *vm, nj_ref in, int len, nj_u8 *result)
 {
+    static const struct {
+        const char *name;
+        nj_native_fn read;
+        nj_u2 method, pos, buf, count;
+    } types[] = {
+        { BAIS, bais_read, BAIS_READ_METHOD, NJ_HF_BAIS_POS, NJ_HF_BAIS_BUF, NJ_HF_BAIS_COUNT },
+        { RS,   rs_read,   RS_READ_METHOD,   NJ_HF_RS_POS,   NJ_HF_RS_BUF,   NJ_HF_RS_COUNT }
+    };
     const nj_field *fp, *fb, *fc;
     nj_ref buf;
     nj_s4 pos, count, take;
     nj_u8 value = 0u;
+    const nj_size ntypes = sizeof(types) / sizeof(types[0]);
+    nj_size kind;
 
-    fp = nj_hot_field(vm, NJ_HF_BAIS_POS, BAIS, "pos", "I");
-    if (!nj_midp_bound_native(vm, in, fp, BAIS_READ_METHOD, bais_read)) {
-        return NJ_ERR_UNSUPPORTED;
+    /* Require an exact class and its original, already resolved read().
+     * Subclasses and replacement bindings still go through dis_one(). */
+    for (kind = 0; kind < ntypes; ++kind) {
+        fp = nj_hot_field(vm, types[kind].pos, types[kind].name, "pos", "I");
+        if (nj_midp_bound_native(vm, in, fp, types[kind].method, types[kind].read)) break;
     }
-    fb = nj_hot_field(vm, NJ_HF_BAIS_BUF, BAIS, "buf", "[B");
-    fc = nj_hot_field(vm, NJ_HF_BAIS_COUNT, BAIS, "count", "I");
+    if (kind == ntypes) return NJ_ERR_UNSUPPORTED;
+    fb = nj_hot_field(vm, types[kind].buf, types[kind].name, "buf", "[B");
+    fc = nj_hot_field(vm, types[kind].count, types[kind].name, "count", "I");
     if (!fb || !fc) {
         return NJ_ERR_UNSUPPORTED;
     }
@@ -1125,7 +1138,7 @@ static nj_status dis_bais_fixed(nj_vm *vm, nj_ref in, int len, nj_u8 *result)
 static nj_status dis_fixed(nj_vm *vm, nj_ref self, int len, nj_u8 *result)
 {
     nj_ref in = dis_in(vm, self);
-    nj_status st = dis_bais_fixed(vm, in, len, result);
+    nj_status st = dis_array_fixed(vm, in, len, result);
     nj_u8 value = 0u;
 
     if (st != NJ_ERR_UNSUPPORTED) {
@@ -1962,7 +1975,7 @@ static const nj_builtin_field rs_fields[] = {
 };
 static const nj_builtin_method rs_methods[] = {
     M("<init>",         "([B)V", 0),
-    M("read",           "()I", 0),
+    M("read",           "()I", 0), /* RS_READ_METHOD */
     M("read",           "([BII)I", 0),
     M("available",      "()I", 0),
     M("skip",           "(J)J", 0),

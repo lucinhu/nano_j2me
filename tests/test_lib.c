@@ -92,6 +92,7 @@ static int g_fail;
 /* ------------------------------------------------------------------ */
 #define BAOS    "java/io/ByteArrayOutputStream"
 #define BAIS    "java/io/ByteArrayInputStream"
+#define RES_IN  "nano_j2me/ResourceStream"
 #define DIS     "java/io/DataInputStream"
 #define DOS     "java/io/DataOutputStream"
 #define ISTREAM "java/io/InputStream"
@@ -335,11 +336,56 @@ static nj_status fixed_input_override(nj_vm *vm, nj_thread *th,
     return NJ_OK;
 }
 
-static void test_fixed_data_input_overrides(nj_vm *vm)
+static void test_resource_data_input(nj_vm *vm)
+{
+    static const nj_u1 bytes[] = {
+        0x80, 0xab, 0xcd, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x56
+    };
+    nj_u4 roots = nj_root_mark(vm);
+    nj_ref data = nj_root(vm, nj_byte_array_new(vm, sizeof(bytes)));
+    nj_ref in, stream;
+    nj_value a[3], value;
+    nj_u8 calls;
+
+    OK(data != NULL);
+    if (!data) goto done;
+    memcpy(nj_array_data(data), bytes, sizeof(bytes));
+    a[0] = vref(data);
+    in = nj_root(vm, construct(vm, RES_IN, "([B)V", a, "resource input"));
+    if (!in) goto done;
+    stream = nj_root(vm, dis_over(vm, in));
+    if (!stream) goto done;
+
+    /* Dispatch the first byte normally to bind read(). Multi-byte values
+     * then need only the DataInputStream native call. */
+    OK(nj_call_int(vm, stream, DIS, "readUnsignedByte", "()I", NULL) == 0x80);
+    calls = vm->native_calls;
+    OK(nj_call_int(vm, stream, DIS, "readUnsignedShort", "()I", NULL) == 0xabcd);
+    OK(nj_call(vm, stream, DIS, "readLong", "()J", NULL, &value) == NJ_OK);
+    OK(value.j == 0x0123456789abcdefLL);
+    OK(vm->native_calls == calls + 2u);
+    OK(nj_call_int(vm, in, RES_IN, "available", "()I", NULL) == 1);
+
+    /* Consume the one remaining byte even when the primitive is short. */
+    OK(nj_call(vm, stream, DIS, "readInt", "()I", NULL, &value) != NJ_OK);
+    OK(vm->exception && !strcmp(nj_ref_class_name(vm->exception), "java/io/EOFException"));
+    nj_clear_exception(vm);
+    OK(nj_call_int(vm, in, RES_IN, "available", "()I", NULL) == 0);
+    OK(nj_call_int(vm, in, RES_IN, "read", "()I", NULL) == -1);
+    /* The handset-compatible resource range overload still returns zero. */
+    a[1] = vint(0);
+    a[2] = vint(1);
+    OK(nj_call_int(vm, in, RES_IN, "read", "([BII)I", a) == 0);
+    clean(vm, "resource primitive reads");
+done:
+    nj_root_release(vm, roots);
+}
+
+static void test_fixed_data_input_overrides(nj_vm *vm, const char *base, const char *name)
 {
     static const nj_builtin_method methods[] = { {"read", "()I", NJ_ACC_PUBLIC} };
-    static const nj_builtin_class subclass = {
-        "FixedInputOverride", BAIS, NJ_ACC_PUBLIC, NULL, 0u, methods, 1u
+    const nj_builtin_class subclass = {
+        name, base, NJ_ACC_PUBLIC, NULL, 0u, methods, 1u
     };
     static const nj_u1 bytes[] = {0x12, 0x34, 0x56, 0x78};
     nj_u4 roots = nj_root_mark(vm);
@@ -358,7 +404,7 @@ static void test_fixed_data_input_overrides(nj_vm *vm)
     if (!data || !in) goto done;
     memcpy(nj_array_data(data), bytes, sizeof(bytes));
     a[0] = vref(data);
-    OK(nj_call_special(vm, in, BAIS, "<init>", "([B)V", a, NULL) == NJ_OK);
+    OK(nj_call_special(vm, in, base, "<init>", "([B)V", a, NULL) == NJ_OK);
     stream = nj_root(vm, dis_over(vm, in));
     OK(stream != NULL);
     if (!stream) goto done;
@@ -372,10 +418,10 @@ static void test_fixed_data_input_overrides(nj_vm *vm)
     OK(vm->exception && strcmp(nj_ref_class_name(vm->exception), "java/io/IOException") == 0);
     nj_clear_exception(vm);
     OK(fixed_input_reads == 3);
-    OK(nj_call_int(vm, in, BAIS, "available", "()I", NULL) == (nj_s4)sizeof(bytes));
+    OK(nj_call_int(vm, in, base, "available", "()I", NULL) == (nj_s4)sizeof(bytes));
 
     /* The exact class can also have a different native binding. */
-    in = nj_root(vm, bais_over(vm, bytes, sizeof(bytes)));
+    in = nj_root(vm, construct(vm, base, "([B)V", a, "rebound input"));
     if (!in) goto done;
     stream = nj_root(vm, dis_over(vm, in));
     OK(stream != NULL);
@@ -6098,7 +6144,9 @@ int main(void)
      * test above expects the heap to be where it left it. */
     test_bais_range(vm);
     test_fixed_data_input(vm);
-    test_fixed_data_input_overrides(vm);
+    test_resource_data_input(vm);
+    test_fixed_data_input_overrides(vm, BAIS, "FixedInputOverride");
+    test_fixed_data_input_overrides(vm, RES_IN, "ResourceInputOverride");
     test_write_utf_length(vm);
     /* Keep the allocating radix matrix after all prior heap-pressure cases. */
     test_integer_radix(vm);
