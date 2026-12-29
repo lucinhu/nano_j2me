@@ -90,6 +90,12 @@ struct nj_jit {
     nj_u1 compile_buf[NJ_JIT_MAX_CODE_BYTES];
 };
 
+int nj_jit_is_executing(const nj_vm *vm)
+{
+    return vm->jit && vm->engine == &vm->jit->base &&
+           vm->jit->mode == NJ_JIT_MODE_EXECUTE;
+}
+
 nj_size nj_jit_metadata_size(void)
 {
     return (nj_size)sizeof(struct nj_jit);

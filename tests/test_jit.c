@@ -553,6 +553,7 @@ static void probe_contract(void)
     attempts = allocations = commits = frees = 0; fail_mode = 0;
     vm = nj_vm_create(&port, 1024u * 1024u);
     CHECK(vm && nj_jit_set_mode(vm, NJ_JIT_MODE_PROBE_ONLY) == NJ_OK);
+    CHECK(!nj_jit_is_executing(vm));
     /* Heat each per-method PC cell independently; keep the ready site last. */
     for (unsigned site = 0; site < 3u; ++site) {
         nj_u4 probe_pc = site < 2u ? NJ_JIT_MIN_BLOCK_INSNS + 1u + site : 0u;
@@ -577,6 +578,7 @@ static void probe_contract(void)
 #endif
     CHECK(nj_jit_set_mode(vm, (nj_jit_mode)99) == NJ_ERR);
     CHECK(nj_jit_set_mode(vm, NJ_JIT_MODE_EXECUTE) == NJ_OK);
+    CHECK(nj_jit_is_executing(vm));
     CHECK(nj_jit_probe(vm, &fr, 0, values, 128, &ticket));
     CHECK(attempts == 0 && commits == 0); /* even a ready ticket is callback-free */
     pc = fr.pc = 0; sp = fr.sp = values;

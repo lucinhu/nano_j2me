@@ -124,6 +124,31 @@ static void check_pixels(nj_vm *vm)
     values[3].i = 2;
     CHECK(nj_run_loop(vm, th, &frame, 24, &pc, 14) == 14);
     CHECK(values[3].i == 3 && nj_array_get_int(arr, 2) == (nj_s4)0x87a354feu);
+    /* A JIT can leave us at getWidth with a live index and receiver.
+     * Mismatched operands, truncated branches and partial budgets fall back. */
+    pc = 5;
+    frame.stack[0].i = 2;
+    frame.stack[1].r = img;
+    CHECK(!nj_loop_image_invoke(vm, th, &frame, 2, &pc, 100));
+    frame.stack[0].i = 3;
+    frame.stack[1].r = self;
+    CHECK(!nj_loop_image_invoke(vm, th, &frame, 2, &pc, 100));
+    frame.stack[1].r = img;
+    CHECK(!nj_loop_image_invoke(vm, th, &frame, 2, &pc, 13));
+    CHECK(!nj_loop_image_invoke(vm, th, &frame, 0, &pc, 100));
+    for (nj_u4 n = 0; n < sizeof(local_fill); ++n) {
+        method.code_len = n;
+        CHECK(!nj_loop_image_invoke(vm, th, &frame, 2, &pc, 100));
+    }
+    CHECK(pc == 5 && values[3].i == 3 && vm->native_calls == calls + 30);
+    method.code_len = sizeof(local_fill);
+    CHECK(nj_loop_image_invoke(vm, th, &frame, 2, &pc, 28) == 28 - 3);
+    CHECK(!pc && values[3].i == 5 && vm->native_calls == calls + 34);
+    method.code = fill;
+    method.code_len = sizeof(fill);
+    values[1].i = frame.stack[0].i = 7;
+    CHECK(nj_loop_image_invoke(vm, th, &frame, 5, &pc, 32) == 32 - 4);
+    CHECK(!pc && values[1].i == 9 && vm->native_calls == calls + 38);
     /* Keep the synthetic class and constant-pool entries alive until the
      * temporary VM has released every object and link. */
     free(th);

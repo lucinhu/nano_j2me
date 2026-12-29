@@ -1611,7 +1611,7 @@ static unsigned interp_leaf_run(nj_vm *vm, const nj_method *m, nj_value *args,
      * Only our own JIT shares this exact instruction/quantum accounting. */
     if (vm->engine
 #if NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
-        && (const void *)vm->engine != (const void *)vm->jit
+        && !nj_jit_is_executing(vm)
 #endif
     ) return 0;
 #endif
@@ -3374,6 +3374,22 @@ L_loop_edge:
             total = (nj_u2)(target->arg_slots +
                             ((target->flags & NJ_ACC_STATIC) ? 0u : 1u));
 #if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
+#if NJ_ENABLE_HOT_FIELDS && NJ_ENABLE_JIT && NJ_JIT_HOST_SUPPORTED
+            if (op == 0xb6 && !target->code && sp - stack == 2 && quantum > LOOP_LIMIT &&
+                nj_jit_is_executing(vm)
+#if NJ_ENABLE_DEBUG
+                && !vm->trace
+#endif
+            ) {
+                nj_u4 ran = nj_loop_image_invoke(vm, th, fr, op_pc, &pc, quantum - 1u);
+                if (ran) {
+                    sp = stack;
+                    insns_ += ran;
+                    quantum -= ran;
+                    DISPATCH();
+                }
+            }
+#endif
             /* Leave frame overflow, monitor acquisition, tracing and any
              * partial quantum to the ordinary interpreter. */
             if (target->code && target->code_len <= 15u && quantum > 9u &&

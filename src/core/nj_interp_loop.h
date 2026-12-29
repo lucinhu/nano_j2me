@@ -304,7 +304,8 @@ static int nj_loop_dimension(const nj_vm *vm, const nj_method *m,
 
 static nj_u4 nj_loop_image_pixels(nj_vm *vm, const nj_thread *th,
                                    const nj_frame *fr,
-                                   nj_u4 first, nj_u4 end, nj_u4 budget)
+                                   nj_u4 first, nj_u4 end, nj_u4 budget,
+                                   nj_u4 invoke)
 {
     const nj_method *m = fr->m;
     const nj_u1 *p = m->code + first, *limit = m->code + end, *q, *src, *dst;
@@ -312,7 +313,7 @@ static nj_u4 nj_loop_image_pixels(nj_vm *vm, const nj_thread *th,
     nj_ref self, img, arr;
     nj_u4 value, bound, i, count, per;
     nj_u4 *pixels;
-    unsigned len, index, mask, access, operand;
+    unsigned len, index, mask, access, operand, charged = 0;
     if (end - first < 24u || *limit != 0xa7) return 0;
     if (p[0] == 0x15) { len = 2; index = p[1]; }
     else if (p[0] >= 0x1b && p[0] <= 0x1d) { len = 1; index = p[0] - 0x1au; }
@@ -377,10 +378,18 @@ static nj_u4 nj_loop_image_pixels(nj_vm *vm, const nj_thread *th,
             (nj_u4)nj_field_read_int_fast(vm, img, fh);
     i = fr->locals[index].bits;
     if ((nj_s4)bound <= 0 || i >= bound || i >= arr->length) return 0;
+    if (invoke) {
+        /* A compiled back edge may return at getWidth. Accept that entry
+         * only with the exact operands that this iteration would load. */
+        if (invoke != first + len + access ||
+            fr->stack[0].bits != i || fr->stack[1].r != img) return 0;
+        charged = access == 1u ? 3u : 4u;  /* includes the fetched invoke */
+    }
     count = (bound < arr->length ? bound : arr->length) - i;
     /* Include the back edge. The local-image form omits two getfields. */
     per = (mask ? 21u : 16u) - (access == 1u ? 2u : 0u);
     if (count > budget / per) count = budget / per;
+    if (!count) return 0;
     pixels = (nj_u4 *)arr->u.bytes + i;
     if (mask) {
         for (nj_u4 k = 0; k < count; ++k) pixels[k] &= value;
@@ -389,7 +398,33 @@ static nj_u4 nj_loop_image_pixels(nj_vm *vm, const nj_thread *th,
     }
     fr->locals[index].bits = i + count;
     vm->native_calls += (nj_u8)count * 2u;
-    return count * per;
+    return count * per - charged;
+}
+
+/* When the JIT consumes the goto, use the first native call as the
+ * interpreter entry. Work backwards from the conditional exit and verify
+ * both branch destinations before inspecting any operands. */
+static inline nj_u4 nj_loop_image_invoke(nj_vm *vm, const nj_thread *th,
+                                          const nj_frame *fr, nj_u4 at,
+                                          nj_u4 *resume, nj_u4 budget)
+{
+    const nj_u1 *code = fr->m->code;
+    nj_u4 n = fr->m->code_len, mul, end, first, ran;
+    unsigned skip, back;
+    if (at < 2u || at >= n || n - at < 23u || code[at] != 0xb6 ||
+        code[at + 3] < 0x2a || code[at + 3] > 0x2d ||
+        fr->stack != fr->locals + fr->m->max_locals) return 0;
+    mul = at + (code[at + 4] == 0xb4 ? 10u : 7u);
+    if (code[mul] != 0x68 || code[mul + 1] != 0xa2) return 0;
+    skip = nj_loop_index(code + mul + 2);
+    if (skip < 6u || skip >= n - mul) return 0;
+    end = mul + skip - 2u;
+    back = 65536u - nj_loop_index(code + end + 1);
+    if (back < 24u || back > 41u || back > end) return 0;
+    first = end - back;
+    ran = nj_loop_image_pixels(vm, th, fr, first, end, budget, at);
+    if (ran) *resume = first;
+    return ran;
 }
 #endif
 
@@ -408,7 +443,7 @@ static nj_u4 nj_run_loop(nj_vm *vm, const nj_thread *th, const nj_frame *fr,
     if (fr->stack != r + fr->m->max_locals) return 0;
 #if NJ_ENABLE_HOT_FIELDS
     if (end - first >= 24u && end - first <= 41u) {
-        nj_u4 pixels = nj_loop_image_pixels(vm, th, fr, first, end, budget);
+        nj_u4 pixels = nj_loop_image_pixels(vm, th, fr, first, end, budget, 0);
         if (pixels) return pixels;
     }
 #else

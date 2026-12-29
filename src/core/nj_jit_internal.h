@@ -283,6 +283,9 @@ typedef struct nj_jit_ticket {
     struct nj_jit_entry *entry;
     nj_u2 *cell;    /* this site's probe-map cell; valid until execute returns */
 } nj_jit_ticket;
+/* A delegated external engine or probe-only session must see every call. */
+int nj_jit_is_executing(const nj_vm *vm);
+
 /* Frame-local conservative PC mask (bit pc % 32). Refresh on frame changes,
  * quantum resume and failed execution. During allocation backoff it includes
  * every surviving executable entry; otherwise it admits all sites. This is
