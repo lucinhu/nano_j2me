@@ -118,12 +118,11 @@ typedef struct {
  * row.  Mixing the two conventions is what made every model and view
  * transform silently do nothing.
  */
-static void jr_project(const float m[16], const float v[3], float hw, float hh,
-                       float out[2], float *inv, float *ndc_z)
+static inline void jr_project_w(const float m[16], const float v[3], float hw,
+                                float hh, float ww, float out[2], float *inv, float *ndc_z)
 {
     float x = m[0] * v[0] + m[1] * v[1] + m[2]  * v[2] + m[3];
     float y = m[4] * v[0] + m[5] * v[1] + m[6]  * v[2] + m[7];
-    float ww = m[12] * v[0] + m[13] * v[1] + m[14] * v[2] + m[15];
 
     inv[0] = 0.0f;
     if (ndc_z) { *ndc_z = 0.0f; }
@@ -143,6 +142,13 @@ static void jr_project(const float m[16], const float v[3], float hw, float hh,
     out[0] = (x / ww + 1.0f) * hw;
     out[1] = (1.0f - y / ww) * hh;
     if (ww > 1.0e-6f) { inv[0] = 1.0f / ww; }
+}
+
+static void jr_project(const float m[16], const float v[3], float hw, float hh,
+                       float out[2], float *inv, float *ndc_z)
+{
+    float ww = m[12] * v[0] + m[13] * v[1] + m[14] * v[2] + m[15];
+    jr_project_w(m, v, hw, hh, ww, out, inv, ndc_z);
 }
 
 /*
@@ -176,7 +182,7 @@ static inline void jr_clip_distances(const float m[16], jr_vtx *v)
     v->clip[1] = w - z;
 }
 
-static inline void jr_position(const m3g_jr *r, const float p[3], jr_vtx *o)
+static inline void jr_position(const m3g_jr *r, const float p[3], jr_vtx *o, int perspective)
 {
     float *pe = o->pe;
     /*
@@ -188,7 +194,17 @@ static inline void jr_position(const m3g_jr *r, const float p[3], jr_vtx *o)
     pe[0] = r->mv[0] * p[0] + r->mv[1] * p[1] + r->mv[2]  * p[2] + r->mv[3];
     pe[1] = r->mv[4] * p[0] + r->mv[5] * p[1] + r->mv[6]  * p[2] + r->mv[7];
     pe[2] = r->mv[8] * p[0] + r->mv[9] * p[1] + r->mv[10] * p[2] + r->mv[11];
-    jr_clip_distances(r->proj, o);
+    /* Perspective W is -eye Z. Keep the zero products to propagate
+     * non-finite input and preserve the original multiply-add grouping. */
+    if (perspective) {
+        float xy0 = 0.0f * pe[0] + 0.0f * pe[1];
+        float z = xy0 + r->proj[10] * pe[2] + r->proj[11];
+        float w = xy0 - pe[2];
+        o->clip[0] = w + z;
+        o->clip[1] = w - z;
+    } else {
+        jr_clip_distances(r->proj, o);
+    }
     /* Only original vertices inside both depth planes can reach jr_emit.
      * Crossing edges use the camera position, texture and colour below.
      * jr_blend projects the intersection itself, never the old endpoints. */
@@ -198,7 +214,10 @@ static inline void jr_position(const m3g_jr *r, const float p[3], jr_vtx *o)
         return;
     }
 #endif
-    jr_project(r->mvp, p, r->hw, r->hh, o->xy, &o->inv, &o->ndc_z);
+    if (perspective)
+        jr_project_w(r->mvp, p, r->hw, r->hh, -pe[2], o->xy, &o->inv, &o->ndc_z);
+    else
+        jr_project(r->mvp, p, r->hw, r->hh, o->xy, &o->inv, &o->ndc_z);
 }
 
 static inline void jr_texcoord(const m3g_jr *r, float su, float tv, float st[2])
@@ -256,7 +275,7 @@ static void jr_vertex(m3g_jr *r, nj_u4 v, jr_vtx *o)
             p[k] = raw * r->pfac + r->pbias[k];
         }
     }
-    jr_position(r, p, o);
+    jr_position(r, p, o, 0);
     {
     int have_normal = 0;
     float nx = 0.0f, ny = 0.0f, nz = 0.0f;
@@ -571,14 +590,30 @@ static void jr_prepare_lighting(m3g_jr *r)
 
 /* Resolve the format once per strip. A software draw cannot call back
  * into Java to mutate the buffers while these vertices are cached. */
-static inline int jr_plain_format(const m3g_jr *r)
+enum { JR_PLAIN = 1, JR_PERSPECTIVE, JR_PERSPECTIVE_IDENTITY_UV };
+static inline int jr_plain_format(const m3g_jr *r, nj_u4 count)
 {
 #if NJ_M3G_FAST_PATHS
-    return r->sw.surf && !r->posed_pos && r->pcomp == 3 && r->ptype != 2 &&
+    int plain = r->sw.surf && !r->posed_pos && r->pcomp == 3 && r->ptype != 2 &&
            r->tpos && r->tcomp == 2 && r->ttype != 2 && r->pcount > 0 &&
            r->tcount >= r->pcount &&
            r->lit == JR_LIGHT_NONE && !r->col && !r->material && r->dif == 0xFFFFFFFFu;
+    if (!plain || count < 24u) return plain;
+    const float *p = r->proj, *m = r->mvp, *v = r->mv;
+    if (!(p[8] == 0.0f && p[9] == 0.0f && p[12] == 0.0f &&
+          p[13] == 0.0f && p[14] == -1.0f && p[15] == 0.0f &&
+          m[12] == -v[8] && m[13] == -v[9] &&
+          m[14] == -v[10] && m[15] == -v[11])) return JR_PLAIN;
+    /* Signed shorts at these scales cannot overflow. Non-finite UVs
+     * must go through the full transform, since zero times Inf is NaN. */
+    const float *t = r->tmat;
+    if (t && t[0] == 1.0f && t[1] == 0.0f && t[3] == 0.0f && !signbit(t[3]) &&
+        t[4] == 0.0f && t[5] == 1.0f && t[7] == 0.0f && !signbit(t[7]) &&
+        fabsf(r->tscale) < 1.0e30f && fabsf(r->tbias[0]) < 1.0e30f &&
+        fabsf(r->tbias[1]) < 1.0e30f) return JR_PERSPECTIVE_IDENTITY_UV;
+    return JR_PERSPECTIVE;
 #else
+    (void)count;
     (void)r;
     return 0;
 #endif
@@ -600,8 +635,13 @@ static int jr_fetch(m3g_jr *r, nj_u4 v, jr_vtx *o, int plain)
         const nj_s2 *q = r->tpos + ((nj_size)r->tfirst + (nj_size)v) * 2u;
         float p[3];
         jr_decode_xyz(r, s, p);
-        jr_position(r, p, o);
-        jr_texcoord(r, (float)q[0], (float)q[1], o->st);
+        jr_position(r, p, o, plain >= JR_PERSPECTIVE);
+        if (plain == JR_PERSPECTIVE_IDENTITY_UV) {
+            o->st[0] = ((float)q[0] * r->tscale + r->tbias[0]) + 0.0f;
+            o->st[1] = ((float)q[1] * r->tscale + r->tbias[1]) + 0.0f;
+        } else {
+            jr_texcoord(r, (float)q[0], (float)q[1], o->st);
+        }
         o->rgb = r->default_colour;
         o->rgb2 = r->default_colour & 0xFF000000u;
         return 1;
@@ -1165,7 +1205,7 @@ static void jr_primitives(m3g_jr *r, jr_cache *cache, const nj_s4 *idx,
     nj_u4 base = (nj_u4)first, n = (nj_u4)count;
     if (n > 0x80000000u - base) n = 0x80000000u - base;
     if (n < 3u) return;
-    int plain = jr_plain_format(r);
+    int plain = jr_plain_format(r, n);
     /* Consecutive triangles of a strip share the middle two
      * vertices. Consume one more triangle while those entries are pinned.
      * Release the old head before fetching the next tail. */

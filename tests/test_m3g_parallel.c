@@ -24,6 +24,52 @@ static void fork_join(void *ud, void (*work)(void *, nj_u4), void *context, nj_u
     CHECK(pthread_join(thread, NULL) == 0);
     ++fork_count;
 }
+/* The same perspective quad takes the generic short-strip path and,
+ * with twenty degenerate leading indices, the long-strip transform.
+ * Check both ordinary coverage and near/far crossings, including depth. */
+static void perspective_case(int format)
+{
+    target t;
+    nj_value a[2];
+    init(&t, format);
+    nj_ref indices = nj_root(t.vm, nj_int_array_new(t.vm, 24));
+    nj_ref lengths = nj_root(t.vm, nj_int_array_new(t.vm, 1));
+    nj_ref padded = nj_root(t.vm, nj_object_new(t.vm, C("TriangleStripArray")));
+    nj_ref plain = nj_root(t.vm, t.ib);
+    CHECK(indices && lengths && padded && plain);
+    ((nj_s4 *)nj_array_data(lengths))[0] = 24;
+    for (int i = 0; i < 4; ++i)
+        ((nj_s4 *)nj_array_data(indices))[20 + i] = i;
+    a[0].r = indices;
+    a[1].r = lengths;
+    CHECK(nj_call_special(t.vm, padded, C("TriangleStripArray"), "<init>",
+                          "([I[I)V", a, NULL) == NJ_OK);
+    viewport(&t, 13, 27, 107, 91);
+    size_t bytes = (size_t)t.surface.stride * H;
+    void *pixels = malloc(bytes), *keys = malloc(W * H * sizeof(nj_s4));
+    CHECK(pixels && keys);
+    for (int clipped = 0; clipped <= 1; ++clipped) {
+        nj_s2 *p = (nj_s2 *)nj_array_data(t.positions);
+        p[2] = clipped ? -1 : -5;
+        p[11] = clipped ? -23 : -7;
+        t.ib = plain;
+        clear(&t);
+        nj_u8 before = t.vm->tris;
+        render(&t);
+        CHECK(t.vm->tris > before);
+        memcpy(pixels, t.surface.pixels, bytes);
+        memcpy(keys, depth(&t), W * H * sizeof(nj_s4));
+        t.ib = padded;
+        clear(&t);
+        render(&t);
+        CHECK(memcmp(pixels, t.surface.pixels, bytes) == 0);
+        CHECK(memcmp(keys, depth(&t), W * H * sizeof(nj_s4)) == 0);
+        guards(&t);
+    }
+    free(keys);
+    free(pixels);
+    destroy(&t);
+}
 /* Repeat overlapping, sloped, translucent strips across a full batch
  * and a short tail. Each half must observe the original primitive order. */
 static void batch_case(int format)
@@ -278,6 +324,9 @@ static void run_cases(FILE *file)
     small_rows_case();
     row_depth_case();
     clamped_no_depth();
+    perspective_case(NJ_PIXFMT_RGB565);
+    perspective_case(NJ_PIXFMT_RGB888);
+    perspective_case(NJ_PIXFMT_ARGB8888);
     batch_case(NJ_PIXFMT_RGB565);
     batch_case(NJ_PIXFMT_RGB888);
     batch_case(NJ_PIXFMT_ARGB8888);
