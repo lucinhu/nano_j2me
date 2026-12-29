@@ -191,12 +191,16 @@ static int fc_name_hidden(const char *name)
 /* Name part of a resolved path (the root itself has no name component). */
 static int fc_path_hidden(const char *path)
 {
-    const char *slash;
+    const char *leaf = path;
     if (!path || !*path) {
         return 0;
     }
-    slash = strrchr(path, '/');
-    return fc_name_hidden(slash ? slash + 1 : path);
+    /* The freestanding port has no strrchr. Keep a trailing slash
+     * equivalent to an empty final component. */
+    while (*path) {
+        if (*path++ == '/') leaf = path;
+    }
+    return fc_name_hidden(leaf);
 }
 
 /*
@@ -1412,7 +1416,7 @@ static nj_status fc_list_impl(nj_vm *vm, nj_value *args, nj_value *ret,
             return nj_throw_oom(vm);
         }
         (void)nj_string_to_utf8(filter, patbuf, (int)cap);
-        if (strpbrk(patbuf, "/\\:") != NULL) {
+        if (strchr(patbuf, '/') || strchr(patbuf, '\\') || strchr(patbuf, ':')) {
             nj_host_free(vm, patbuf);
             return nj_throw(vm, "java/lang/IllegalArgumentException",
                             "filter contains a path specification");
