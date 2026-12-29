@@ -1801,6 +1801,245 @@ static nj_u4 mid_first_voice(nj_u4 bits)
 #endif
 }
 
+/* Mix only to the next event or vibrato boundary. Each voice advances in
+ * order within the block, and every sample still sums voices in slot order.
+ * Keep the delay lines separate: their feedback is sample sequential. */
+enum { MID_BLOCK = 32 };
+typedef struct {
+    nj_s4 left, right, reverb, chorus;
+} mid_mix;
+
+static int mid_mix_voice(mid_voice *v, mid_mix *mix, nj_u4 first, nj_u4 count)
+{
+    nj_u4 j = v->start > first ? v->start - first : 0u;
+    nj_u4 limit = count;
+    if (v->end) {
+        if (first >= v->end) return 0;
+        if (v->end - first < count) limit = v->end - first;
+    }
+
+    /* Controls are constant up to the next block boundary. Keep the
+     * oscillator and filter state local across samples, including on
+     * targets that build without strict aliasing. */
+    nj_u4 phase = v->phase, noise = v->noise;
+    nj_s4 lp = v->lp;
+    const nj_u4 gl = v->gl, gr = v->gr;
+    const nj_u4 filt_recip = v->filt_recip, wave = v->wave;
+    const nj_u4 rev = v->rev, chor = v->chor;
+
+    for (; j < limit; ++j) {
+        nj_u4 i = first + j;
+        nj_s4 amp = v->amp;
+        nj_u4 age;
+        if (v->pitch_left != 0u) {
+            v->pitch_mul -= v->pitch_dec;
+            v->pitch_left--;
+            if (v->pitch_left == 0u) {
+                v->pitch_mul = 65536u;   /* it reached its note */
+            }
+            mid_set_step(v);
+        }
+        if (v->decay_left != 0u && v->amp > v->sustain) {
+            /* A struck note loses amplitude as its decay runs out,
+             * whether or not the file ever sends a note off, but only
+             * down to the level its family sustains at. */
+            v->decay_left--;
+            v->amp = mid_decay_amplitude(v);
+            if (v->amp <= v->sustain) {
+                v->amp = v->sustain;
+                if (v->sustain <= 0) {
+                    v->active = 0;
+                    break;
+                }
+            }
+            amp = v->amp;
+        }
+        age = i - v->start;
+        /*
+         * The envelope each family asked for: an attack that is 2 ms on a
+         * piano and 120 ms on a pad, and a release that is 15 ms on a
+         * hi-hat and 300 ms on a pad.  The old fixed 4 ms/8 ms pair is
+         * what made every instrument sound like the same buzzer.
+         */
+        if (age < v->attack) {
+            amp = amp * (nj_s4)age / (nj_s4)v->attack;
+        } else if (v->end != 0u) {
+            nj_u4 left = v->end - i;
+            if (left < v->release) {
+                amp = amp * (nj_s4)left / (nj_s4)v->release;
+            }
+        }
+        phase += v->step;
+        /*
+         * Every waveform here is a shape of the same phase accumulator.
+         * A square's harmonics fall off as 1/k, which is what makes it
+         * buzz; a triangle's fall off as 1/k^2 and a saw's are brighter
+         * than a square's but thinner, and noise has no pitch at all,
+         * which is exactly what a hi-hat wants.
+         *
+         * The one-pole low pass costs one add and one shift, and it is
+         * what keeps the harmonics above Nyquist from folding back into
+         * the audible band as a metallic ring.
+         */
+        {
+            nj_s4 raw;
+            if (wave == MID_W_TRIANGLE) {
+                nj_s4 t = (nj_s4)(phase >> 16);
+                raw = (t < 32768) ? (t * 2 - 32768) : (98303 - t * 2);
+                raw = raw * 3 / 4;
+            } else if (wave == MID_W_SAW) {
+                raw = ((nj_s4)(phase >> 16) - 32768) * 3 / 4;
+            } else if (wave == MID_W_NOISE
+                       || wave == MID_W_DRUM) {
+                nj_s4 hiss;
+                noise = (noise >> 1)
+                    ^ ((0u - (noise & 1u)) & 0x80200003u);
+                hiss = ((nj_s4)(noise & 0xFFFFu) - 32768) / 2;
+                if (wave == MID_W_DRUM) {
+                    /*
+                     * A drum head is a tone under a noise skin: the
+                     * snare's 180 Hz body below the wires is what makes
+                     * it a snare instead of a hiss.
+                     */
+                    nj_s4 body = (phase < 0x80000000u) ? 32767 : -32767;
+                    raw = (body * (nj_s4)v->tone
+                           + hiss * (nj_s4)(127u - (nj_u4)v->tone)) / 127;
+                } else {
+                    raw = hiss;
+                }
+            } else {
+                raw = (phase < 0x80000000u) ? amp : -amp;
+            }
+            if (wave != MID_W_SQUARE) {
+                raw = raw * amp / 32768;    /* scale to this note's level */
+            }
+            lp += ((raw - lp) * (nj_s4)filt_recip) >> 16;
+            /*
+             * A mono file has both gains at full, so this is the same sum
+             * it always was; a file that pans puts each voice where it
+             * asked to be.  The gains are Q15, so the shift replaces the
+             * division by 127 the mixer used to do four times a sample.
+             */
+            mix[j].left += (lp * (nj_s4)gl) >> 15;
+            mix[j].right += (lp * (nj_s4)gr) >> 15;
+            if (rev != 0u) {
+                mix[j].reverb += (lp * (nj_s4)rev) >> 15;
+            }
+            if (chor != 0u) {
+                mix[j].chorus += (lp * (nj_s4)chor) >> 15;
+            }
+        }
+    }
+    v->phase = phase;
+    v->lp = lp;
+    v->noise = noise;
+    return v->active && limit == count;
+}
+
+static void mid_mix_output(nj_midi_stream *s, const mid_mix *sample, nj_u1 *out)
+{
+    nj_s4 mixL = sample->left, mixR = sample->right;
+    nj_s4 bus = sample->reverb, cbus = sample->chorus;
+    nj_s4 scaledL, scaledR;
+    /*
+     * The chorus: a short delay whose length drifts, so the delayed copy
+     * beats against the note that made it.  A channel with no CC93 never
+     * reaches it.
+     */
+    if (s->chor != NULL) {
+        nj_u4 depth = NJ_MIDI_CHORUS_LEN / 2u;
+        nj_s4 tri;
+        nj_u4 d;
+        nj_u4 rp;
+        nj_s4 wet;
+
+        s->chor[s->chor_pos] = cbus / 2;
+        s->chor_phase = (s->chor_phase + 1u) & 0xFFFFu;
+        tri = (s->chor_phase < 32768u) ? (nj_s4)s->chor_phase
+                                       : (nj_s4)(65535u - s->chor_phase);
+        d = depth + (nj_u4)(tri * (nj_s4)depth / 32768);
+        if (d >= NJ_MIDI_CHORUS_LEN) {
+            d = NJ_MIDI_CHORUS_LEN - 1u;
+        }
+        rp = (s->chor_pos + NJ_MIDI_CHORUS_LEN - d) % NJ_MIDI_CHORUS_LEN;
+        wet = s->chor[rp] / 3;      /* about a sixth of the dry level */
+        mixL += wet;
+        mixR += wet;
+        s->chor_pos = (s->chor_pos + 1u) % NJ_MIDI_CHORUS_LEN;
+    }
+
+    /*
+     * Two feedback combs on the send bus.  A channel with no send never
+     * reaches them, so the default is the dry signal this always was.
+     */
+    if (s->rev != NULL) {
+        nj_s4 ya = s->rev[s->rev_pa];
+        nj_s4 yb = s->rev[NJ_MIDI_REV_A + s->rev_pb];
+
+        s->rev[s->rev_pa] = bus + (nj_s4)(((nj_s8)ya * NJ_MIDI_REV_FB_A) >> 15);
+        s->rev[NJ_MIDI_REV_A + s->rev_pb] = bus + (nj_s4)(((nj_s8)yb * NJ_MIDI_REV_FB_B) >> 15);
+        if (++s->rev_pa >= NJ_MIDI_REV_A) {
+            s->rev_pa = 0u;
+        }
+        if (++s->rev_pb >= NJ_MIDI_REV_B) {
+            s->rev_pb = 0u;
+        }
+        {
+            nj_s4 wet = (ya + yb) * 3 / 8;
+            mixL += wet;        /* the room is in the middle */
+            mixR += wet;
+        }
+    }
+
+    /*
+     * Twelve s->voices can sum past full scale, and a hard clamp on the sum
+     * buzzes.  Above three quarters of the range the mix is compressed
+     * four to one and only then clamped, which keeps a loud passage loud
+     * without the crackle of clipping it.
+     */
+#if NJ_MIDI_GM
+    if (s->gm) {
+        scaledL = nj_gm_limit(&s->gm->synth, mixL);
+        scaledR = nj_gm_limit(&s->gm->synth, mixR);
+        goto write_pcm;
+    }
+#endif
+    scaledL = mixL;
+    scaledR = mixR;
+    if (scaledL > 20000) {
+        scaledL = 20000 + (scaledL - 20000) / 16;
+    } else if (scaledL < -20000) {
+        scaledL = -20000 + (scaledL + 20000) / 16;
+    }
+    if (scaledL > 32767) {
+        scaledL = 32767;
+    } else if (scaledL < -32768) {
+        scaledL = -32768;
+    }
+    if (scaledR > 20000) {
+        scaledR = 20000 + (scaledR - 20000) / 16;
+    } else if (scaledR < -20000) {
+        scaledR = -20000 + (scaledR + 20000) / 16;
+    }
+    if (scaledR > 32767) {
+        scaledR = 32767;
+    } else if (scaledR < -32768) {
+        scaledR = -32768;
+    }
+#if NJ_MIDI_GM
+write_pcm:
+#endif
+    if (s->chans == 2u) {
+        out[0] = (nj_u1)(scaledL & 0xFF);
+        out[1u] = (nj_u1)((scaledL >> 8) & 0xFF);
+        out[2u] = (nj_u1)(scaledR & 0xFF);
+        out[3u] = (nj_u1)((scaledR >> 8) & 0xFF);
+    } else {
+        out[0] = (nj_u1)(scaledL & 0xFF);
+        out[1u] = (nj_u1)((scaledL >> 8) & 0xFF);
+    }
+}
+
 /*
  * Render up to `want` frames into `out` (interleaved when the song pans) and
  * return how many were written.  Zero means the song is over.
@@ -1816,7 +2055,8 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
         return 0u;
     }
     i = s->i;
-    for (n = 0u; n < want && i < s->frames; n++, i++) {
+    n = 0u;
+    while (n < want && i < s->frames) {
         if ((i & 63u) == 0u) {
             for (v = 0u; v < NJ_MIDI_VOICES; v++) {
                 if (s->voices[v].active && s->voices[v].mod != 0u) {
@@ -1826,12 +2066,8 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
             }
         }
         nj_u4 previous_ctl = s->cev, previous_note = s->ev;
-        nj_s4 mixL = 0;
-        nj_s4 mixR = 0;
-        nj_s4 bus = 0;
-        nj_s4 cbus = 0;
-        nj_s4 scaledL;
-        nj_s4 scaledR;
+        nj_u4 count = MID_BLOCK;
+        mid_mix mix[MID_BLOCK];
 
         /*
          * Anything a MIDlet sent since the last pull has to be in tick order
@@ -1846,11 +2082,15 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
         if (s->gm) {
             mid_gm *g = s->gm;
             if (g->next == g->count) mid_gm_block(s, i);
-            mixL = g->left[g->next];
-            mixR = g->sends[g->next].right;
-            bus = g->sends[g->next].reverb;
-            cbus = g->sends[g->next++].chorus;
-            goto effects;
+            mix[0].left = g->left[g->next];
+            mix[0].right = g->sends[g->next].right;
+            mix[0].reverb = g->sends[g->next].reverb;
+            mix[0].chorus = g->sends[g->next++].chorus;
+            mid_mix_output(s, mix, out);
+            out += 2u * s->chans;
+            ++i;
+            ++n;
+            continue;
         }
 #endif
         /*
@@ -2138,221 +2378,29 @@ nj_u4 nj_midi_stream_pull(nj_midi_stream *s, nj_u1 *out, nj_u4 want)
                 }
             }
         }
+
+        /* Both event loops above consumed everything due at i. Their
+         * cached sample positions now delimit a strictly positive span. */
+        if (count > 64u - (i & 63u)) count = 64u - (i & 63u);
+        if (count > want - n) count = want - n;
+        if (count > s->frames - i) count = s->frames - i;
+        if (s->cev < s->song.nctls && count > s->ctl_sample - i)
+            count = s->ctl_sample - i;
+        if (s->ev < s->song.nnotes && count > s->note_sample - i)
+            count = s->note_sample - i;
+        for (nj_u4 j = 0; j < count; ++j) mix[j] = (mid_mix){0};
         for (nj_u4 bits = playing; bits != 0u; bits &= bits - 1u) {
-            nj_s4 amp;
-            nj_u4 age;
-
             v = mid_first_voice(bits);
-            amp = s->voices[v].amp;
-            if (i < s->voices[v].start) {
-                continue;
-            }
-            if (s->voices[v].end != 0u && i >= s->voices[v].end) {
+            if (!mid_mix_voice(&s->voices[v], mix, i, count))
                 playing &= ~((nj_u4)1u << v);
-                continue;
-            }
-            if (s->voices[v].pitch_left != 0u) {
-                s->voices[v].pitch_mul -= s->voices[v].pitch_dec;
-                s->voices[v].pitch_left--;
-                if (s->voices[v].pitch_left == 0u) {
-                    s->voices[v].pitch_mul = 65536u;   /* it reached its note */
-                }
-                mid_set_step(&s->voices[v]);
-            }
-            if (s->voices[v].decay_left != 0u && s->voices[v].amp > s->voices[v].sustain) {
-                /* A struck note loses amplitude as its decay runs out,
-                 * whether or not the file ever sends a note off, but only
-                 * down to the level its family sustains at. */
-                s->voices[v].decay_left--;
-                s->voices[v].amp = mid_decay_amplitude(&s->voices[v]);
-                if (s->voices[v].amp <= s->voices[v].sustain) {
-                    s->voices[v].amp = s->voices[v].sustain;
-                    if (s->voices[v].sustain <= 0) {
-                        s->voices[v].active = 0;
-                        playing &= ~((nj_u4)1u << v);
-                        continue;
-                    }
-                }
-                amp = s->voices[v].amp;
-            }
-            age = i - s->voices[v].start;
-            /*
-             * The envelope each family asked for: an attack that is 2 ms on a
-             * piano and 120 ms on a pad, and a release that is 15 ms on a
-             * hi-hat and 300 ms on a pad.  The old fixed 4 ms/8 ms pair is
-             * what made every instrument sound like the same buzzer.
-             */
-            if (age < s->voices[v].attack) {
-                amp = amp * (nj_s4)age / (nj_s4)s->voices[v].attack;
-            } else if (s->voices[v].end != 0u) {
-                nj_u4 left = s->voices[v].end - i;
-                if (left < s->voices[v].release) {
-                    amp = amp * (nj_s4)left / (nj_s4)s->voices[v].release;
-                }
-            }
-            s->voices[v].phase += s->voices[v].step;
-            /*
-             * Every waveform here is a shape of the same phase accumulator.
-             * A square's harmonics fall off as 1/k, which is what makes it
-             * buzz; a triangle's fall off as 1/k^2 and a saw's are brighter
-             * than a square's but thinner, and noise has no pitch at all,
-             * which is exactly what a hi-hat wants.
-             *
-             * The one-pole low pass costs one add and one shift, and it is
-             * what keeps the harmonics above Nyquist from folding back into
-             * the audible band as a metallic ring.
-             */
-            {
-                nj_s4 raw;
-                if (s->voices[v].wave == MID_W_TRIANGLE) {
-                    nj_s4 t = (nj_s4)(s->voices[v].phase >> 16);
-                    raw = (t < 32768) ? (t * 2 - 32768) : (98303 - t * 2);
-                    raw = raw * 3 / 4;
-                } else if (s->voices[v].wave == MID_W_SAW) {
-                    raw = ((nj_s4)(s->voices[v].phase >> 16) - 32768) * 3 / 4;
-                } else if (s->voices[v].wave == MID_W_NOISE
-                           || s->voices[v].wave == MID_W_DRUM) {
-                    nj_s4 hiss;
-                    s->voices[v].noise = (s->voices[v].noise >> 1)
-                        ^ ((0u - (s->voices[v].noise & 1u)) & 0x80200003u);
-                    hiss = ((nj_s4)(s->voices[v].noise & 0xFFFFu) - 32768) / 2;
-                    if (s->voices[v].wave == MID_W_DRUM) {
-                        /*
-                         * A drum head is a tone under a noise skin: the
-                         * snare's 180 Hz body below the wires is what makes
-                         * it a snare instead of a hiss.
-                         */
-                        nj_s4 body = (s->voices[v].phase < 0x80000000u) ? 32767 : -32767;
-                        raw = (body * (nj_s4)s->voices[v].tone
-                               + hiss * (nj_s4)(127u - (nj_u4)s->voices[v].tone)) / 127;
-                    } else {
-                        raw = hiss;
-                    }
-                } else {
-                    raw = (s->voices[v].phase < 0x80000000u) ? amp : -amp;
-                }
-                if (s->voices[v].wave != MID_W_SQUARE) {
-                    raw = raw * amp / 32768;    /* scale to this note's level */
-                }
-                s->voices[v].lp += ((raw - s->voices[v].lp)
-                                    * (nj_s4)s->voices[v].filt_recip) >> 16;
-                /*
-                 * A mono file has both gains at full, so this is the same sum
-                 * it always was; a file that pans puts each voice where it
-                 * asked to be.  The gains are Q15, so the shift replaces the
-                 * division by 127 the mixer used to do four times a sample.
-                 */
-                mixL += (s->voices[v].lp * (nj_s4)s->voices[v].gl) >> 15;
-                mixR += (s->voices[v].lp * (nj_s4)s->voices[v].gr) >> 15;
-                if (s->voices[v].rev != 0u) {
-                    bus += (s->voices[v].lp * (nj_s4)s->voices[v].rev) >> 15;
-                }
-                if (s->voices[v].chor != 0u) {
-                    cbus += (s->voices[v].lp * (nj_s4)s->voices[v].chor) >> 15;
-                }
-            }
         }
-
-#if NJ_MIDI_GM
-effects:
-#endif
-        /*
-         * The chorus: a short delay whose length drifts, so the delayed copy
-         * beats against the note that made it.  A channel with no CC93 never
-         * reaches it.
-         */
-        if (s->chor != NULL) {
-            nj_u4 depth = NJ_MIDI_CHORUS_LEN / 2u;
-            nj_s4 tri;
-            nj_u4 d;
-            nj_u4 rp;
-            nj_s4 wet;
-
-            s->chor[s->chor_pos] = cbus / 2;
-            s->chor_phase = (s->chor_phase + 1u) & 0xFFFFu;
-            tri = (s->chor_phase < 32768u) ? (nj_s4)s->chor_phase
-                                           : (nj_s4)(65535u - s->chor_phase);
-            d = depth + (nj_u4)(tri * (nj_s4)depth / 32768);
-            if (d >= NJ_MIDI_CHORUS_LEN) {
-                d = NJ_MIDI_CHORUS_LEN - 1u;
-            }
-            rp = (s->chor_pos + NJ_MIDI_CHORUS_LEN - d) % NJ_MIDI_CHORUS_LEN;
-            wet = s->chor[rp] / 3;      /* about a sixth of the dry level */
-            mixL += wet;
-            mixR += wet;
-            s->chor_pos = (s->chor_pos + 1u) % NJ_MIDI_CHORUS_LEN;
+        for (nj_u4 j = 0; j < count; ++j) {
+            mid_mix_output(s, &mix[j], out);
+            out += 2u * s->chans;
         }
-
-        /*
-         * Two feedback combs on the send bus.  A channel with no send never
-         * reaches them, so the default is the dry signal this always was.
-         */
-        if (s->rev != NULL) {
-            nj_s4 ya = s->rev[s->rev_pa];
-            nj_s4 yb = s->rev[NJ_MIDI_REV_A + s->rev_pb];
-
-            s->rev[s->rev_pa] = bus + (nj_s4)(((nj_s8)ya * NJ_MIDI_REV_FB_A) >> 15);
-            s->rev[NJ_MIDI_REV_A + s->rev_pb] = bus + (nj_s4)(((nj_s8)yb * NJ_MIDI_REV_FB_B) >> 15);
-            if (++s->rev_pa >= NJ_MIDI_REV_A) {
-                s->rev_pa = 0u;
-            }
-            if (++s->rev_pb >= NJ_MIDI_REV_B) {
-                s->rev_pb = 0u;
-            }
-            {
-                nj_s4 wet = (ya + yb) * 3 / 8;
-                mixL += wet;        /* the room is in the middle */
-                mixR += wet;
-            }
-        }
-
-        /*
-         * Twelve s->voices can sum past full scale, and a hard clamp on the sum
-         * buzzes.  Above three quarters of the range the mix is compressed
-         * four to one and only then clamped, which keeps a loud passage loud
-         * without the crackle of clipping it.
-         */
-#if NJ_MIDI_GM
-        if (s->gm) {
-            scaledL = nj_gm_limit(&s->gm->synth, mixL);
-            scaledR = nj_gm_limit(&s->gm->synth, mixR);
-            goto write_pcm;
-        }
-#endif
-        scaledL = mixL;
-        scaledR = mixR;
-        if (scaledL > 20000) {
-            scaledL = 20000 + (scaledL - 20000) / 16;
-        } else if (scaledL < -20000) {
-            scaledL = -20000 + (scaledL + 20000) / 16;
-        }
-        if (scaledL > 32767) {
-            scaledL = 32767;
-        } else if (scaledL < -32768) {
-            scaledL = -32768;
-        }
-        if (scaledR > 20000) {
-            scaledR = 20000 + (scaledR - 20000) / 16;
-        } else if (scaledR < -20000) {
-            scaledR = -20000 + (scaledR + 20000) / 16;
-        }
-        if (scaledR > 32767) {
-            scaledR = 32767;
-        } else if (scaledR < -32768) {
-            scaledR = -32768;
-        }
-#if NJ_MIDI_GM
-write_pcm:
-#endif
-        if (s->chans == 2u) {
-            out[n * 4u] = (nj_u1)(scaledL & 0xFF);
-            out[n * 4u + 1u] = (nj_u1)((scaledL >> 8) & 0xFF);
-            out[n * 4u + 2u] = (nj_u1)(scaledR & 0xFF);
-            out[n * 4u + 3u] = (nj_u1)((scaledR >> 8) & 0xFF);
-        } else {
-            out[n * 2u] = (nj_u1)(scaledL & 0xFF);
-            out[n * 2u + 1u] = (nj_u1)((scaledL >> 8) & 0xFF);
-        }    }
+        n += count;
+        i += count;
+    }
     s->i = i;
     return n;
 }

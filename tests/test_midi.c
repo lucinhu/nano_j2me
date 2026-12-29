@@ -1377,6 +1377,30 @@ int main(void)
                (unsigned long long)twelve, (unsigned long long)twentyfour);
     }
 
+    /* A single-frame pull cannot run past an event. Use it as a reference
+     * for larger blocks that cross pan, modulation, pedal and effect changes,
+     * then drain both delay lines through the release tail. */
+    {
+        static const nj_u1 controls[] = {
+            0,0xb0,91,90, 0,0xb0,93,72, 0,0x90,60,85,
+            1,0xb0,10,125, 1,0xb0,1,80, 3,0xb0,64,127,
+            2,0x80,60,0, 1,0xe0,0,70, 3,0xb0,64,0, 0,0xff,47,0
+        };
+        nj_u1 file[128], part[4];
+        nj_u4 n = build_track(file, controls, sizeof(controls)), frames = 0, chans = 0;
+        nj_u1 *whole = nj_midi_render_ex(file, n, &frames, &chans, &MEM);
+        struct nj_midi_stream *s = nj_midi_stream_open(file, n, &MEM);
+        int same = whole && s && frames && chans == 2u && nj_midi_stream_channels(s) == chans;
+        for (nj_u4 i = 0; same && i < frames; ++i) {
+            same = nj_midi_stream_pull(s, part, 1u) == 1u &&
+                   memcmp(whole + (nj_size)i * sizeof(part), part, sizeof(part)) == 0;
+        }
+        check(same && !nj_midi_stream_pull(s, part, 1u),
+              "one-frame pulls match the complete stereo effects and release tail");
+        if (s) nj_midi_stream_close(s);
+        if (whole) t_free(NULL, whole);
+    }
+
     /*
      * The stream is the whole-file renderer made resumable: whatever the chunk
      * size, it has to write the same bytes - and a song past the sixty second
