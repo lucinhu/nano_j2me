@@ -671,21 +671,6 @@ static void emit_row(const png_info *info, const nj_u1 *row, nj_u4 count,
             b = sample_to_8(bv, depth);
             break;
         }
-        case 3: {                                  /* palette */
-            nj_u4 idx = get_sample(row, i, depth);
-            if (info->plte == NULL || idx >= info->palette_entries) {
-                r = g = b = 0u;                    /* matches libpng */
-                a = 255u;
-            } else {
-                r = info->plte[idx * 3u];
-                g = info->plte[idx * 3u + 1u];
-                b = info->plte[idx * 3u + 2u];
-            }
-            if (info->trns != NULL && idx < info->trns_len) {
-                a = info->trns[idx];
-            }
-            break;
-        }
         case 4: {                                  /* grey + alpha */
             nj_u4 v = get_sample(row, i * 2u, depth);
             nj_u4 av = get_sample(row, i * 2u + 1u, depth);
@@ -715,7 +700,8 @@ static void emit_row(const png_info *info, const nj_u1 *row, nj_u4 count,
  * in place and scatter it into the output image.
  */
 static const char *png_reconstruct(const png_info *info, nj_u1 *raw,
-                                   nj_u4 raw_len, nj_image *img)
+                                   nj_u4 raw_len, nj_image *img,
+                                   const nj_u4 *palette)
 {
     nj_u1 *p = raw;
     const nj_u1 *end = raw + raw_len;
@@ -791,7 +777,17 @@ static const char *png_reconstruct(const png_info *info, nj_u1 *raw,
 
             dst = img->pixels + (nj_size)(y0 + y * dy) * (nj_size)info->width +
                   (nj_size)x0;
-            emit_row(info, row, pw, dst, dx, &has_alpha);
+            if (!palette) {
+                emit_row(info, row, pw, dst, dx, &has_alpha);
+            } else if (info->bit_depth == 8 && dx == 1) {
+                nj_u4 x;
+                for (x = 0; x < pw; ++x) dst[x] = palette[row[x]];
+            } else {
+                nj_u4 x;
+                for (x = 0; x < pw; ++x) {
+                    dst[x * dx] = palette[get_sample(row, x, info->bit_depth)];
+                }
+            }
 
             p += 1u + row_bytes;
         }
@@ -804,6 +800,30 @@ static const char *png_reconstruct(const png_info *info, nj_u1 *raw,
         img->has_alpha = 1;
     }
     return NULL;
+}
+
+/* Expand a palette once per decode. Keep the table out of the inflate
+ * call chain, where the DEFLATE code tables already use the stack. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static const char *png_indexed(const png_info *info, nj_u1 *raw,
+                               nj_u4 raw_len, nj_image *img)
+{
+    nj_u4 palette[256];
+    nj_u4 i, entries = 1u << info->bit_depth;
+    for (i = 0; i < entries && i < info->palette_entries; ++i) {
+        const nj_u1 *p = info->plte + 3u * i;
+        nj_u4 a = i < info->trns_len ? info->trns[i] : 255u;
+        palette[i] = (a << 24) | ((nj_u4)p[0] << 16) | ((nj_u4)p[1] << 8) | p[2];
+    }
+    /* A later, shorter PLTE can replace the palette after tRNS was
+     * validated. Preserve the original decoder's black RGB and any
+     * corresponding alpha. png_reconstruct marks all tRNS images. */
+    for (; i < entries && i < info->trns_len; ++i)
+        palette[i] = (nj_u4)info->trns[i] << 24;
+    for (; i < entries; ++i) palette[i] = 0xff000000u;
+    return png_reconstruct(info, raw, raw_len, img, palette);
 }
 
 #endif /* NJ_ENABLE_PNG */
@@ -996,7 +1016,9 @@ nj_image *nj_png_decode(const void *data, nj_u4 size,
         return NULL;
     }
 
-    e = png_reconstruct(&info, raw, raw_len, img);
+    e = info.colour_type == 3
+        ? png_indexed(&info, raw, raw_len, img)
+        : png_reconstruct(&info, raw, raw_len, img, NULL);
     if (!shared_pixels) {
         png_mem_free(&mem, raw);
     }

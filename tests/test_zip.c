@@ -486,6 +486,28 @@ static void test_fixed_boundaries(void)
     }
 }
 
+/* A dynamic block with one literal of every width from one to fifteen
+ * bits, followed by the other fifteen-bit code (end of block). This
+ * exercises both sides of the eight-bit lookup and a truncated tail. */
+static void test_dynamic_boundaries(void)
+{
+    static const nj_u1 input[] = {
+        0x05, 0xe0, 0x01, 0x82, 0x24, 0x49, 0x92, 0x24, 0x49, 0xbe,
+        0x0d, 0x90, 0x58, 0xd4, 0x3c, 0xb2, 0x7a, 0xf6, 0xfe, 0xff,
+        0x9b, 0x03, 0xed, 0xde, 0xf7, 0xfb, 0xfb, 0xf7, 0xdf, 0xff,
+        0xfe, 0xef, 0xff, 0xfd, 0x7f, 0xff, 0xbf, 0xff, 0x3f
+    };
+    nj_u1 out[15];
+    nj_u4 n = sizeof(out);
+    unsigned i;
+    CHECK(nj_inflate_raw(input, sizeof(input), out, &n) == NJ_OK);
+    CHECK(n == sizeof(out) && memcmp(out, "ABCDEFGHIJKLMNO", n) == 0);
+    for (i = 1; i < sizeof(input); ++i) {
+        n = sizeof(out);
+        CHECK(nj_inflate_raw(input, i, out, &n) == NJ_ERR_FORMAT);
+    }
+}
+
 static void test_inflate(void)
 {
     nj_u4 len = 0;
@@ -1333,6 +1355,7 @@ int main(int argc, char **argv)
     section("inflate (raw / zlib / fixed / stored / adversarial)");
     test_inflate();
     test_fixed_boundaries();
+    test_dynamic_boundaries();
     section("inflate zlib envelope (headers, adler32)");
     test_zlib_envelope();
     section("zip listing and extraction");

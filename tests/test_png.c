@@ -190,6 +190,31 @@ int main(void)
     }
     check(err == NULL, "a valid file reports no error");
 
+    /* A short tRNS table leaves the remaining entries opaque. The
+     * decoder also tolerates a replacement PLTE, even if it is shorter. */
+    {
+        static const nj_u1 alpha[] = { 255u, 0u, 127u };
+        static const nj_u1 replacement[] = { 16u, 32u, 48u };
+        int replace;
+        for (replace = 0; replace <= 1; ++replace) {
+            nj_u4 pos = off.idat_length;
+            memcpy(patched, buf, pos);
+            put_chunk(patched, &pos, "tRNS", alpha, sizeof(alpha));
+            if (replace)
+                put_chunk(patched, &pos, "PLTE", replacement, sizeof(replacement));
+            memcpy(patched + pos, buf + off.idat_length, off.len - off.idat_length);
+            img = nj_png_decode(patched, pos + off.len - off.idat_length,
+                                NULL, NULL, NULL, &err);
+            check(img && img->has_alpha &&
+                  pixel(img, 0, 0) == 0xff102030u &&
+                  pixel(img, 1, 0) == (replace ? 0u : 0x00405060u) &&
+                  pixel(img, 2, 0) == (replace ? 0x7f000000u : 0x7f708090u) &&
+                  pixel(img, 3, 0) == (replace ? 0xff000000u : 0xffa0b0c0u),
+                  "indexed alpha survives short and replacement palettes");
+            if (img) nj_image_free(img, NULL, NULL);
+        }
+    }
+
     /* 2. the regression: patch the palette, leave the PLTE CRC stale */
     memcpy(patched, buf, off.len);
     patched[off.plte_payload + 3] = 0x11u;   /* entry 1 -> 11 22 33 */

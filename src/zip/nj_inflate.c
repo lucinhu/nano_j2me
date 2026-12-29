@@ -247,6 +247,7 @@ static const nj_u1 s_reverse8[256] = {
 typedef struct {
     nj_u2 count[NJ_HUFF_MAXBITS + 1];
     nj_u2 sym[NJ_LITLEN_MAX];
+    nj_u2 long_first, long_index; /* start of the nine-bit codes */
     nj_u2 fast[NJ_FAST_SIZE];   /* (length << 9) | symbol; 0 = slow path */
 } nj_huff;
 
@@ -270,6 +271,7 @@ static int huff_build(nj_huff *h, const nj_u1 *lens, int n)
     int index;
     nj_u2 offs[NJ_HUFF_MAXBITS + 2];
 
+    h->long_first = h->long_index = 0;
     memset(h->fast, 0, sizeof h->fast);
     for (len = 0; len <= NJ_HUFF_MAXBITS; len++) {
         h->count[len] = 0;
@@ -320,6 +322,8 @@ static int huff_build(nj_huff *h, const nj_u1 *lens, int n)
         }
         code <<= 1;
     }
+    h->long_first = (nj_u2)code;
+    h->long_index = (nj_u2)index;
     return left;
 }
 
@@ -337,45 +341,46 @@ static int huff_incomplete_ok(const nj_huff *h, int n)
 static int huff_decode(nj_bits *b, const nj_huff *h)
 {
     int len;
-    int code = 0;
-    int first = 0;
-    int index = 0;
+    unsigned offset;
+    int index;
+    nj_u2 e;
 
-    if (b->err) {
-        return -1;
+    if (b->err) return -1;
+    if (b->cnt < NJ_FAST_BITS && b->pos < b->len) {
+        b->buf |= (nj_u4)b->src[b->pos++] << b->cnt;
+        b->cnt += 8;
     }
-    if (b->cnt < NJ_FAST_BITS) {
-        /* Fill only from bytes that actually exist; near the end of the
-         * stream a shorter code may still be complete, so leave `err` for
-         * the bit-by-bit fallback to set. */
-        while (b->cnt < NJ_FAST_BITS && b->pos < b->len) {
-            b->buf |= (nj_u4)b->src[b->pos++] << b->cnt;
-            b->cnt += 8;
-        }
-    }
-    if (b->cnt >= NJ_FAST_BITS) {
-        nj_u2 e = h->fast[b->buf & (NJ_FAST_SIZE - 1u)];
-        if (e != 0u) {
-            int n = (int)(e >> 9);
-            b->buf >>= n;
-            b->cnt -= n;
-            return (int)(e & 0x1FFu);
-        }
+    e = h->fast[b->buf & (NJ_FAST_SIZE - 1u)];
+    if (e != 0u) {
+        int n = (int)(e >> 9);
+        /* Unused high bits in the buffer are zero. The final symbol can
+         * be shorter than the lookup width, but never consume padding. */
+        if (n > b->cnt) return -1;
+        b->buf >>= n;
+        b->cnt -= n;
+        return (int)(e & 0x1FFu);
     }
 
-    for (len = 1; len <= NJ_HUFF_MAXBITS; len++) {
-        int count;
-        code |= (int)bits_get(b, 1);
-        if (b->err) {
-            return -1;
-        }
-        count = (int)h->count[len];
-        if (code - first < count) {
-            return (int)h->sym[index + (code - first)];
-        }
-        index += count;
-        first = (first + count) << 1;
-        code <<= 1;
+    /* A miss ruled out every code up to eight bits. Start with the
+     * distance to the first nine-bit prefix instead of walking those
+     * same eight bits again. Incomplete alphabets leave holes at the end. */
+    if (b->cnt < NJ_FAST_BITS) return -1;
+    offset = ((unsigned)s_reverse8[b->buf & 255u] << 1) - h->long_first;
+    index = h->long_index;
+    b->buf >>= NJ_FAST_BITS;
+    b->cnt -= NJ_FAST_BITS;
+    if (b->cnt < NJ_HUFF_MAXBITS - NJ_FAST_BITS && b->pos < b->len) {
+        b->buf |= (nj_u4)b->src[b->pos++] << b->cnt;
+        b->cnt += 8;
+    }
+    for (len = NJ_FAST_BITS + 1; len <= NJ_HUFF_MAXBITS && b->cnt; len++) {
+        unsigned count = h->count[len];
+        offset |= b->buf & 1u;
+        b->buf >>= 1;
+        b->cnt--;
+        if (offset < count) return (int)h->sym[index + offset];
+        index += (int)count;
+        offset = (offset - count) << 1;
     }
     return -1;
 }
