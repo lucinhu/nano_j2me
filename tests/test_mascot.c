@@ -1518,6 +1518,25 @@ static void test_j3d(nj_vm *vm)
               "Graphics declares 64 LCDUI methods plus the 6 Graphics3D methods");
         check(g && j3d && nj_class_is_assignable(g, j3d),
               "Graphics implements the J3D Graphics3D interface");
+        /* A Canvas paint callback may put its Graphics in Object[]. */
+        nj_class *object = nj_class_lookup(vm, "java/lang/Object");
+        check(object && nj_class_is_assignable(g, object) &&
+              nj_class_is_assignable(j3d, object),
+              "Graphics and its built-in interface are Object references");
+        check(!nj_class_is_assignable(object, j3d) &&
+              !nj_class_is_assignable(g, nj_class_lookup(vm, "java/lang/String")),
+              "unrelated stores are still rejected");
+        check(nj_method_lookup(g, "getClass", "()Ljava/lang/Class;") != NULL,
+              "Object methods are inherited through Graphics3D");
+        nj_ref gc = nj_class_object(vm, "javax/microedition/lcdui/Graphics");
+        nj_ref ic = nj_class_object(vm, JG3D);
+        check(gc && call(vm, gc, "java/lang/Class", "getSuperclass",
+                         "()Ljava/lang/Class;", NULL, &r) &&
+              r.r == nj_class_object(vm, "java/lang/Object"),
+              "Graphics reports Object as its superclass");
+        check(ic && call(vm, ic, "java/lang/Class", "getSuperclass",
+                         "()Ljava/lang/Class;", NULL, &r) && !r.r,
+              "an interface reports no superclass");
         check(nj_method_lookup(g, "drawFigure",
                                "(" JLIG_T "IIL" JFL ";L" JFX ";)V") == NULL,
               "control: the Light descriptor is not a Figure descriptor");

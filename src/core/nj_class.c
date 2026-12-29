@@ -1143,8 +1143,11 @@ static nj_status class_link_step(nj_vm *vm, nj_class *c)
         if (nj_class_link(vm, c->super) != NJ_OK) {
             return NJ_ERR;
         }
-    } else if (strcmp(c->name, "java/lang/Object") != 0 &&
-               (c->flags & NJ_ACC_INTERFACE) == 0u && !c->is_array) {
+    } else if (strcmp(c->name, "java/lang/Object") != 0 && !c->is_array) {
+        /* Class files give even a root interface Object as its super_class.
+         * Do the same for built-ins. Some classes use an interface as their
+         * super link (Graphics -> Graphics3D), and would otherwise lose
+         * Object methods and fail legitimate stores into Object[]. */
         c->super = nj_class_resolve(vm, "java/lang/Object");
         if (!c->super) {
             return NJ_ERR;

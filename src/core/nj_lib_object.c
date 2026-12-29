@@ -556,11 +556,13 @@ NJFN(class_isAssignableFrom)
 NJFN(class_getSuperclass)
 {
     nj_class *c = NJ_CLASS_OF(args);
-    if (!c || !c->super) {
-        ret->r = NULL;
-        return NJ_OK;
+    /* An interface has no superclass in reflection. Skip the internal
+     * links used to represent built-in implementations of interfaces. */
+    nj_class *parent = c && !(c->flags & NJ_ACC_INTERFACE) ? c->super : NULL;
+    while (parent && (parent->flags & NJ_ACC_INTERFACE)) {
+        parent = parent->super;
     }
-    ret->r = nj_class_object(vm, c->super->name);
+    ret->r = parent ? nj_class_object(vm, parent->name) : NULL;
     return NJ_OK;
 }
 
