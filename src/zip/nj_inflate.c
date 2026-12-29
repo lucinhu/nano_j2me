@@ -11,10 +11,9 @@
  *    plus the code-length scratch space fit in roughly 4 KB of stack.
  *  - The API decompresses a whole buffer in one call, so no 32 KB sliding
  *    window is required: back references are resolved directly against the
- *    bytes already produced in `dst`.  Matches are copied in spans: a
- *    non-overlapping run is one memcpy, a distance-one run is memset, and an
- *    overlapping run is copied in distance-sized chunks, so run-length
- *    references still come out right without a sliding window.
+ *    bytes already produced in `dst`. Short matches are copied directly.
+ *    For longer runs use memcpy on disjoint data, memset for a one-byte
+ *    pattern, or repeatedly double the available prefix on overlap.
  *  - When `dst` overflows we keep decoding but stop storing: the number of
  *    bytes the stream *would* have produced is then reported exactly, so the
  *    caller can grow-and-retry (see the nj_inflate_raw() contract).
@@ -160,8 +159,8 @@ static const nj_u4 s_crc_table[256] = {
 
 /*
  * DEFLATE packs bits into bytes starting at the least significant bit.  The
- * reader keeps at most 23 bits live (15 bits of lookahead plus the reload
- * granularity of 8 bits), so a 32-bit accumulator is always enough.
+ * reader keeps at most 31 bits live (seven buffered bits plus the three
+ * byte Huffman refill), so a 32-bit accumulator is always enough.
  */
 typedef struct {
     const nj_u1 *src;
@@ -346,9 +345,18 @@ static int huff_decode(nj_bits *b, const nj_huff *h)
     nj_u2 e;
 
     if (b->err) return -1;
-    if (b->cnt < NJ_FAST_BITS && b->pos < b->len) {
-        b->buf |= (nj_u4)b->src[b->pos++] << b->cnt;
-        b->cnt += 8;
+    if (b->cnt < NJ_FAST_BITS) {
+        /* At most seven bits remain. Refill three bytes without an
+         * unaligned load or a speculative read beyond the input. */
+        if (b->len - b->pos >= 3u) {
+            const nj_u1 *p = b->src + b->pos;
+            b->buf |= ((nj_u4)p[0] | (nj_u4)p[1] << 8 | (nj_u4)p[2] << 16) << b->cnt;
+            b->cnt += 24;
+            b->pos += 3;
+        } else if (b->pos < b->len) {
+            b->buf |= (nj_u4)b->src[b->pos++] << b->cnt;
+            b->cnt += 8;
+        }
     }
     e = h->fast[b->buf & (NJ_FAST_SIZE - 1u)];
     if (e != 0u) {
@@ -407,8 +415,8 @@ static void put_byte(nj_dec *d, nj_u1 v)
     d->out++;
 }
 
-/* Copy a back reference byte by byte: with dist < len the bytes written by
- * this very loop become the source, exactly as RFC 1951 requires. */
+/* With dist < len the output of the copy itself becomes the source
+ * of subsequent bytes, exactly as RFC 1951 requires. */
 static int copy_match(nj_dec *d, nj_u4 dist, nj_u4 len)
 {
     nj_u4 room, n;
@@ -427,18 +435,23 @@ static int copy_match(nj_dec *d, nj_u4 dist, nj_u4 len)
     room = d->cap - d->out;
     n = len < room ? len : room;
     p = d->dst + d->out;
-    if (dist >= n) {
+    if (n <= 8u) {
+        /* Forward order also handles a short overlapping tail. */
+        const nj_u1 *src = p - dist;
+        for (nj_u4 i = 0; i < n; ++i) p[i] = src[i];
+    } else if (dist >= n) {
         memcpy(p, p - dist, (size_t)n);
     } else if (dist == 1u) {
         memset(p, (unsigned char)p[-1], (size_t)n);
     } else {
-        nj_u4 done = 0u;
+        /* Seed one period, then read only the prefix already produced.
+         * Each memcpy is disjoint, even for a two-byte pattern. */
+        nj_u4 done = dist;
+        memcpy(p, p - dist, (size_t)dist);
         while (done < n) {
             nj_u4 chunk = n - done;
-            if (chunk > dist) {
-                chunk = dist;
-            }
-            memcpy(p + done, p + done - dist, (size_t)chunk);
+            if (chunk > done) chunk = done;
+            memcpy(p + done, p, (size_t)chunk);
             done += chunk;
         }
     }

@@ -508,6 +508,38 @@ static void test_dynamic_boundaries(void)
     }
 }
 
+/* Raw DEFLATE of "abc" repeated 1000 times, a sync flush, then "END".
+ * A three-byte period exercises overlapping matches, including short
+ * destination tails. The next stored header may already be buffered. */
+static void test_overlap_and_refill(void)
+{
+    static const nj_u1 input[] = {
+        0xec, 0xc2, 0x41, 0x11, 0x00, 0x00, 0x0c, 0x02, 0xa0, 0xac, 0x6a,
+        0xff, 0x0e, 0xab, 0xb1, 0x07, 0x1c, 0xe9, 0xa2, 0xaa, 0xaa, 0xfe,
+        0x7e, 0x00, 0x00, 0x00, 0xff, 0xff, 0x73, 0xf5, 0x73, 0x01, 0x00
+    };
+    nj_u1 expected[3003], out[3004];
+    nj_u4 n, i;
+
+    for (i = 0; i < 3000; i++) expected[i] = (nj_u1)"abc"[i % 3];
+    memcpy(expected + 3000, "END", 3);
+    n = sizeof(expected);
+    CHECK(nj_inflate_raw(input, sizeof(input), out, &n) == NJ_OK);
+    CHECK(n == sizeof(expected) && memcmp(out, expected, n) == 0);
+
+    for (i = 1; i <= 20; i++) {
+        memset(out, 0xaa, i + 1);
+        n = i;
+        CHECK(nj_inflate_raw(input, sizeof(input), out, &n) == NJ_ERR_OOM);
+        CHECK(n == sizeof(expected) && memcmp(out, expected, i) == 0);
+        CHECK(out[i] == 0xaa);
+    }
+    for (i = 1; i < sizeof(input); i++) {
+        n = sizeof(out);
+        CHECK(nj_inflate_raw(input, i, out, &n) == NJ_ERR_FORMAT);
+    }
+}
+
 static void test_inflate(void)
 {
     nj_u4 len = 0;
@@ -1356,6 +1388,7 @@ int main(int argc, char **argv)
     test_inflate();
     test_fixed_boundaries();
     test_dynamic_boundaries();
+    test_overlap_and_refill();
     section("inflate zlib envelope (headers, adler32)");
     test_zlib_envelope();
     section("zip listing and extraction");
