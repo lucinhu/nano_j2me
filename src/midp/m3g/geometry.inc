@@ -1428,26 +1428,26 @@ static int jr_attr_fits(nj_ref data, nj_s4 first, nj_s4 nverts, nj_s4 comp)
  * frame, matrices and lights - comes from the per-pass cache above, so only
  * the mesh half is read here.
  *
- * A 1 means the state is complete and the caller may draw.  A 0 means the
+ * Build in the caller's storage so sw.surf can point to scratch directly.
+ * Only a successful return leaves usable draw state. A 0 means the
  * scene cannot be drawn at all - no target, no camera, no positions - which
  * the JSR answers with a render that draws nothing rather than an exception.
  */
 static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
                     nj_ref world, const nj_ref *slights, const float *slmats,
                     nj_s4 snlights, const float *model_in, m3g_frame *fc,
-                    m3g_jr *out)
+                    m3g_jr *r)
 {
     nj_ref d, arr, mat = 0;
     const char *cn;
     nj_s4 nverts, icount = 0, ifirst = 0, ilimit = 0;
     const nj_s4 *idx = NULL, *lens = NULL;
     nj_s4 nstrip = 0;
-    float model[16];
+    float identity[16];
     m3g_frame local, *f;
-    m3g_jr r;
     nj_s4 i;
 
-    memset(&r, 0, sizeof(r));
+    memset(r, 0, sizeof(*r));
     /*
      * A Mesh loaded from a file names its vertex buffer with a raw reference,
      * and the loader stores whatever that reference resolves to.  Nothing
@@ -1486,42 +1486,41 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
         }
     }
     f = fc;
-    r.vm = f->vm;
-    r.hd_self = self;
+    r->vm = f->vm;
+    r->hd_self = self;
 #if NJ_ENABLE_FSR2
-    r.hd_vb = vb; r.hd_ib = ib;
+    r->hd_vb = vb; r->hd_ib = ib;
 #endif
-    r.vx = f->vx; r.vy = f->vy; r.vw = f->vw; r.vh = f->vh;
-    r.hw = 0.5f * (float)r.vw;
-    r.hh = 0.5f * (float)r.vh;
-    r.sw = f->sw;
+    r->vx = f->vx; r->vy = f->vy; r->vw = f->vw; r->vh = f->vh;
+    r->hw = 0.5f * (float)r->vw;
+    r->hh = 0.5f * (float)r->vh;
+    r->sw = f->sw;
     if (f->sw.surf == &f->scratch) {
-        r.scratch = f->scratch;
-        r.sw.surf = &r.scratch;
+        r->scratch = f->scratch;
+        r->sw.surf = &r->scratch;
     }
-    memcpy(r.proj, f->proj, sizeof(r.proj));
-    memcpy(r.view, f->view, sizeof(r.view));
-    memset(model, 0, sizeof(model));
-    model[0] = model[5] = model[10] = model[15] = 1.0f;
-    if (model_in) {
-        memcpy(model, model_in, sizeof(float) * 16u);
+    memcpy(r->proj, f->proj, sizeof(r->proj));
+    memcpy(r->view, f->view, sizeof(r->view));
+    if (!model_in) {
+        mat_identity(identity);
+        model_in = identity;
     }
-    mat_mul(f->pv, model, r.mvp);
-    mat_mul(f->view, model, r.mv);
-    r.lights = f->lights;
-    r.lmats = f->lmats;
-    r.nlights = f->nlights;
-    r.slights = f->slights;
-    r.slmats = f->slmats;
+    mat_mul(f->pv, model_in, r->mvp);
+    mat_mul(f->view, model_in, r->mv);
+    r->lights = f->lights;
+    r->lmats = f->lmats;
+    r->nlights = f->nlights;
+    r->slights = f->slights;
+    r->slmats = f->slmats;
     for (i = 0; i < f->nlights; i++) {
-        r.lmode[i] = f->lmode[i];
-        r.lcol[i] = f->lcol[i];
-        r.lint[i] = f->lint[i];
-        r.latt[i][0] = f->latt[i][0];
-        r.latt[i][1] = f->latt[i][1];
-        r.latt[i][2] = f->latt[i][2];
-        r.lspot_angle[i] = f->lspot_angle[i];
-        r.lspot_exp[i] = f->lspot_exp[i];
+        r->lmode[i] = f->lmode[i];
+        r->lcol[i] = f->lcol[i];
+        r->lint[i] = f->lint[i];
+        r->latt[i][0] = f->latt[i][0];
+        r->latt[i][1] = f->latt[i][1];
+        r->latt[i][2] = f->latt[i][2];
+        r->lspot_angle[i] = f->lspot_angle[i];
+        r->lspot_exp[i] = f->lspot_exp[i];
     }
 
     /* The vertex buffer's positions.  setPositions(vb, scale, bias) stores the
@@ -1535,32 +1534,32 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
         if (!arr) {
             return 0;
         }
-        r.pos    = (const nj_s2 *)nj_array_data(arr);
-        r.pcomp  = m3g_int(vm, d, NJ_HF_M3G_VARR_NUMCOMP);
-        r.pfirst = m3g_int(vm, d, NJ_HF_M3G_VARR_FIRST);
-        r.ptype  = m3g_int(vm, d, NJ_HF_M3G_VARR_CTYPE);
-        r.pcount = m3g_int(vm, d, NJ_HF_M3G_VARR_COUNT);
+        r->pos    = (const nj_s2 *)nj_array_data(arr);
+        r->pcomp  = m3g_int(vm, d, NJ_HF_M3G_VARR_NUMCOMP);
+        r->pfirst = m3g_int(vm, d, NJ_HF_M3G_VARR_FIRST);
+        r->ptype  = m3g_int(vm, d, NJ_HF_M3G_VARR_CTYPE);
+        r->pcount = m3g_int(vm, d, NJ_HF_M3G_VARR_COUNT);
         nverts   = m3g_int(vm, d, NJ_HF_M3G_VARR_NUMVERTS);
-        if (!r.pos || r.pcomp < 2 || nverts <= 0 ||
-            !jr_attr_fits(arr, r.pfirst, nverts, r.pcomp)) {
+        if (!r->pos || r->pcomp < 2 || nverts <= 0 ||
+            !jr_attr_fits(arr, r->pfirst, nverts, r->pcomp)) {
             return 0;
         }
-        if (r.pcount <= 0 || r.pcount > nverts) { r.pcount = nverts; }
-        r.pfac = bits2f(m3g_int(vm, vb, NJ_HF_M3G_VBUF_BIAS));
-        if (!(r.pfac > 0.0f) && !(r.pfac < 0.0f)) { r.pfac = 1.0f; }
+        if (r->pcount <= 0 || r->pcount > nverts) { r->pcount = nverts; }
+        r->pfac = bits2f(m3g_int(vm, vb, NJ_HF_M3G_VBUF_BIAS));
+        if (!(r->pfac > 0.0f) && !(r->pfac < 0.0f)) { r->pfac = 1.0f; }
         {
             nj_ref b = m3g_ref(vm, vb, NJ_HF_M3G_VBUF_SCALE);
             nj_u4 k;
-            for (k = 0u; k < 4u; k++) { r.pbias[k] = 0.0f; }
+            for (k = 0u; k < 4u; k++) { r->pbias[k] = 0.0f; }
             if (b && nj_array_length(b) >= 3) {
-                memcpy(r.pbias, nj_array_data(b), sizeof(float) * 3u);
+                memcpy(r->pbias, nj_array_data(b), sizeof(float) * 3u);
             }
         }
 
 
         /* Colours, and the material that overrides them. */
-        r.col = NULL;
-        r.ccomp = r.cfirst = r.ccount = 0;
+        r->col = NULL;
+        r->ccomp = r->cfirst = r->ccount = 0;
         d = m3g_ref(vm, vb, NJ_HF_M3G_VBUF_COLORS);
         if (d && jr_attr_is_varr(d)) {
             nj_ref cd = m3g_ref(vm, d, NJ_HF_M3G_VARR_DATA);
@@ -1569,18 +1568,18 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
             nj_s4 ccount = m3g_int(vm, d, NJ_HF_M3G_VARR_NUMVERTS);
 
             if (cd && jr_attr_fits(cd, cfirst, ccount, ccomp)) {
-                r.col    = (const nj_s2 *)nj_array_data(cd);
-                r.ccomp  = ccomp;
-                r.cfirst = cfirst;
-                r.ccount = ccount;
+                r->col    = (const nj_s2 *)nj_array_data(cd);
+                r->ccomp  = ccomp;
+                r->cfirst = cfirst;
+                r->ccount = ccount;
             }
         }
-        r.default_colour = (nj_u4)m3g_int(vm, vb, NJ_HF_M3G_VBUF_DEFCOLOR);
-        r.dif = 0xFFFFFFFFu;
+        r->default_colour = (nj_u4)m3g_int(vm, vb, NJ_HF_M3G_VBUF_DEFCOLOR);
+        r->dif = 0xFFFFFFFFu;
         mat = app ? m3g_ref(vm, app, NJ_HF_M3G_APPEAR_MAT) : 0;
-        r.material = mat != NULL;
+        r->material = mat != NULL;
         if (mat) {
-            r.dif = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_DIF);
+            r->dif = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_DIF);
         }
         /*
          * The rest of the material and the lights.  A surface is lit when the
@@ -1588,18 +1587,18 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
          * the JSR's own condition, and it is why an unlit buffer keeps its own
          * colours.  Nothing here reads the light list unless lighting is on.
          */
-        r.emi = r.amb = r.spc = 0u;
-        r.shin = 0.0f;
-        r.vcolor = 0;
+        r->emi = r->amb = r->spc = 0u;
+        r->shin = 0.0f;
+        r->vcolor = 0;
         if (mat) {
-            r.emi = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_EMI);
-            r.amb = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_AMB);
-            r.spc = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_SPEC);
-            r.shin = bits2f(m3g_int(vm, mat, NJ_HF_M3G_MAT_SHININESS));
-            r.vcolor = (int)m3g_int(vm, mat, NJ_HF_M3G_MAT_VCOLOR);
+            r->emi = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_EMI);
+            r->amb = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_AMB);
+            r->spc = (nj_u4)m3g_int(vm, mat, NJ_HF_M3G_MAT_C_SPEC);
+            r->shin = bits2f(m3g_int(vm, mat, NJ_HF_M3G_MAT_SHININESS));
+            r->vcolor = (int)m3g_int(vm, mat, NJ_HF_M3G_MAT_VCOLOR);
         }
-        r.nrm = NULL;
-        r.ncomp = r.nfirst = r.ncount = r.ntype = 0;
+        r->nrm = NULL;
+        r->ncomp = r->nfirst = r->ncount = r->ntype = 0;
         d = m3g_ref(vm, vb, NJ_HF_M3G_VBUF_NORMALS);
         if (d && jr_attr_is_varr(d)) {
             nj_ref nd = m3g_ref(vm, d, NJ_HF_M3G_VARR_DATA);
@@ -1608,11 +1607,11 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
             nj_s4 ncount = m3g_int(vm, d, NJ_HF_M3G_VARR_NUMVERTS);
 
             if (nd && jr_attr_fits(nd, nfirst, ncount, ncomp)) {
-                r.nrm    = (const nj_s2 *)nj_array_data(nd);
-                r.ncomp  = ncomp;
-                r.nfirst = nfirst;
-                r.ncount = ncount;
-                r.ntype  = m3g_int(vm, d, NJ_HF_M3G_VARR_CTYPE);
+                r->nrm    = (const nj_s2 *)nj_array_data(nd);
+                r->ncomp  = ncomp;
+                r->nfirst = nfirst;
+                r->ncount = ncount;
+                r->ntype  = m3g_int(vm, d, NJ_HF_M3G_VARR_CTYPE);
             }
         }
     } /* Mesh vertex and material state; sprites supply their own vertices. */
@@ -1621,90 +1620,90 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
      * normals or lights this renderer keeps the surface's unlit colours.
      * World rendering collects Light nodes separately from addLight calls.
      */
-    if (mat && r.nrm && r.ncomp >= 3 && r.nlights > 0)
-        jr_prepare_lighting(&r);
-    r.fog = 0;
+    if (mat && r->nrm && r->ncomp >= 3 && r->nlights > 0)
+        jr_prepare_lighting(r);
+    r->fog = 0;
     if (app) {
         nj_ref fog = m3g_ref(vm, app, NJ_HF_M3G_APPEAR_FOG);
 
         if (fog) {
-            r.fog = 1;
-            r.fog_mode = (int)m3g_int(vm, fog, NJ_HF_M3G_FOG_MODE);
-            r.fog_colour = (nj_u4)m3g_int(vm, fog, NJ_HF_M3G_FOG_COLOR) & 0x00FFFFFFu;
-            r.fog_density = bits2f(m3g_int(vm, fog, NJ_HF_M3G_FOG_DENSITY));
-            r.fog_near = bits2f(m3g_int(vm, fog, NJ_HF_M3G_FOG_NEAR));
-            r.fog_far = bits2f(m3g_int(vm, fog, NJ_HF_M3G_FOG_FAR));
+            r->fog = 1;
+            r->fog_mode = (int)m3g_int(vm, fog, NJ_HF_M3G_FOG_MODE);
+            r->fog_colour = (nj_u4)m3g_int(vm, fog, NJ_HF_M3G_FOG_COLOR) & 0x00FFFFFFu;
+            r->fog_density = bits2f(m3g_int(vm, fog, NJ_HF_M3G_FOG_DENSITY));
+            r->fog_near = bits2f(m3g_int(vm, fog, NJ_HF_M3G_FOG_NEAR));
+            r->fog_far = bits2f(m3g_int(vm, fog, NJ_HF_M3G_FOG_FAR));
         }
     }
-    r.sw.fog = r.fog;
-    r.sw.fog_mode = r.fog_mode;
-    r.sw.fog_colour = r.fog_colour;
-    r.sw.fog_near = r.fog_near;
-    r.sw.fog_far = r.fog_far;
-    r.sw.fog_density = r.fog_density;
-    r.sw.fog_inv_span = (r.fog_far > r.fog_near)
-        ? 1.0f / (r.fog_far - r.fog_near) : 0.0f;
-    r.sw.fog_inv_near = (r.fog_near > 0.0f) ? 1.0f / r.fog_near : 0.0f;
-    r.sw.fog_inv_far = (r.fog_far > 0.0f) ? 1.0f / r.fog_far : 0.0f;
+    r->sw.fog = r->fog;
+    r->sw.fog_mode = r->fog_mode;
+    r->sw.fog_colour = r->fog_colour;
+    r->sw.fog_near = r->fog_near;
+    r->sw.fog_far = r->fog_far;
+    r->sw.fog_density = r->fog_density;
+    r->sw.fog_inv_span = (r->fog_far > r->fog_near)
+        ? 1.0f / (r->fog_far - r->fog_near) : 0.0f;
+    r->sw.fog_inv_near = (r->fog_near > 0.0f) ? 1.0f / r->fog_near : 0.0f;
+    r->sw.fog_inv_far = (r->fog_far > 0.0f) ? 1.0f / r->fog_far : 0.0f;
 
     /* Texture unit 0 and the polygon mode: a textured title says so in the
        Appearance, and the PolygonMode is where culling and winding live
        (the JSR defaults are CULL_BACK and CCW). */
-    r.sw.cull = 0;
-    r.sw.winding = 0;
-    r.twosided = 0;
+    r->sw.cull = 0;
+    r->sw.winding = 0;
+    r->twosided = 0;
     /* The JSR defaults when the appearance carries no CompositingMode:
        ALPHA blending with no alpha test, and the alpha channel written. */
-    r.sw.texfunc = 227;
-    r.sw.blend = 64;
-    r.sw.athresh = 0;
-    r.sw.awrite = 1;
-    r.sw.dtest = 1;
-    r.sw.dwrite = 1;
+    r->sw.texfunc = 227;
+    r->sw.blend = 64;
+    r->sw.athresh = 0;
+    r->sw.awrite = 1;
+    r->sw.dtest = 1;
+    r->sw.dwrite = 1;
     if (app) {
         nj_ref pm = m3g_ref(vm, app, NJ_HF_M3G_APPEAR_PM);
 
         if (vb && pm) {
-            r.flat_alpha = m3g_int(vm, pm, NJ_HF_M3G_POLY_SHADING) == 164;
-            r.sw.cull = (int)m3g_int(vm, pm, NJ_HF_M3G_POLY_CULLING);
-            r.sw.winding = (int)m3g_int(vm, pm, NJ_HF_M3G_POLY_WINDING);
-            r.twosided = m3g_int(vm, pm, NJ_HF_M3G_POLY_TWOSIDED) ? 1 : 0;
+            r->flat_alpha = m3g_int(vm, pm, NJ_HF_M3G_POLY_SHADING) == 164;
+            r->sw.cull = (int)m3g_int(vm, pm, NJ_HF_M3G_POLY_CULLING);
+            r->sw.winding = (int)m3g_int(vm, pm, NJ_HF_M3G_POLY_WINDING);
+            r->twosided = m3g_int(vm, pm, NJ_HF_M3G_POLY_TWOSIDED) ? 1 : 0;
         }
         {
             nj_ref cm = m3g_ref(vm, app, NJ_HF_M3G_APPEAR_CM);
 
             if (cm) {
-                r.sw.depth_factor = bits2f(m3g_int(vm, cm, NJ_HF_M3G_COMP_DOFACT));
-                r.sw.depth_units = bits2f(m3g_int(vm, cm, NJ_HF_M3G_COMP_DOUNITS));
-                r.sw.dtest = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_DTEST);
-                r.sw.dwrite = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_DWRITE);
-                r.sw.blend = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_BLEND);
-                r.sw.awrite = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_AWRITE);
-                r.sw.athresh = (int)(bits2f(m3g_int(vm, cm, NJ_HF_M3G_COMP_ATHRESH))
+                r->sw.depth_factor = bits2f(m3g_int(vm, cm, NJ_HF_M3G_COMP_DOFACT));
+                r->sw.depth_units = bits2f(m3g_int(vm, cm, NJ_HF_M3G_COMP_DOUNITS));
+                r->sw.dtest = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_DTEST);
+                r->sw.dwrite = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_DWRITE);
+                r->sw.blend = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_BLEND);
+                r->sw.awrite = (int)m3g_int(vm, cm, NJ_HF_M3G_COMP_AWRITE);
+                r->sw.athresh = (int)(bits2f(m3g_int(vm, cm, NJ_HF_M3G_COMP_ATHRESH))
                                      * 255.0f + 0.5f);
-                if (r.sw.athresh < 0) { r.sw.athresh = 0; }
-                if (r.sw.athresh > 255) { r.sw.athresh = 255; }
+                if (r->sw.athresh < 0) { r->sw.athresh = 0; }
+                if (r->sw.athresh > 255) { r->sw.athresh = 255; }
             }
         }
         {
             nj_ref tex = m3g_ref(vm, app, NJ_HF_M3G_APPEAR_TEX0);
             if (vb && tex) {
                 nj_ref im2 = m3g_ref(vm, tex, NJ_HF_M3G_TEX2D_IMG);
-                r.tmat = mat_of(vm, tex, NJ_HF_M3G_XABLE_M);
-                r.sw.wrap_s = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_WRAPS);
-                r.sw.wrap_t = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_WRAPT);
-                r.sw.texfunc = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_BLEND);
-                r.sw.filt_image = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_FILTIMAGE);
-                r.sw.filt_level = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_FILTLEVEL);
+                r->tmat = mat_of(vm, tex, NJ_HF_M3G_XABLE_M);
+                r->sw.wrap_s = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_WRAPS);
+                r->sw.wrap_t = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_WRAPT);
+                r->sw.texfunc = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_BLEND);
+                r->sw.filt_image = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_FILTIMAGE);
+                r->sw.filt_level = (int)m3g_int(vm, tex, NJ_HF_M3G_TEX2D_FILTLEVEL);
                 if (im2) {
                     nj_ref px;
                     nj_ref mipref;
                     nj_s4 fmt = m3g_image_format(vm, im2);
 
-                    r.sw.tex_no_alpha = fmt == 97 || fmt == 99;
+                    r->sw.tex_no_alpha = fmt == 97 || fmt == 99;
 
-                    r.sw.tex_w = (int)m3g_int(vm, im2, NJ_HF_M3G_IMAGE2D_W);
-                    r.sw.tex_h = (int)m3g_int(vm, im2, NJ_HF_M3G_IMAGE2D_H);
+                    r->sw.tex_w = (int)m3g_int(vm, im2, NJ_HF_M3G_IMAGE2D_W);
+                    r->sw.tex_h = (int)m3g_int(vm, im2, NJ_HF_M3G_IMAGE2D_H);
                     /*
                      * ALPHA, LUMINANCE and LUMINANCE_ALPHA are legal texture
                      * formats; they arrive widened to RGBA through the cached
@@ -1719,7 +1718,7 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
                     } else {
                         px = m3g_ref(vm, im2, NJ_HF_M3G_IMAGE2D_PIXELS);
                     }
-                    if (px && r.sw.tex_w > 0 && r.sw.tex_h > 0 &&
+                    if (px && r->sw.tex_w > 0 && r->sw.tex_h > 0 &&
                         (fmt == 99 || fmt == 100) &&
                         /* The sampler addresses w*h texels of bpp bytes with
                            no per-texel length check, so the pixel array must
@@ -1728,20 +1727,20 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
                            Java path), and this is the one place that turns
                            such an image into a pointer. */
                         (nj_u8)nj_array_length(px) >=
-                            (nj_u8)(nj_u4)r.sw.tex_w *
-                            (nj_u8)(nj_u4)r.sw.tex_h *
+                            (nj_u8)(nj_u4)r->sw.tex_w *
+                            (nj_u8)(nj_u4)r->sw.tex_h *
                             (nj_u8)((fmt == 100) ? 4u : 3u)) {
-                        r.sw.tex = (const nj_u1 *)nj_array_data(px);
-                        r.sw.tex_bpp = (fmt == 100) ? 4 : 3;
+                        r->sw.tex = (const nj_u1 *)nj_array_data(px);
+                        r->sw.tex_bpp = (fmt == 100) ? 4 : 3;
                         /* Smaller RGBA levels share the original pixels as
                            their level 0. Keep that pointer across LOD changes. */
                         mipref = m3g_image_mips(vm, im2);
                         if (mipref) {
-                            r.sw.tex_base = r.sw.tex;
-                            r.sw.mips = (const nj_u1 *)nj_array_data(mipref);
-                            r.sw.mip_w = r.sw.tex_w;
-                            r.sw.mip_h = r.sw.tex_h;
-                            r.sw.mip_n = m3g_mip_count(r.sw.tex_w, r.sw.tex_h);
+                            r->sw.tex_base = r->sw.tex;
+                            r->sw.mips = (const nj_u1 *)nj_array_data(mipref);
+                            r->sw.mip_w = r->sw.tex_w;
+                            r->sw.mip_h = r->sw.tex_h;
+                            r->sw.mip_n = m3g_mip_count(r->sw.tex_w, r->sw.tex_h);
                         }
                     }
                 }
@@ -1751,10 +1750,10 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
 
     /* Texture coordinates, unit 0.  The JSR's per-unit scale and bias are
        not applied yet; the arrays titles ship already carry the mapping. */
-    r.tpos = NULL;
-    r.tcomp = r.tfirst = r.tcount = r.ttype = 0;
-    r.tscale = 1.0f;
-    r.tbias[0] = r.tbias[1] = r.tbias[2] = 0.0f;
+    r->tpos = NULL;
+    r->tcomp = r->tfirst = r->tcount = r->ttype = 0;
+    r->tscale = 1.0f;
+    r->tbias[0] = r->tbias[1] = r->tbias[2] = 0.0f;
     if (vb) {
         d = m3g_ref(vm, vb, NJ_HF_M3G_VBUF_TEX0);
         if (d && jr_attr_is_varr(d)) {
@@ -1764,11 +1763,11 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
             nj_s4 tcount = m3g_int(vm, d, NJ_HF_M3G_VARR_NUMVERTS);
 
             if (td && jr_attr_fits(td, tfirst, tcount, tcomp)) {
-                r.tpos   = (const nj_s2 *)nj_array_data(td);
-                r.tcomp  = tcomp;
-                r.tfirst = tfirst;
-                r.tcount = tcount;
-                r.ttype  = m3g_int(vm, d, NJ_HF_M3G_VARR_CTYPE);
+                r->tpos   = (const nj_s2 *)nj_array_data(td);
+                r->tcomp  = tcomp;
+                r->tfirst = tfirst;
+                r->tcount = tcount;
+                r->ttype  = m3g_int(vm, d, NJ_HF_M3G_VARR_CTYPE);
             }
         }
         /*
@@ -1782,18 +1781,18 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
         {
             nj_ref tb = m3g_ref(vm, vb, NJ_HF_M3G_VBUF_TEXBIAS);
 
-            r.tscale = bits2f(m3g_int(vm, vb, NJ_HF_M3G_VBUF_TEXSCALE));
-            if (!(r.tscale > 0.0f) && !(r.tscale < 0.0f)) {
-                r.tscale = 1.0f;        /* nobody set one: the raw coordinates */
+            r->tscale = bits2f(m3g_int(vm, vb, NJ_HF_M3G_VBUF_TEXSCALE));
+            if (!(r->tscale > 0.0f) && !(r->tscale < 0.0f)) {
+                r->tscale = 1.0f;        /* nobody set one: the raw coordinates */
             }
             if (tb != 0) {
                 const float *tp = (const float *)nj_array_data(tb);
 
                 if (tp != NULL && nj_array_length(tb) >= 2) {
-                    r.tbias[0] = tp[0];
-                    r.tbias[1] = tp[1];
+                    r->tbias[0] = tp[0];
+                    r->tbias[1] = tp[1];
                     if (nj_array_length(tb) >= 3) {
-                        r.tbias[2] = tp[2];
+                        r->tbias[2] = tp[2];
                     }
                 }
             }
@@ -1839,36 +1838,25 @@ static int jr_setup(nj_vm *vm, nj_ref self, nj_ref vb, nj_ref ib, nj_ref app,
             nstrip = (nj_s4)lengths->length;
         }
     }
-    r.idx = idx;
-    r.icount = icount;
-    r.ilimit = ilimit;
-    r.lens = lens;
-    r.nstrip = nstrip;
-    r.ifirst = ifirst;
+    r->idx = idx;
+    r->icount = icount;
+    r->ilimit = ilimit;
+    r->lens = lens;
+    r->nstrip = nstrip;
+    r->ifirst = ifirst;
 
-    r.jt.vm = vm;
-    r.jt.g = f->g;
-    r.jt.ox = r.vx;
-    r.jt.oy = r.vy;
-    r.drawn = 0u;
+    r->jt.vm = vm;
+    r->jt.g = f->g;
+    r->jt.ox = r->vx;
+    r->jt.oy = r->vy;
+    r->drawn = 0u;
     if (!m3g_int(vm, self, NJ_HF_M3G_G3D_DEPTH)) {
-        r.sw.dtest = r.sw.dwrite = 0;
+        r->sw.dtest = r->sw.dwrite = 0;
         /* Immediate draws can interleave with 2D drawing and need not
          * clear their target. Reduce texture work inside covered spans
          * only, without borrowing any part of the framebuffer. */
-        r.sw.sample_pairs = m3g_half_enabled(vm) && r.sw.surf && r.sw.tex &&
-                            !sw_texture_aliases_target(&r.sw);
-    }
-    *out = r;
-    /*
-     * sw.surf is the one field that points into the draw state itself: the
-     * scratch above, filled by nj_midp_surface().  Copying the struct leaves
-     * it aimed at this frame, which is dead the moment jr_setup returns - the
-     * rasteriser then writes the picture into whatever the next call puts
-     * there.  It has to follow the copy.
-     */
-    if (r.sw.surf == &r.scratch) {
-        out->sw.surf = &out->scratch;
+        r->sw.sample_pairs = m3g_half_enabled(vm) && r->sw.surf && r->sw.tex &&
+                            !sw_texture_aliases_target(&r->sw);
     }
     return 1;
 }
