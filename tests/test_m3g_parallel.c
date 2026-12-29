@@ -203,6 +203,27 @@ static void cache_collision(void)
     CHECK(t.vm->tris == before + 2);
     CHECK(memcmp(reference, t.surface.pixels, size) == 0);
     CHECK(memcmp(keys, depth(&t), sizeof(nj_s4) * W * H) == 0);
+    /* Restart a strip using degenerate windows. The first valid triangle
+     * starts at an odd offset, so the cached tail has even winding. Keep
+     * all four vertices colliding in the same direct-mapped cache slot. */
+    {
+        static const nj_s4 restart[] = {0, 16, 16, 0, 0, 0, 32, 16, 48};
+        nj_ref sequence = nj_root(t.vm, nj_int_array_new(t.vm, 9));
+        nj_ref lengths = nj_root(t.vm, nj_int_array_new(t.vm, 1));
+        CHECK(sequence && lengths);
+        memcpy(nj_array_data(sequence), restart, sizeof(restart));
+        ((nj_s4 *)nj_array_data(lengths))[0] = 9;
+        t.ib = nj_root(t.vm, nj_object_new(t.vm, C("TriangleStripArray")));
+        a[0].r = sequence; a[1].r = lengths;
+        CHECK(nj_call_special(t.vm, t.ib, C("TriangleStripArray"), "<init>",
+                              "([I[I)V", a, NULL) == NJ_OK);
+        clear(&t);
+        before = t.vm->tris;
+        render(&t);
+        CHECK(t.vm->tris == before + 2);
+        CHECK(memcmp(reference, t.surface.pixels, size) == 0);
+        CHECK(memcmp(keys, depth(&t), sizeof(nj_s4) * W * H) == 0);
+    }
     free(reference);
     free(keys);
     destroy(&t);

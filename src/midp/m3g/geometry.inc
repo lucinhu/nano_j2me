@@ -1166,12 +1166,19 @@ static void jr_primitives(m3g_jr *r, jr_cache *cache, const nj_s4 *idx,
     if (n > 0x80000000u - base) n = 0x80000000u - base;
     if (n < 3u) return;
     int plain = jr_plain_format(r);
+    /* Consecutive triangles of a strip share the middle two
+     * vertices. Consume one more triangle while those entries are pinned.
+     * Release the old head before fetching the next tail. */
     for (nj_u4 i = 0u; i <= n - 3u; i += strip ? 1u : 3u) {
         nj_u4 start = base + i;
         nj_u4 a = idx ? (nj_u4)idx[start] : start;
         nj_u4 b = idx ? (nj_u4)idx[start + 1u] : start + 1u;
         nj_u4 c = idx ? (nj_u4)idx[start + 2u] : start + 2u;
-        if (a == b || b == c || a == c) continue;
+        if (a == b || a == c) continue;
+        if (b == c) {
+            if (strip) ++i;  /* The next window starts with this same pair. */
+            continue;
+        }
         nj_u4 pinned = 0u;
         const jr_vtx *v0 = jr_cached_vertex(r, cache, a, &pinned, plain);
         if (!v0) continue;
@@ -1181,6 +1188,16 @@ static void jr_primitives(m3g_jr *r, jr_cache *cache, const nj_s4 *idx,
         if (!v2) continue;
         if (strip && (i & 1u)) jr_triangle_v(r, v1, v0, v2);
         else jr_triangle_v(r, v0, v1, v2);
+        if (strip && r->sw.surf && i < n - 3u) {
+            nj_u4 d = idx ? (nj_u4)idx[start + 3u] : start + 3u;
+            ++i;
+            if (d == b || d == c) continue;
+            pinned &= ~((nj_u4)1u << (v0 - cache->vertices));
+            const jr_vtx *v3 = jr_cached_vertex(r, cache, d, &pinned, plain);
+            if (!v3) continue;
+            if (i & 1u) jr_triangle_v(r, v2, v1, v3);
+            else jr_triangle_v(r, v1, v2, v3);
+        }
         /* Java fallback callbacks may change vertex data between triangles. */
         if (!r->sw.surf) cache->valid = 0u;
     }
