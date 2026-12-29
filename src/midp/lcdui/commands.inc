@@ -182,6 +182,10 @@ NJFN(ticker_setString)
         return nj_throw(vm, "java/lang/NullPointerException", "text is null");
     }
     rput(vm, self, NJ_C_TICKER, "tkString", D_STR, s);
+    /* The new text starts its scroll from the beginning, and an active
+     * ticker must show it immediately. */
+    fput(vm, self, NJ_C_TICKER, "tkPhase", D_INT, 0);
+    nj_midp_repaint(vm);
     return NJ_OK;
 }
 

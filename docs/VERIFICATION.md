@@ -29,6 +29,21 @@ repeated unless the code changed the path the verification used.
   (frames, logs and stitched screenshots are bulk); the row names the
   directory, and the commit carries the text that quotes it.
 
+## 2026-12-29 Ticker.setString display restart
+
+- **VERIFIED** `test_lcdui` runs **14,427 assertions per round, 0 failures**
+  in three create/run/destroy rounds. The Ticker test sets a non-zero marquee
+  phase, calls `setString("later")`, and checks that the phase resets to zero
+  and `getString()` returns the new text.
+- Implementation: `Ticker.setString()` resets `tkPhase` to zero and requests
+  a repaint, so an active ticker immediately shows the new string from its
+  beginning.
+- Full build succeeds. `ctest` is **235/238** (three pre-existing
+  unprovisioned `check_reference_frame*` failures). ASan `test_lcdui`
+  passes (14,427 assertions); the 119.jar headless 5-frame smoke run
+  completes (Doom.Doom, 1,156 host blocks released).
+- Details: [Ticker setString](notes/2026-12-29-ticker-setstring.md).
+
 ## 2026-12-29 List select command semantics
 
 - **VERIFIED** `test_lcdui` runs **14,421 assertions per round, 0 failures**

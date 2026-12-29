@@ -2258,9 +2258,18 @@ static void test_command(nj_vm *vm)
             l = call_ref(vm, t, NJ_C_TICKER, "getString", "()Ljava/lang/String;",
                          NULL, &ok);
             OK(l != NULL && ok && nj_string_equals_utf8(l, "breaking news"));
-            a[0] = sref(str(vm, "later"));
-            OK(nj_call(vm, t, NJ_C_TICKER, "setString", "(Ljava/lang/String;)V",
-                       a, NULL) == NJ_OK);
+            {
+                nj_field *phase = nj_field_lookup(vm, NJ_C_TICKER, "tkPhase",
+                                                  "I", 0);
+                OK(phase != NULL && nj_field_read_int(vm, t, phase) == 0);
+                if (phase) {
+                    nj_field_write_int(vm, t, phase, 17);
+                }
+                a[0] = sref(str(vm, "later"));
+                OK(nj_call(vm, t, NJ_C_TICKER, "setString",
+                           "(Ljava/lang/String;)V", a, NULL) == NJ_OK);
+                OK(phase != NULL && nj_field_read_int(vm, t, phase) == 0);
+            }
             l = call_ref(vm, t, NJ_C_TICKER, "getString", "()Ljava/lang/String;",
                          NULL, &ok);
             OK(l != NULL && nj_string_equals_utf8(l, "later"));
