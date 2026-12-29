@@ -297,6 +297,10 @@ static result run_loop(int enabled, int fail)
         /* Replacing the borrowed engine never transfers JIT ownership. */
         CHECK(nj_engine_install(vm, nj_engine_null()) == NJ_OK);
         nj_jit_disable(vm);
+        memset(&stats, 0xff, sizeof(stats));
+        CHECK(!nj_jit_get_stats(vm, &stats));
+        CHECK(!stats.metadata_bytes && !stats.compiled_blocks && !stats.bytecodes &&
+              !stats.faults && !stats.queries && !stats.block_lengths[4]);
         CHECK(nj_engine_current(vm) == nj_engine_null());
         CHECK(nj_jit_enable(vm) == NJ_ERR);
         nj_engine_uninstall(vm);
@@ -594,6 +598,25 @@ static void probe_contract(void)
     /* Snapshot includes the not-yet-flushed batch, even outside nj_exec. */
     CHECK(stats.executed_blocks == 1 && stats.bytecodes == NJ_JIT_MIN_BLOCK_INSNS);
 #endif
+    /* An empty quantum folds the pending batch without executing bytecodes.
+     * A second empty quantum must not count the batch again. */
+    {
+        nj_thread *th = nj_thread_create(vm, NULL, 0);
+        nj_jit_stats folded;
+        CHECK(th);
+        vm->cur = th;
+        for (i = 0; i < 2u; ++i) {
+            CHECK(nj_exec(vm, th, th->nframes) == NJ_OK);
+            CHECK(nj_jit_get_stats(vm, &folded));
+            CHECK(folded.compiled_blocks == stats.compiled_blocks);
+            CHECK(folded.executed_blocks == stats.executed_blocks);
+            CHECK(folded.bytecodes == stats.bytecodes);
+            CHECK(folded.queries == stats.queries);
+            CHECK(folded.negative_hits == stats.negative_hits);
+            CHECK(memcmp(folded.block_lengths, stats.block_lengths,
+                         sizeof(stats.block_lengths)) == 0);
+        }
+    }
     CHECK(nj_jit_set_mode(vm, NJ_JIT_MODE_PROBE_ONLY) == NJ_OK);
     CHECK(!nj_jit_probe(vm, &fr, 0, values, 128, &ticket));
     CHECK(attempts == 1 && frees == 0);

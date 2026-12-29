@@ -42,9 +42,10 @@
 #define JIT_CELL_HEAT_MASK 0x3fffu
 
 #define JIT_COUNTERS(X) \
-    X(executed_blocks) X(linked_blocks) X(bytecodes) X(method_map_evictions) X(queries) \
-    X(code_hits) X(cold_skips) X(negative_hits) X(probe_only_skips) \
-    X(budget_skips) X(stack_skips) X(faults)
+    X(executed_blocks) X(linked_blocks) X(bytecodes) X(method_map_evictions) X(faults)
+#define JIT_DETAILS(X) \
+    X(queries) X(code_hits) X(cold_skips) X(negative_hits) \
+    X(probe_only_skips) X(budget_skips) X(stack_skips)
 
 typedef struct nj_jit_method {
     const nj_method *method;
@@ -72,6 +73,7 @@ struct nj_jit {
     struct {
 #define JIT_U32(name) nj_u4 name;
         JIT_COUNTERS(JIT_U32)
+        JIT_DETAILS(JIT_U32)
 #undef JIT_U32
         nj_u4 block_lengths[5];
     } pending;
@@ -142,27 +144,30 @@ static void jit_probe_full_update(struct nj_jit *jit)
 #  define NJ_JIT_ENGINE_NAME "mips32-baseline"
 #endif
 
-static void jit_snapshot(const struct nj_jit *jit, nj_jit_stats *out)
-{
-    *out = jit->stats;
+/* Fold only enabled counters into a live or caller-owned snapshot.
+ * Engine returns need neither a copy of the cold fields nor a full
+ * nj_jit_stats temporary on the interpreter's native stack. */
 #if NJ_JIT_STATS
+static void jit_accumulate(const struct nj_jit *jit, nj_jit_stats *out)
+{
 #define JIT_ADD(name) out->name += jit->pending.name;
     JIT_COUNTERS(JIT_ADD)
-#undef JIT_ADD
+#if NJ_JIT_DETAILED_STATS
+    JIT_DETAILS(JIT_ADD)
     {
         unsigned i;
         for (i = 0; i < 5u; ++i) out->block_lengths[i] += jit->pending.block_lengths[i];
     }
 #endif
+#undef JIT_ADD
 }
+#endif
 
 #if NJ_JIT_HOST_SUPPORTED
 static void jit_flush(struct nj_jit *jit)
 {
 #if NJ_JIT_STATS
-    nj_jit_stats snapshot;
-    jit_snapshot(jit, &snapshot);
-    jit->stats = snapshot;
+    jit_accumulate(jit, &jit->stats);
     memset(&jit->pending, 0, sizeof(jit->pending));
 #else
     (void)jit;
@@ -272,8 +277,14 @@ nj_status nj_jit_set_mode(nj_vm *vm, nj_jit_mode mode)
 int nj_jit_get_stats(const nj_vm *vm, nj_jit_stats *out)
 {
     if (out) {
-        memset(out, 0, sizeof(*out));
-        if (vm && vm->jit) jit_snapshot(vm->jit, out);
+        if (vm && vm->jit) {
+            *out = vm->jit->stats;
+#if NJ_JIT_STATS
+            jit_accumulate(vm->jit, out);
+#endif
+        } else {
+            memset(out, 0, sizeof(*out));
+        }
     }
     return vm && vm->jit;
 }
