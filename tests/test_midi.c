@@ -1411,10 +1411,13 @@ int main(void)
         static nj_u1 chunk[4096];
         static const nj_u4 sizes[5] = { 1u, 7u, 64u, 512u, 4096u };
         static const nj_u1 left[] = { 0xB0, 10, 0 };        /* CC10 = 0, hard left */
+        /* The default piano decays. Also cross the attack and release of
+         * dry sustained saw, decaying saw and sustained triangle voices. */
+        static const nj_u1 programs[] = { 40u, 24u, 96u };
         nj_u1 file[512];
         nj_u4 pass;
 
-        for (pass = 0u; pass < 4u; pass++) {
+        for (pass = 0u; pass < 4u + sizeof(programs); pass++) {
             nj_u4 n, whole_frames = 0u, chans = 0u, total = 0u, k = 0u;
             nj_u1 *whole;
             struct nj_midi_stream *s;
@@ -1426,6 +1429,9 @@ int main(void)
             } else if (pass == 3u) {
                 /* Let slots go idle and become active again within a pull. */
                 n = build_phrase(file);
+            } else if (pass >= 4u) {
+                nj_u1 program[] = { 0xC0u, programs[pass - 4u] };
+                n = build_voiced(file, program, sizeof(program), 0u, 69u);
             } else {
                 n = build_voiced(file, (pass == 0u) ? NULL : left,
                                  (pass == 0u) ? 0u : (nj_u4)sizeof(left), 0u, 69u);
@@ -1443,7 +1449,7 @@ int main(void)
             check(nj_midi_stream_frames(s) >= whole_frames,
                   "the stream knows how long the song is");
             for (;;) {
-                nj_u4 want = sizes[k % 5u];
+                nj_u4 want = pass >= 4u ? 1u : sizes[k % 5u];
                 nj_u4 gotn, bytes;
                 k++;
                 /* pull() writes want * chans * 2 bytes: keep it inside chunk */

@@ -1809,6 +1809,46 @@ typedef struct {
     nj_s4 left, right, reverb, chorus;
 } mid_mix;
 
+static nj_s4 mid_tonal_sample(nj_u4 phase, nj_u4 wave)
+{
+    nj_s4 t = (nj_s4)(phase >> 16);
+    if (wave == MID_W_TRIANGLE)
+        t = (t < 32768) ? (t * 2 - 32768) : (98303 - t * 2);
+    else
+        t -= 32768;
+    return t * 3 / 4;
+}
+
+/* Return zero once a decaying voice falls silent. */
+static int mid_advance_decay(mid_voice *v)
+{
+    if (v->decay_left != 0u && v->amp > v->sustain) {
+        /* A struck note loses amplitude as its decay runs out,
+         * whether or not the file ever sends a note off, but only
+         * down to the level its family sustains at. */
+        v->decay_left--;
+        v->amp = mid_decay_amplitude(v);
+        if (v->amp <= v->sustain) {
+            v->amp = v->sustain;
+            if (v->sustain <= 0) {
+                v->active = 0;
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static inline nj_s4 mid_mix_tone(mid_mix *out, nj_u4 phase, nj_u4 wave, nj_s4 amp,
+                               nj_s4 lp, nj_u4 filt_recip, nj_u4 gl, nj_u4 gr)
+{
+    nj_s4 raw = mid_tonal_sample(phase, wave) * amp / 32768;
+    lp += ((raw - lp) * (nj_s4)filt_recip) >> 16;
+    out->left += (lp * (nj_s4)gl) >> 15;
+    out->right += (lp * (nj_s4)gr) >> 15;
+    return lp;
+}
+
 static int mid_mix_voice(mid_voice *v, mid_mix *mix, nj_u4 first, nj_u4 count)
 {
     nj_u4 j = v->start > first ? v->start - first : 0u;
@@ -1827,9 +1867,38 @@ static int mid_mix_voice(mid_voice *v, mid_mix *mix, nj_u4 first, nj_u4 count)
     const nj_u4 filt_recip = v->filt_recip, wave = v->wave;
     const nj_u4 rev = v->rev, chor = v->chor;
 
+    /* A dry saw or triangle often spans a whole block without a pitch
+     * envelope or attack. Its only amplitude changes are decay and release. */
+    if ((wave == MID_W_TRIANGLE || wave == MID_W_SAW) && !v->pitch_left &&
+        !rev && !chor && j < limit && first + j - v->start >= v->attack) {
+        const nj_u4 step = v->step, left = v->end - first;
+        const nj_u4 release = v->end ? v->release : 0u;
+        if ((!v->decay_left || v->amp <= v->sustain) &&
+            (!release || left - (limit - 1u) >= release)) {
+            nj_s4 amp = v->amp;
+            for (; j < limit; ++j) {
+                phase += step;
+                lp = mid_mix_tone(&mix[j], phase, wave, amp, lp, filt_recip, gl, gr);
+            }
+        } else {
+            for (; j < limit; ++j) {
+                nj_s4 amp;
+                if (!mid_advance_decay(v)) break;
+                amp = v->amp;
+                if (left - j < release)
+                    amp = amp * (nj_s4)(left - j) / (nj_s4)release;
+                phase += step;
+                lp = mid_mix_tone(&mix[j], phase, wave, amp, lp, filt_recip, gl, gr);
+            }
+        }
+        v->phase = phase;
+        v->lp = lp;
+        return v->active && limit == count;
+    }
+
     for (; j < limit; ++j) {
         nj_u4 i = first + j;
-        nj_s4 amp = v->amp;
+        nj_s4 amp;
         nj_u4 age;
         if (v->pitch_left != 0u) {
             v->pitch_mul -= v->pitch_dec;
@@ -1839,21 +1908,8 @@ static int mid_mix_voice(mid_voice *v, mid_mix *mix, nj_u4 first, nj_u4 count)
             }
             mid_set_step(v);
         }
-        if (v->decay_left != 0u && v->amp > v->sustain) {
-            /* A struck note loses amplitude as its decay runs out,
-             * whether or not the file ever sends a note off, but only
-             * down to the level its family sustains at. */
-            v->decay_left--;
-            v->amp = mid_decay_amplitude(v);
-            if (v->amp <= v->sustain) {
-                v->amp = v->sustain;
-                if (v->sustain <= 0) {
-                    v->active = 0;
-                    break;
-                }
-            }
-            amp = v->amp;
-        }
+        if (!mid_advance_decay(v)) break;
+        amp = v->amp;
         age = i - v->start;
         /*
          * The envelope each family asked for: an attack that is 2 ms on a
@@ -1883,12 +1939,8 @@ static int mid_mix_voice(mid_voice *v, mid_mix *mix, nj_u4 first, nj_u4 count)
          */
         {
             nj_s4 raw;
-            if (wave == MID_W_TRIANGLE) {
-                nj_s4 t = (nj_s4)(phase >> 16);
-                raw = (t < 32768) ? (t * 2 - 32768) : (98303 - t * 2);
-                raw = raw * 3 / 4;
-            } else if (wave == MID_W_SAW) {
-                raw = ((nj_s4)(phase >> 16) - 32768) * 3 / 4;
+            if (wave == MID_W_TRIANGLE || wave == MID_W_SAW) {
+                raw = mid_tonal_sample(phase, wave);
             } else if (wave == MID_W_NOISE
                        || wave == MID_W_DRUM) {
                 nj_s4 hiss;
