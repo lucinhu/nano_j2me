@@ -40,6 +40,38 @@ static void guards(nj_vm *vm, nj_method m, nj_value *args, const char *wrong_des
     m.owner->state = NJ_CLASS_READY;
 }
 
+static void check_int_tests(nj_vm *vm)
+{
+    /* getfield #7 already consumed. Test -128, then reload the same field
+     * and compare it against 7. Both taken and fall-through paths matter. */
+    nj_u1 b[] = {0x10, 0x80, 0x9f, 0, 13,
+                 0x2a, 0xb4, 0, 7, 0x10, 7, 0xa0, 0, 4, 3, 4};
+    nj_u4 pc = 0;
+    nj_u8 hits = vm->cp_cache_hits;
+    CHECK(interp_int_tests(vm, b, sizeof(b), &pc, 7, 7, -128) == 2 && pc == 15);
+    CHECK(vm->cp_cache_hits == hits);
+    pc = 0;
+    CHECK(interp_int_tests(vm, b, sizeof(b), &pc, 7, 7, 7) == 6 && pc == 14);
+    CHECK(vm->cp_cache_hits == ++hits);
+    pc = 0;
+    CHECK(interp_int_tests(vm, b, sizeof(b), &pc, 7, 7, 8) == 6 && pc == 15);
+    CHECK(vm->cp_cache_hits == ++hits);
+    pc = 0;
+    CHECK(interp_int_tests(vm, b, sizeof(b), &pc, 6, 7, 7) == 2 && pc == 5);
+    pc = 0;
+    CHECK(interp_int_tests(vm, b, sizeof(b), &pc, 7, 8, 7) == 2 && pc == 5);
+    pc = 0;
+    CHECK(interp_int_tests(vm, b, 13, &pc, 7, 7, 7) == 2 && pc == 5);
+    pc = 0;
+    b[15] = 0xa7;
+    CHECK(!interp_int_tests(vm, b, sizeof(b), &pc, 7, 7, -128) && pc == 0);
+    b[4] = 14;
+    CHECK(!interp_int_tests(vm, b, sizeof(b), &pc, 7, 7, -128) && pc == 0);
+    b[3] = b[4] = 0xff;
+    CHECK(!interp_int_tests(vm, b, sizeof(b), &pc, 7, 7, -128) && pc == 0);
+    CHECK(vm->cp_cache_hits == hits);
+}
+
 static void check_gated_scale(nj_vm *vm)
 {
     nj_u1 code[] = {
@@ -164,6 +196,7 @@ int main(void)
     vm = nj_vm_create(&port, 1024u * 1024u);
     CHECK(vm && vm->cp_cache_size);
     check_type_site(vm);
+    check_int_tests(vm);
     check_gated_scale(vm);
     guards(vm, mul, a, "(J)I");
     guards(vm, from, a, "(F)F");

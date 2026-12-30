@@ -56,6 +56,7 @@ typedef enum nj_status {
 #define NJ_ACC_STATIC       0x0008
 #define NJ_ACC_FINAL        0x0010
 #define NJ_ACC_SYNCHRONIZED 0x0020
+#define NJ_ACC_VOLATILE     0x0040
 #define NJ_ACC_NATIVE       0x0100
 #define NJ_ACC_ABSTRACT     0x0400
 #define NJ_ACC_INTERFACE    0x0200

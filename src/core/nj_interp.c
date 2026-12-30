@@ -1345,6 +1345,48 @@ typedef struct {
     nj_class *owner;
     nj_u2 index, offset;
 } interp_int_field;
+
+/* A state test commonly compares the same instance field against several
+ * constants. The first getfield has already checked the receiver and read
+ * the int. Reuse that value only while local 0 still names this receiver,
+ * across forward comparisons with exactly the same pool index. No call,
+ * store, scheduler boundary or exception can intervene. */
+static unsigned interp_int_tests(nj_vm *vm, const nj_u1 *c, nj_u4 length,
+                                 nj_u4 *pc, nj_u4 budget, nj_u2 index, nj_s4 value)
+{
+    nj_u4 at = *pc, extra = 0;
+    while (length - at >= 5u && c[at] == 0x10 &&
+           (c[at + 2] == 0x9f || c[at + 2] == 0xa0)) {
+        nj_s2 delta = (nj_s2)(((nj_u2)c[at + 3] << 8) | c[at + 4]);
+        int take = (value == (nj_s1)c[at + 1]) == (c[at + 2] == 0x9f);
+        if (take && (delta <= 0 || (nj_u4)delta >= length - at - 2u)) break;
+        if (take) {
+            nj_u1 next = c[at + 2u + (nj_u4)delta];
+            if (next == 0xa7 || next == 0xc8) break; /* let jump threading run */
+        }
+        at += take ? 2u + (nj_u4)delta : 5u;
+        if (extra) vm->cp_cache_hits++;
+        extra += extra ? 4u : 2u;
+        *pc = at;
+        if (extra + 4u >= budget || length - at < 9u ||
+            c[at] != 0x2a || c[at + 1] != 0xb4 ||
+            (((nj_u2)c[at + 2] << 8) | c[at + 3]) != index) break;
+        at += 4u;
+    }
+    return extra;
+}
+
+/* Also cache nonvolatile ints read before a byte constant. */
+#define NJ_CACHE_READ() do {                                              \
+        if (njgf_o_ && njgf_f_->ptype == NJ_PT_INT &&                     \
+            njgf_e_->kind == NJ_LINK_FIELD_INST &&                        \
+            !(njgf_f_->flags & (NJ_ACC_STATIC | NJ_ACC_VOLATILE)) &&      \
+            pc < code_len && code[pc] == 0x10)                            \
+            int_fields[njgf_idx_ & 7u] = (interp_int_field){              \
+                m->owner, njgf_idx_, njgf_f_->offset };                   \
+    } while (0)
+#else
+#define NJ_CACHE_READ() ((void)0)
 #endif
 
 /*
@@ -1434,6 +1476,7 @@ typedef struct {
             sp++;                                                         \
             break;                                                        \
         default:                                                          \
+            NJ_CACHE_READ();                                              \
             sp->i = nj_field_read_int_fast(vm, njgf_o_, njgf_f_);         \
             sp++;                                                         \
             NJ_GETFIELD_CHAIN_MAYBE();                                    \
@@ -3126,6 +3169,21 @@ L_loop_edge:
                         THROW("java/lang/VerifyError", "getfield receiver is not an object reference");
                     sp[-1].i = *(const nj_s4 *)((const nj_u1 *)o + site->offset);
                     vm->cp_cache_hits++;
+                    if (pc < code_len && code[pc] == 0x10 && quantum > 2u &&
+                        sp > stack && sp < stack_limit && m->max_locals && locals[0].r == o
+#if NJ_ENABLE_DEBUG
+                        && !vm->trace
+#endif
+                    ) {
+                        unsigned n = interp_int_tests(vm, code, code_len, &pc,
+                                                      quantum, idx, sp[-1].i);
+                        if (n) {
+                            insns_ += n;
+                            quantum -= n;
+                            sp--;
+                            DISPATCH();
+                        }
+                    }
                     DISPATCH();
                 }
             }
@@ -3249,10 +3307,9 @@ L_loop_edge:
                               "putfield receiver is not an object reference");
                 }
 #if !NJ_THREADED_DISPATCH && !NJ_ENABLE_SUPERINSTR
-                /* Populate on writes: frequently updated counters benefit
-                 * without evicting hot entries for read-only fields. */
+                /* Cache frequently updated counters as well. */
                 if (o && f->ptype == NJ_PT_INT && e->kind == NJ_LINK_FIELD_INST &&
-                    !(f->flags & NJ_ACC_STATIC))
+                    !(f->flags & (NJ_ACC_STATIC | NJ_ACC_VOLATILE)))
                     *site = (interp_int_field){ m->owner, idx, f->offset };
 #endif
                 nj_field_write_int_fast(vm, o, f, v);
