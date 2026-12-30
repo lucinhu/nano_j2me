@@ -288,6 +288,50 @@ static nj_u4 sw_span_clamp565(const m3g_span *p)
     return drawn;
 }
 
+/* Repeating RGBA decals over RGB565: ALPHA_ADD and MODULATE read the
+ * existing colour and depth but never change depth. Keep separate divides
+ * at tile seams. REPLACE textures without alpha inherit the material alpha. */
+static nj_u4 sw_span_decal565(const m3g_span *p)
+{
+    const m3g_sw *sw = p->sw;
+    const int w = sw->tex_w, h = sw->tex_h;
+    const nj_u1 *tex = sw->tex;
+    const nj_s4 *z = p->z + p->o;
+    nj_u1 *dst = p->drow;
+    float g = p->pg, s = p->ph, t = p->pk;
+    const float dg = p->dxg, ds = p->dxh, dt = p->dxk;
+    const int count = p->xr - p->xl + 1;
+    const int add = sw->blend == 65;
+    m3g_z zi = p->zi;
+    nj_u4 drawn = 0;
+    for (int i = 0; i < count; ++i, dst += 2, g += dg, s += ds, t += dt) {
+        nj_s4 key = p->depth_constant ? p->constant_key : m3g_z_next(&zi, i);
+        if (key <= 0 || key < z[i]) continue;
+        int x = sw_repeat_pow2_coord(s / g, w);
+        int y = sw_repeat_pow2_coord(t / g, h);
+        const nj_u1 *rgba = tex + ((nj_size)y * w + x) * 4u;
+        nj_u4 d = m3g_pixel_read(dst, NJ_PIXFMT_RGB565);
+        nj_u4 r = (d >> 16) & 255u, green = (d >> 8) & 255u, b = d & 255u;
+        if (add) {
+            nj_u4 a = sw_tex_alpha(sw, rgba[3], p->flat);
+            r += sw_div255(rgba[0] * a);
+            green += sw_div255(rgba[1] * a);
+            b += sw_div255(rgba[2] * a);
+            if (r > 255u) r = 255u;
+            if (green > 255u) green = 255u;
+            if (b > 255u) b = 255u;
+        } else {
+            r = sw_div255(rgba[0] * r);
+            green = sw_div255(rgba[1] * green);
+            b = sw_div255(rgba[2] * b);
+        }
+        nj_u2 c = (nj_u2)(((r >> 3) << 11) | ((green >> 2) << 5) | (b >> 3));
+        memcpy(dst, &c, sizeof(c));
+        drawn = 1;
+    }
+    return drawn;
+}
+
 static nj_u4 sw_span_flat_tex565(const m3g_span *p)
 {
     int px;

@@ -690,6 +690,39 @@ static void cases(int format)
         CHECK((depth(&t)[160 * W + 60] != 0) == (mode & 1));
         CHECK((depth(&t)[160 * W + 180] != 0) == ((mode & 3) == 1));
     }
+    /* Repeat REPLACE decals with ALPHA_ADD / MODULATE, including a
+     * translucent column, sloped depth and an unaligned RGB565 target.
+     * The ARGB path is the independent reference. */
+    for (mode = 65; mode <= 66; ++mode) {
+        target *both[2] = {&t, &r};
+        for (int i = 0; i < 2; ++i) {
+            target *c = both[i];
+            nj_value a[2];
+            fill(c, background);
+            geometry(c, -4, 3);
+            nj_s2 *p = (nj_s2 *)nj_array_data(c->positions);
+            p[5] = p[11] = -6;
+            texture(c, 0xffc15329u, 0x75348159u);
+            a[0].i = a[1].i = 241;
+            call(c, c->tex, C("Texture2D"), "setWrapping", "(II)V", a);
+            integer(c, c->tex, C("Texture2D"), "setBlending", "(I)V", 228);
+            integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", mode);
+            integer(c, c->cm, C("CompositingMode"), "setDepthWriteEnable", "(Z)V", 0);
+            a[0].f = 0.f;
+            call(c, c->cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", a);
+            clear(c);
+            render(c);
+        }
+        compare(&t, &r);
+        CHECK(pixel(&t, 60, 160) != pixel(&t, 180, 160));
+        CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
+        CHECK(depth(&t)[160 * W + 60] == 0);
+    }
+    for (int i = 0; i < 2; ++i) {
+        target *c = i ? &r : &t;
+        integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", 64);
+        integer(c, c->cm, C("CompositingMode"), "setDepthWriteEnable", "(Z)V", 1);
+    }
     /* A horizontal span can reuse one texture row only while both
      * perspective accumulators are invariant. Tilt the same quad across
      * X for the second draw, and compare both with the ARGB renderer. */
