@@ -1007,15 +1007,15 @@ static void x64_emit(nj_vm *vm, x64_writer *w, const x64_bytecode *b,
         nj_s4 imm = (nj_s4)b->immediate;
         x64_ld32(w, X64_RAX, X64_LOCALS_ARG, local);
         if (imm >= -128 && imm <= 127) {
-            unsigned mag = (unsigned)(imm < 0 ? -imm : imm);
-            /* add/sub r32, imm8: 83 /0 or 83 /5 */
+            /* ADD sign-extends imm8, including 0x80 (-128). Negating
+             * the operand for SUB cannot represent +128 in that byte. */
             x64_rex(w, 0, 0, X64_RAX);
             x64_u8(w, 0x83u);
-            x64_u8(w, 0xc0u | ((imm < 0 ? 5u : 0u) << 3) | X64_RAX);
-            x64_u8(w, mag & 0xffu);
+            x64_u8(w, 0xc0u | X64_RAX);
+            x64_u8(w, (unsigned)imm & 0xffu);
         } else {
-            x64_mov32_imm(w, X64_RCX, (nj_u4)imm);
-            x64_arith32(w, imm < 0 ? 0x29u : 0x01u, X64_RAX, X64_RCX);
+            x64_u8(w, 0x05u); /* add eax, imm32 */
+            x64_u32(w, (nj_u4)imm);
         }
         x64_st32(w, X64_RAX, X64_LOCALS_ARG, local);
         return;

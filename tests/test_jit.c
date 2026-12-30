@@ -315,6 +315,63 @@ static result run_loop(int enabled, int fail)
     return r;
 }
 
+/* Keep a nop between iinc and goto so both paths execute identical
+ * quanta even when the interpreter fuses adjacent instructions. */
+static nj_s4 run_iinc(int enabled, int delta)
+{
+    nj_u1 code[NJ_JIT_MIN_BLOCK_INSNS + 10] = {0};
+    unsigned end = 0;
+    nj_port port;
+    nj_vm *vm;
+    nj_thread *th;
+    nj_method m;
+    nj_jit_stats stats;
+    nj_s4 value;
+    if (delta < -128 || delta > 127) {
+        code[end++] = 0xc4; code[end++] = 0x84;
+        code[end++] = 0; code[end++] = 0;
+        code[end++] = (nj_u1)((unsigned)delta >> 8);
+    } else {
+        code[end++] = 0x84; code[end++] = 0;
+    }
+    code[end++] = (nj_u1)delta;
+    end += NJ_JIT_MIN_BLOCK_INSNS;
+    code[end] = 0xa7;
+    code[end + 1] = (nj_u1)((0u - end) >> 8);
+    code[end + 2] = (nj_u1)(0u - end);
+    memset(&m, 0, sizeof(m));
+    m.name = "signedIinc"; m.desc = "()V";
+    m.code = code; m.code_len = end + 3;
+    m.max_locals = 1; m.max_stack = 1;
+    CHECK(nj_port_headless(&port) == NJ_OK);
+    vm = nj_vm_create(&port, 1024u * 1024u);
+    CHECK(vm && nj_jit_enable(vm) == NJ_OK);
+    if (!enabled) nj_jit_disable(vm);
+    th = nj_thread_create(vm, NULL, 0);
+    CHECK(th && nj_frame_push(vm, th, &m, th->top, 0) == NJ_OK);
+    vm->cur = th;
+    th->frames[0].locals[0].i = 0;
+    CHECK(nj_exec(vm, th, 0) == NJ_ERR_YIELD);
+    value = th->frames[0].locals[0].i;
+    if (enabled) {
+        CHECK(nj_jit_get_stats(vm, &stats) && stats.compiled_blocks > 0);
+        if (NJ_JIT_STATS) CHECK(stats.executed_blocks > 0);
+    }
+    nj_vm_destroy(vm);
+    nj_port_shutdown(&port);
+    return value;
+}
+
+static void signed_iinc(void)
+{
+    static const int values[] = {-32768, -129, -128, -1, 0, 127, 128, 32767};
+    unsigned i;
+    for (i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+        nj_s4 expected = run_iinc(0, values[i]);
+        CHECK(run_iinc(1, values[i]) == expected);
+    }
+}
+
 #if NJ_JIT_MAX_BLOCK_INSNS >= 4
 typedef struct cached_guard_log {
     nj_vm *vm;
@@ -1405,6 +1462,7 @@ int main(void)
         CHECK(a.a == c.a && a.b == c.b && a.pc == c.pc && a.insns == c.insns);
         CHECK(a.a == d.a && a.b == d.b && a.pc == d.pc && a.insns == d.insns);
         CHECK(a.a == e.a && a.b == e.b && a.pc == e.pc && a.insns == e.insns);
+        signed_iinc();
         cached_guard_after_allocation();
         guards();
 #if NJ_JIT_HOST_ARM64 || NJ_JIT_HOST_X86_64
