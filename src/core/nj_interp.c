@@ -1556,15 +1556,21 @@ static inline nj_s4 interp_f2i(float f)
  * keep a receiver or a pointer into the growable constant-pool cache. */
 typedef struct {
     const nj_method *method;
-    union { nj_u4 bits; float scale; const nj_field *field; } operand;
+    union {
+        nj_u4 bits;
+        float scale;
+        const nj_field *field;
+        struct { nj_u2 factor, gate; } slots;
+    } operand;
 } interp_leaf;
 
-enum { LEAF_FIXED, LEAF_I2F, LEAF_F2I, LEAF_BITS, LEAF_VALUE, LEAF_ZERO, LEAF_INT_AT, LEAF_COUNT };
+enum { LEAF_FIXED, LEAF_I2F, LEAF_F2I, LEAF_BITS, LEAF_VALUE, LEAF_ZERO, LEAF_INT_AT,
+       LEAF_GATED_SCALE, LEAF_COUNT };
 
 static int interp_leaf_decode(nj_vm *vm, const nj_method *m, unsigned kind, interp_leaf *plan)
 {
     static const char *const desc[LEAF_COUNT] = {
-        "(II)I", "(I)F", "(F)I", "(J)Z", "()Z", "()Z", "(I)I"
+        "(II)I", "(I)F", "(F)I", "(J)Z", "()Z", "()Z", "(I)I", "(I)I"
     };
     const nj_u1 *c = m->code;
     if (!m->owner || m->owner->state != NJ_CLASS_READY || !m->desc ||
@@ -1596,6 +1602,26 @@ static int interp_leaf_decode(nj_vm *vm, const nj_method *m, unsigned kind, inte
                 (m->owner->cp_info[idx] & 15u) != NJ_CP_FLOAT) return 0;
             plan->operand.bits = bits;
         }
+    } else if (kind == LEAF_GATED_SCALE) {
+        /* int v = (x * scale >> shift) + bias; if (!enabled) v = fallback;
+         * Both getstatics must already have completed class initialization.
+         * Cache slot numbers only: a class load can relocate vm->statics. */
+        const nj_field *factor, *gate;
+        if (!(m->flags & NJ_ACC_STATIC) || m->arg_slots != 1u ||
+            m->max_locals != 2u || m->max_stack < 2u ||
+            c[0] != 0x1a || c[1] != 0xb2 || c[4] != 0x68 ||
+            c[5] < 2 || c[5] > 8 || c[6] != 0x7a || c[7] != 0x10 ||
+            c[9] != 0x60 || c[10] != 0x3c || c[11] != 0xb2 ||
+            (c[14] != 0x99 && c[14] != 0x9a) || c[15] || c[16] != 6 ||
+            c[17] != 0x10 || c[19] != 0x3c || c[20] != 0x1b || c[21] != 0xac)
+            return 0;
+        factor = nj_bc_static_field(vm, m->owner, (c[2] << 8) | c[3]);
+        gate = nj_bc_static_field(vm, m->owner, (c[12] << 8) | c[13]);
+        if (!factor || factor->ptype != NJ_PT_INT || factor->owner->state != NJ_CLASS_READY ||
+            !gate || gate->ptype != NJ_PT_BOOLEAN || gate->owner->state != NJ_CLASS_READY)
+            return 0;
+        plan->operand.slots.factor = factor->offset;
+        plan->operand.slots.gate = gate->offset;
     } else if (kind == LEAF_INT_AT) {
         const nj_field *f;
         /* aload_0; getfield [I; iload_1; iaload; ireturn */
@@ -1651,16 +1677,35 @@ static unsigned interp_leaf_run(nj_vm *vm, const nj_method *m, nj_value *args,
     ) return 0;
 #endif
     switch (m->code_len) {
-    case 6: kind = m->code[0] == 0x1a ? LEAF_I2F : LEAF_F2I; break;
+    case 6:
+        if (m->code[0] != 0x1a && m->code[0] != 0x22) return 0;
+        kind = m->code[0] == 0x1a ? LEAF_I2F : LEAF_F2I;
+        break;
     case 7: kind = LEAF_INT_AT; break;
     case 10: kind = LEAF_FIXED; break;
-    case 11: kind = LEAF_ZERO; break;
+    case 11:
+        if (m->code[10] != 0xac || m->code[9] != 3) return 0;
+        kind = LEAF_ZERO;
+        break;
     case 12: kind = LEAF_VALUE; break;
     case 15: kind = LEAF_BITS; break;
+    case 22: kind = LEAF_GATED_SCALE; break;
     default: return 0;
     }
     plan = &plans[kind];
     if (plan->method != m && !interp_leaf_decode(vm, m, kind, plan)) return 0;
+    if (kind == LEAF_GATED_SCALE) {
+        const nj_u1 *c = m->code;
+        nj_u4 product = (nj_u4)args[0].i * (nj_u4)vm->statics[plan->operand.slots.factor].i;
+        const nj_u1 *gate = (const nj_u1 *)&vm->statics[plan->operand.slots.gate];
+        if ((*gate != 0) == (c[14] == 0x9a)) {
+            nj_s4 scaled = (nj_s4)product >> ((c[5] - 3u) & 31u);
+            args[0].i = (nj_s4)((nj_u4)scaled + (nj_u4)(nj_s1)c[8]);
+            return 12;
+        }
+        args[0].i = (nj_s1)c[18];
+        return 14;
+    }
     if (kind == LEAF_FIXED) {
         /* (int) (((long) a * b) >> shift), including negative products. */
         nj_s8 p = (nj_s8)args[0].i * args[1].i;
@@ -3236,7 +3281,8 @@ L_loop_edge:
              * of this receiver; a miss must redo normal resolution. */
             struct leaf_site *site = &leaf_sites[idx & 1u];
             if (site->owner == m->owner && site->cp == idx && site->op == op &&
-                quantum > 9u && site->slots <= sp - stack && th->nframes < NJ_MAX_FRAMES &&
+                quantum > (site->target->code_len == 22u ? 14u : 9u) &&
+                site->slots <= sp - stack && th->nframes < NJ_MAX_FRAMES &&
                 (nj_u4)(th->stack_end - sp) >= (nj_u4)site->target->max_stack + 4u
 #if NJ_ENABLE_DEBUG
                 && !vm->trace
@@ -3496,7 +3542,8 @@ L_loop_edge:
 #endif
             /* Leave frame overflow, monitor acquisition, tracing and any
              * partial quantum to the ordinary interpreter. */
-            if (target->code && target->code_len <= 15u && quantum > 9u &&
+            if (target->code && ((target->code_len <= 15u && quantum > 9u) ||
+                                 (target->code_len == 22u && quantum > 14u)) &&
                 total <= sp - stack && th->nframes < NJ_MAX_FRAMES &&
                 (nj_u4)(th->stack_end - sp) >= (nj_u4)target->max_stack + 4u
 #if NJ_ENABLE_DEBUG

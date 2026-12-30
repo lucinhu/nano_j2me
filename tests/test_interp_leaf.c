@@ -40,6 +40,69 @@ static void guards(nj_vm *vm, nj_method m, nj_value *args, const char *wrong_des
     m.owner->state = NJ_CLASS_READY;
 }
 
+static void check_gated_scale(nj_vm *vm)
+{
+    nj_u1 code[] = {
+        0x1a,0xb2,0,1,0x68,0x07,0x7a,0x10,0xf7,0x60,0x3c,
+        0xb2,0,2,0x9a,0,6,0x10,0xee,0x3c,0x1b,0xac
+    };
+    nj_class c = {.name="Scale", .state=NJ_CLASS_READY, .cp_count=3};
+    nj_class cfg = {.name="Config", .state=NJ_CLASS_LINKED};
+    nj_field fields[2] = {
+        {.owner=&cfg, .flags=NJ_ACC_STATIC, .ptype=NJ_PT_INT, .desc="I", .offset=0},
+        {.owner=&cfg, .flags=NJ_ACC_STATIC, .ptype=NJ_PT_BOOLEAN, .desc="Z", .offset=1}
+    };
+    nj_method m = {.owner=&c, .desc="(I)I", .code=code, .code_len=sizeof(code),
+                   .flags=NJ_ACC_STATIC, .max_stack=2, .max_locals=2, .arg_slots=1};
+    nj_value args[3] = {{0}}, slots[2] = {{0}}, moved[2] = {{0}};
+    nj_value *saved = vm->statics;
+    nj_u4 count = vm->nstatics;
+    nj_cpentry *e[2];
+    interp_leaf plans[LEAF_COUNT] = {{0}};
+    vm->statics = slots;
+    vm->nstatics = 2;
+    reject(vm, m, args); /* unresolved */
+    for (unsigned j = 0; j < 2; ++j) {
+        unsigned i = nj_cp_key_hash(&c, j+1) & (vm->cp_cache_size - 1u);
+        while (vm->cp_cache[i].used) i = (i+1u) & (vm->cp_cache_size - 1u);
+        e[j] = &vm->cp_cache[i];
+        *e[j] = (nj_cpentry){.used=1, .cls=&c, .cp_index=j+1,
+                             .kind=NJ_LINK_FIELD_STATIC, .target=&fields[j]};
+    }
+    reject(vm, m, args); /* class initialization still required */
+    cfg.state = NJ_CLASS_READY;
+    guards(vm, m, args, "(F)I");
+    code[16] = 5; reject(vm, m, args); code[16] = 6;
+    fields[1].ptype = NJ_PT_BYTE; reject(vm, m, args);
+    fields[1].ptype = NJ_PT_BOOLEAN;
+    vm->nstatics = 1; reject(vm, m, args); vm->nstatics = 2;
+    slots[0].i = 3;
+    args[0].i = 128;
+    CHECK(interp_leaf_run(vm, &m, args, plans) == 14 && args[0].i == -18);
+    *(nj_u1 *)&slots[1] = 1;
+    args[0].i = -17;
+    CHECK(interp_leaf_run(vm, &m, args, plans) == 12 && args[0].i == -13);
+    /* Growing the static table must not leave a cached address behind. */
+    vm->statics = moved;
+    moved[0].i = 2;
+    *(nj_u1 *)&moved[1] = 1;
+    args[0].i = 0x7fffffff;
+    CHECK(interp_leaf_run(vm, &m, args, plans) == 12 && args[0].i == -10);
+    memset(plans, 0, sizeof(plans));
+    code[14] = 0x99;
+    code[5] = 3; /* shift zero */
+    args[0].i = 2;
+    CHECK(interp_leaf_run(vm, &m, args, plans) == 14 && args[0].i == -18);
+    *(nj_u1 *)&moved[1] = 0;
+    moved[0].i = 0x40000000;
+    args[0].i = 2;
+    CHECK(interp_leaf_run(vm, &m, args, plans) == 12 && args[0].i == 0x7ffffff7);
+    vm->statics = saved;
+    vm->nstatics = count;
+    *e[1] = (nj_cpentry){0};
+    *e[0] = (nj_cpentry){0};
+}
+
 static void check_type_site(nj_vm *vm)
 {
     static const nj_u1 bytes[] = {0, 0, 2, 0, 4};
@@ -101,6 +164,7 @@ int main(void)
     vm = nj_vm_create(&port, 1024u * 1024u);
     CHECK(vm && vm->cp_cache_size);
     check_type_site(vm);
+    check_gated_scale(vm);
     guards(vm, mul, a, "(J)I");
     guards(vm, from, a, "(F)F");
     guards(vm, to, a, "(I)I");
