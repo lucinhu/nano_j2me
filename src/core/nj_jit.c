@@ -900,7 +900,22 @@ static nj_u4 jit_execute(nj_vm *vm, nj_frame *fr, nj_u4 *pc, nj_value **sp,
          * goes back through normal heat, budget and allocation policy. */
         if (chain && e->block.link_exit == which + 1u && !e->link) {
             nj_u4 target = nj_jit_follow_goto(e->method, *pc);
-            nj_jit_entry *next = jit_entry_find(jit, e->method, target, NULL);
+            /* A live map already identifies the successor slot. Most
+             * unlinked exits lead to interpreted code, so avoid scanning
+             * a whole set on every visit. An empty cell can also mean
+             * the map was rebuilt while its code survived. */
+            nj_jit_entry *next = NULL;
+            nj_u2 cell = 0;
+            if (jit->cur_method == e->method && jit->cur_map &&
+                target < e->method->code_len)
+                cell = jit->cur_map[target];
+            if (cell & JIT_CELL_COMPILED) {
+                nj_jit_entry *slot = &jit->entries[cell & JIT_CELL_SLOT_MASK];
+                if (slot->code && slot->method == e->method && slot->pc == target)
+                    next = slot;
+            } else if (!cell) {
+                next = jit_entry_find(jit, e->method, target, NULL);
+            }
             if (next && next->bucket_next >= 0) e->link = next;
         }
 #endif

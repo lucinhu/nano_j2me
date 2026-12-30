@@ -380,7 +380,7 @@ Tracing bypasses native execution so per-bytecode trace output remains available
 | Limit macro | Default | Meaning |
 |---|---:|---|
 | `NJ_JIT_CACHE_ENTRIES` | 64 | Total executable-code entries per VM, up to 1024 |
-| `NJ_JIT_CACHE_WAYS` | 2 | 1, 2 or 4 ways; entry count must be divisible by ways |
+| `NJ_JIT_CACHE_WAYS` | 2 | 1, 2, 4 or 8 ways. Entry count must be divisible by ways |
 | `NJ_JIT_METHOD_ENTRIES` | 32 | Mapped methods, up to 1024; least-recently-used map is recycled |
 | `NJ_JIT_METHOD_ARENA_BYTES` | 4096 | Fixed probe-map arena, even byte size from 256 to 1048576 (one 16-bit cell per bytecode) |
 | `NJ_JIT_MAX_FAULTS` | 12 | Guarded instructions per block before it must end |
