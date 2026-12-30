@@ -310,6 +310,12 @@ static nj_u4 sw_span_decal565(const m3g_span *p)
         int x = sw_repeat_pow2_coord(s / g, w);
         int y = sw_repeat_pow2_coord(t / g, h);
         const nj_u1 *rgba = tex + ((nj_size)y * w + x) * 4u;
+        /* Black adds nothing; white modulation leaves every channel
+         * unchanged. RGB565 expansion and packing round-trip exactly.
+         * The fragment still passed depth, even when no store is needed. */
+        drawn = 1;
+        if (add ? !(rgba[0] | rgba[1] | rgba[2])
+                : (rgba[0] & rgba[1] & rgba[2]) == 255) continue;
         nj_u4 d = m3g_pixel_read(dst, NJ_PIXFMT_RGB565);
         nj_u4 r = (d >> 16) & 255u, green = (d >> 8) & 255u, b = d & 255u;
         if (add) {
@@ -327,7 +333,6 @@ static nj_u4 sw_span_decal565(const m3g_span *p)
         }
         nj_u2 c = (nj_u2)(((r >> 3) << 11) | ((green >> 2) << 5) | (b >> 3));
         memcpy(dst, &c, sizeof(c));
-        drawn = 1;
     }
     return drawn;
 }

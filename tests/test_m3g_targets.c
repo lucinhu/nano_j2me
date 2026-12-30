@@ -717,6 +717,19 @@ static void cases(int format)
         CHECK(pixel(&t, 60, 160) != pixel(&t, 180, 160));
         CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
         CHECK(depth(&t)[160 * W + 60] == 0);
+        /* A fully neutral decal must preserve the quantized destination
+         * and depth, even with a different alpha in each column. */
+        nj_u4 neutral = mode == 65 ? 0u : 0xffffffu;
+        for (int i = 0; i < 2; ++i) {
+            target *c = both[i];
+            fill(c, background);
+            texture(c, neutral | 0xff000000u, neutral | 0x75000000u);
+            clear(c);
+            render(c);
+        }
+        compare(&t, &r);
+        CHECK(pixel(&t, 60, 160) == background && pixel(&t, 180, 160) == background);
+        CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
     }
     for (int i = 0; i < 2; ++i) {
         target *c = i ? &r : &t;
