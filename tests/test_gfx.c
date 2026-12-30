@@ -2061,8 +2061,8 @@ static void test_image_region_limits(tctx *t)
     ts_free(&expected);
 }
 
-/* Put clear, opaque and mixed groups in destination order for every
- * transform. The clipped row ends with a partial group. */
+/* Exercise all four tail lengths in destination order. Alternate rows
+ * start with a mixed group and continue with opaque and clear runs. */
 static void test_paint565_transformed_groups(tctx *t)
 {
     enum { IW = 25, IH = 23, W = 23, H = 21, TARGET = 26 };
@@ -2076,10 +2076,10 @@ static void test_paint565_transformed_groups(tctx *t)
         ts_init(&ref, TARGET, TARGET, NJ_PIXFMT_RGB565, pad, C_WHITE);
         nj_gfx_init(&g, &actual.s);
         nj_gfx_translate(&g, 1, 1);
-        nj_gfx_set_clip(&g, 1, 0, 19, TARGET - 1);
-
+        for (int width = 16; width <= 19; ++width)
         for (int tr = 0; tr < 8; ++tr) {
             int transform = TRANS_CASES[tr].transform;
+            nj_gfx_set_clip(&g, 1, 0, width, TARGET - 1);
             ts_clear(&actual, C_WHITE);
             ts_clear(&ref, C_WHITE);
             memset(pixels, 0x5a, sizeof pixels);
@@ -2087,11 +2087,12 @@ static void test_paint565_transformed_groups(tctx *t)
                 for (int x = 0; x < W; ++x) {
                     int i, j;
                     ref_transform(transform, x, y, W, H, &i, &j);
-                    nj_u4 alpha = i < 5 ? 0 : i < 9 ? 255 : (nj_u4)(1 + 11 * i);
+                    int pos = (j & 1) ? 20 - i : i;
+                    nj_u4 alpha = pos < 5 ? 0 : pos < 9 ? 255 : (nj_u4)(1 + 11 * pos);
                     nj_u4 rgb = ((nj_u4)(x + y * IW) * 2654435761u) & 0x00ffffffu;
                     nj_u4 color = (alpha << 24) | rgb;
                     pixels[(y + 1) * IW + x + 1] = color;
-                    if (i >= 1 && i < 20) nj_gfx_blend_pixel(&ref.s, i + 1, j + 1, color, 255);
+                    if (i >= 1 && i <= width) nj_gfx_blend_pixel(&ref.s, i + 1, j + 1, color, 255);
                 }
             }
             nj_gfx_draw_region(&g, &img, 1, 1, W, H, transform,

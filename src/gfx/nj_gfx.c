@@ -2427,12 +2427,29 @@ static inline int nj_paint565_group(nj_u1 *dp, nj_u4 a, nj_u4 b, nj_u4 c, nj_u4 
 static void nj_paint565_strided(nj_u1 *dp, const nj_u1 *src, size_t off, size_t step,
                                int n, int grouped)
 {
-    int i, mixed = 0;
+    /* A vertical flip retains forward pixel order within each row.
+     * Reuse the aligned row painter for disjoint views. */
+    if (grouped && step == 4 && ((uintptr_t)dp & 1u) == 0 &&
+        ((uintptr_t)(src + off) & 3u) == 0) {
+        nj_rgb565_paint_row((nj_u2 *)dp, (const nj_u4 *)(src + off), n);
+        return;
+    }
+    int i = 0, mixed = 0;
     int group_end = grouped ? n - 4 : -1;
-    for (i = 0; i <= group_end && !mixed; i += 4, off += 4 * step, dp += 8) {
-        mixed = nj_paint565_group(dp, nj_word_get(src + off, 0),
-            nj_word_get(src + (off + step), 0), nj_word_get(src + (off + 2 * step), 0),
-            nj_word_get(src + (off + 3 * step), 0));
+    /* Rotations and horizontal flips preserve word alignment when the
+     * source origin and byte step are aligned. Check once per row. */
+    if (grouped && (((uintptr_t)src | off | step) & 3u) == 0) {
+        for (; i <= group_end && !mixed; i += 4, off += 4 * step, dp += 8) {
+            mixed = nj_paint565_group(dp, *(const nj_u4 *)(src + off),
+                *(const nj_u4 *)(src + (off + step)), *(const nj_u4 *)(src + (off + 2 * step)),
+                *(const nj_u4 *)(src + (off + 3 * step)));
+        }
+    } else {
+        for (; i <= group_end && !mixed; i += 4, off += 4 * step, dp += 8) {
+            mixed = nj_paint565_group(dp, nj_word_get(src + off, 0),
+                nj_word_get(src + (off + step), 0), nj_word_get(src + (off + 2 * step), 0),
+                nj_word_get(src + (off + 3 * step), 0));
+        }
     }
     for (; i < n; ++i, off += step, dp += 2)
         nj_paint565_pixel(dp, nj_word_get(src + off, 0));
