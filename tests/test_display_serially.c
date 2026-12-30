@@ -693,6 +693,44 @@ static void test_canvas_input_cadence(void)
     end(&f);
 }
 
+/* A timer can spend several scheduler slices updating a level before it
+ * requests the next paint. Input should reach Java without exposing that
+ * partial state to an extra paint from the frame pump. */
+static void test_timer_canvas_cadence(void)
+{
+    fixture f;
+    nj_ref c;
+    int paints, key, i;
+    if (!begin(&f, "input during a multi-slice Canvas timer")) return;
+    c = canvas(0);
+    frame();
+    CHECK(call(c, NJ_C_CANVAS, "repaint", "()V", NULL, NULL));
+    CHECK(call(c, NJ_C_CANVAS, "serviceRepaints", "()V", NULL, NULL));
+    frame();
+    paints = f.paints;
+    f.vm->cur->in_timer_cb = 1u;
+    for (i = 0; i < 6; ++i) frame();
+    CHECK(f.paints == paints);
+    CHECK(nj_midp_key(f.vm, NJ_KEY_FIRE, 1));
+    key = f.key_pending;
+    CHECK(key != 0);
+    CHECK(nj_midp_pointer(f.vm, 2, 3, NJ_POINTER_DOWN));
+    CHECK(nj_midp_pointer(f.vm, 2, 3, NJ_POINTER_UP));
+    CHECK(!f.vm->repaint_pending);
+    frame();
+    CHECK(f.paints == paints && f.key_pending == key);
+    CHECK(call(c, NJ_C_CANVAS, "repaint", "()V", NULL, NULL));
+    CHECK(f.paints == paints + 1 && f.painted_key == key);
+    frame();
+    f.vm->app_paint_idle = 255u;
+    frame();
+    CHECK(f.paints == paints + 2);
+    f.vm->cur->in_timer_cb = 0u;
+    frame();
+    CHECK(f.paints == paints + 3);
+    end(&f);
+}
+
 static void test_period255_and_form(void)
 {
     fixture f;
@@ -799,6 +837,7 @@ int main(void)
     test_exception_tail();
     test_bounded_queue();
     test_canvas_input_cadence();
+    test_timer_canvas_cadence();
     test_period255_and_form();
     test_repaint_rectangle();
     printf("display_serially: %d checks, %d failures\n", checks, failures);

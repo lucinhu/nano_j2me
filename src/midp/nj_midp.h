@@ -324,8 +324,21 @@ int nj_midp_is_canvas(nj_vm *vm, nj_ref o);
  * At saturation even a previously observed 255-frame gap has expired. */
 static inline int nj_midp_recent_paint(const nj_vm *vm)
 {
-    return vm->app_painted && vm->app_paint_idle != 255u &&
-           vm->app_paint_idle <= vm->app_paint_period;
+    if (!vm->app_painted || vm->app_paint_idle == 255u) return 0;
+    if (vm->app_paint_idle <= vm->app_paint_period) return 1;
+
+    /* A TimerTask that services its own Canvas can take several quanta
+     * to update a level. An implicit input or idle paint in that gap can
+     * consume a latched key or show partially updated graphics. Keep
+     * explicit repaint requests and the long-idle fallback intact. */
+    if (vm->app_painted & 1u) {
+        nj_u2 i;
+        for (i = 0; i < vm->nthreads; ++i) {
+            const nj_thread *th = vm->threads[i];
+            if (th && th->in_timer_cb && th->state == NJ_THREAD_RUNNING) return 1;
+        }
+    }
+    return 0;
 }
 
 /* Request a repaint of the current Displayable on the next frame. */
