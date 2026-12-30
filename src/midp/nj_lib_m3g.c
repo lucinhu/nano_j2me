@@ -2914,7 +2914,7 @@ static int m3g_anim_apply(nj_vm *vm, nj_ref self, nj_s4 prop, const float *v)
  * motion it contains.
  */
 static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
-                                nj_ref scratch, unsigned depth)
+                                nj_ref scratch, unsigned depth, nj_class *group)
 {
     nj_s4 validity = 0x7FFFFFFF;
     nj_ref tracks;
@@ -2933,7 +2933,7 @@ static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
         return validity;
     }
 
-    if (m3g_is_a(vm, self, NJ_C_GROUP)) {
+    if (self && group && nj_class_is_subclass_of(self->cls, group)) {
         nj_ref kids = m3g_ref(vm, self, NJ_HF_M3G_GROUP_KIDS);
         nj_value n;
 
@@ -2947,7 +2947,7 @@ static nj_s4 m3g_animate_object(nj_vm *vm, nj_ref self, nj_s4 time,
 
                 if (nj_midp_vector_at(vm, kids, n.i - 1, &e) == NJ_OK && e.r) {
                     nj_s4 v = m3g_animate_object(vm, e.r, time, scratch,
-                                                depth + 1u);
+                                                depth + 1u, group);
                     if (v < validity) {
                         validity = v;
                     }
@@ -3055,7 +3055,10 @@ NJFN(m3g_animate)
         ret->i = 0;
         return nj_throw_oom(vm);
     }
-    ret->i = m3g_animate_object(vm, NJ_THIS(args), time, scratch, 0u);
+    /* Class identity is stable across the walk, even when visiting a
+     * Vector subclass invokes Java and displaces the lookup cache. */
+    ret->i = m3g_animate_object(vm, NJ_THIS(args), time, scratch, 0u,
+                                nj_class_lookup(vm, NJ_C_GROUP));
     nj_root_release(vm, mark);
     return NJ_OK;
 }
