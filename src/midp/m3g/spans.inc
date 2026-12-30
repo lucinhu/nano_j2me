@@ -337,6 +337,58 @@ static nj_u4 sw_span_decal565(const m3g_span *p)
     return drawn;
 }
 
+/* Repeating REPLACE textures, nearest sampling on both axes. The
+ * no-depth background writes RGB565 regardless of alpha. ARGB cutouts
+ * reject non-opaque texels before touching the depth buffer. Preserve
+ * the separate binary32 divisions used at texture seams. */
+static inline nj_u4 sw_repeat_replace(const m3g_span *p, int cutout)
+{
+    const m3g_sw *sw = p->sw;
+    const int w = sw->tex_w, h = sw->tex_h;
+    const nj_u1 *tex = sw->tex;
+    const int count = p->xr - p->xl + 1;
+    nj_u1 *dst = p->drow;
+    nj_s4 *z = cutout ? p->z + p->o : NULL;
+    m3g_z zi = p->zi;
+    float g = p->pg, s = p->ph, t = p->pk;
+    const float dg = p->dxg, ds = p->dxh, dt = p->dxk;
+    nj_u4 drawn = 0;
+    if (!cutout && p->constant_key <= 0) return 0;
+    for (int i = 0; i < count; ++i, g += dg, s += ds, t += dt) {
+        nj_s4 key = 0;
+        if (cutout) {
+            key = p->depth_constant ? p->constant_key : m3g_z_next(&zi, i);
+            if (key <= 0 || key < z[i]) continue;
+        }
+        int x = sw_repeat_pow2_coord(s / g, w);
+        int y = sw_repeat_pow2_coord(t / g, h);
+        const nj_u1 *rgba = tex + ((nj_size)y * w + x) * 4u;
+        if (cutout) {
+            if (rgba[3] != 255u) continue;
+            nj_u4 c = 0xff000000u | ((nj_u4)rgba[0] << 16) |
+                      ((nj_u4)rgba[1] << 8) | rgba[2];
+            z[i] = key;
+            memcpy(dst + 4 * i, &c, sizeof(c));
+        } else {
+            nj_u2 c = (nj_u2)(((rgba[0] & 0xf8u) << 8) |
+                              ((rgba[1] & 0xfcu) << 3) | (rgba[2] >> 3));
+            memcpy(dst + 2 * i, &c, sizeof(c));
+        }
+        drawn = 1;
+    }
+    return drawn;
+}
+
+static nj_u4 sw_span_replace565(const m3g_span *p)
+{
+    return sw_repeat_replace(p, 0);
+}
+
+static nj_u4 sw_span_cutout_argb(const m3g_span *p)
+{
+    return sw_repeat_replace(p, 1);
+}
+
 static nj_u4 sw_span_flat_tex565(const m3g_span *p)
 {
     int px;

@@ -1051,6 +1051,19 @@ static void mr_span_tex_raw4(nj_u1 *pp, nj_s4 n, nj_s4 uu, nj_s4 vv,
                              nj_s4 du, nj_s4 dv, const nj_u1 *raster,
                              const nj_u1 *pal, nj_s4 wbit, nj_s4 mask)
 {
+    /* Horizontal spans stay in the same texture row. Keep the original
+     * OR and mask even when u crosses the edge or starts negative. */
+    if (!dv) {
+        nj_u4 row = (nj_u4)(vv >> MR_FP) << wbit;
+        while (n-- > 0) {
+            nj_u4 index = (row | (nj_u4)(uu >> MR_FP)) & (nj_u4)mask;
+            nj_u4 pix = mr_pal_get(pal, raster[index]);
+            memcpy(pp, &pix, sizeof pix);
+            pp += 4;
+            uu += du;
+        }
+        return;
+    }
     while (n-- > 0) {
         nj_s4 ti = (nj_s4)raster[
             (nj_s4)((((nj_u4)(vv >> MR_FP) << wbit)

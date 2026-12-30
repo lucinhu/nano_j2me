@@ -441,6 +441,18 @@ static nj_u4 sw_tri_band(m3g_sw *sw, const float xy[6], const float inv[3],
                (sw->tex_w & (sw->tex_w - 1)) == 0 &&
                (sw->tex_h & (sw->tex_h - 1)) == 0) {
         shade = sw_span_decal565;
+    } else if ((flat_tex565 || flat_texargb) && sw->texfunc == 228 &&
+               sw->tex_bpp == 4 && sw->wrap_s != 240 && sw->wrap_t != 240 &&
+               !sw->fog && (sw->tex_w & (sw->tex_w - 1)) == 0 &&
+               (sw->tex_h & (sw->tex_h - 1)) == 0) {
+        if (flat_tex565 && sw->blend == 68 && !sw->athresh &&
+            !dtest && !dwrite && span.depth_constant)
+            shade = sw_span_replace565;
+        else if (flat_texargb && sw->blend == 64 && sw->athresh == 255 &&
+                 dtest && dwrite && sw->awrite && (flat >> 24) == 255u)
+            shade = sw_span_cutout_argb;
+        else
+            shade = flat_tex565 ? sw_span_flat_tex565 : sw_span_flat_texargb;
     } else if (flat_tex565) shade = sw_span_flat_tex565;
     else if (flat_texargb) shade = sw_span_flat_texargb;
     else if (gouraud_texargb) shade = sw_span_gouraud_texargb;

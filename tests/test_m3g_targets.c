@@ -463,6 +463,49 @@ static void gouraud_textures(int format)
     destroy(&r);
 }
 
+/* A one-row texture yields the same texel with T clamped or repeated.
+ * Clamp T only on the reference to force the general shader while keeping
+ * the same S division and texel boundaries on both surfaces. */
+static void repeat_replace(int cutout)
+{
+    target t, r;
+    int format = cutout ? NJ_PIXFMT_ARGB8888 : NJ_PIXFMT_RGB565;
+    nj_u4 bg = 0x4f224466u;
+    for (int i = 0; i < 2; ++i) {
+        target *c = i ? &r : &t;
+        nj_value a[2];
+        init(c, format);
+        render(c); /* Allocate the lazily created depth buffer before seeding it. */
+        a[0].i = 241;
+        a[1].i = i ? 240 : 241;
+        call(c, c->tex, C("Texture2D"), "setWrapping", "(II)V", a);
+        integer(c, c->cm, C("CompositingMode"), "setBlending", "(I)V", cutout ? 64 : 68);
+        integer(c, c->cm, C("CompositingMode"), "setDepthTestEnable", "(Z)V", cutout);
+        integer(c, c->cm, C("CompositingMode"), "setDepthWriteEnable", "(Z)V", cutout);
+        a[0].f = cutout ? 1.f : 0.f;
+        call(c, c->cm, C("CompositingMode"), "setAlphaThreshold", "(F)V", a);
+        texture(c, 0xffc15329u, cutout ? 0xfe348159u : 0x00348159u);
+        if (cutout) {
+            nj_s2 *pos = (nj_s2 *)nj_array_data(c->positions);
+            pos[5] = pos[11] = -6;
+        }
+        clear(c);
+        fill(c, bg);
+        depth(c)[160 * W + 40] = 16777216;
+        render(c);
+    }
+    compare(&t, &r);
+    CHECK(memcmp(depth(&t), depth(&r), W * H * sizeof(nj_s4)) == 0);
+    CHECK(depth(&t)[160 * W + 40] == 16777216);
+    CHECK(depth(&t)[160 * W + 180] == 0);
+    CHECK((depth(&t)[160 * W + 60] > 0) == cutout);
+    CHECK(pixel(&t, 40, 160) == (cutout ? bg : replica(pack(0xffc15329u))));
+    CHECK(pixel(&t, 60, 160) == (cutout ? 0xffc15329u : replica(pack(0xffc15329u))));
+    CHECK(pixel(&t, 180, 160) == (cutout ? bg : replica(pack(0xff348159u))));
+    destroy(&t);
+    destroy(&r);
+}
+
 /* Exercise a depth-disabled bind on the padded RGB565 surface. At full
  * quality the ARGB path is an independent oracle. Reduced sampling may
  * move a nearest-neighbour seam by one pixel, never a triangle edge. */
@@ -1040,6 +1083,8 @@ int main(int argc, char **argv)
 {
     CHECK(argc <= 2);
     clamped_no_depth();
+    repeat_replace(0);
+    repeat_replace(1);
     if (argc == 2) { capture = fopen(argv[1], "wb"); CHECK(capture); }
     cases(NJ_PIXFMT_RGB565);
     cases(NJ_PIXFMT_RGB888);
