@@ -1490,6 +1490,16 @@ static void rv_emit(nj_vm *vm, rv_writer *w, const rv_bytecode *b, int delta,
         int dst = top - 4 * RV_SLOT_BYTES, src = top - 2 * RV_SLOT_BYTES;
         rv_load(w, RV_T0, RV_SP_ARG, dst);
         rv_load(w, RV_T1, RV_SP_ARG, src);
+        if (b->immediate) {
+            /* The scan proved both operands were widened signed ints.
+             * Keep the low and high products adjacent with matching sources. */
+            rv_r(w, 0x33u, 1u, 1u, RV_T2, RV_T0, RV_T1); /* mulh */
+            rv_r(w, 0x33u, 1u, 0u, RV_T3, RV_T0, RV_T1); /* mul */
+            rv_store(w, RV_T3, RV_SP_ARG, dst);
+            rv_store(w, RV_T2, RV_SP_ARG, dst + 4);
+            rv_store(w, RV_ZERO, RV_SP_ARG, dst + RV_SLOT_BYTES);
+            return;
+        }
         rv_r(w, 0x33u, 1u, 3u, RV_T2, RV_T0, RV_T1); /* mulhu */
         rv_r(w, 0x33u, 1u, 0u, RV_T3, RV_T0, RV_T1);
         rv_load(w, RV_T0, RV_SP_ARG, dst + 4);
@@ -1779,6 +1789,16 @@ static int rv_scan_build(nj_vm *vm, const nj_method *m, nj_u4 pc, rv_scan *s)
         s->label[0] = 1u;
     }
     for (i = 0u; i < n; ++i) {
+#if NJ_ENABLE_LONG && NJ_JIT_RV32_M
+        /* i2l, iload, i2l, lmul. The decoder normalizes compact and wide
+         * iloads. A jump past the first conversion could bring a full long
+         * into the product, so wait until all incoming edges are known. */
+        if (i >= 3u && s->ins[i].op == 0x69u &&
+            s->ins[i-1u].op == 0x85u && s->ins[i-2u].op == 0x15u &&
+            s->ins[i-3u].op == 0x85u &&
+            !s->label[i] && !s->label[i-1u] && !s->label[i-2u])
+            s->ins[i].immediate = 1;
+#endif
         if (s->fault_of[i] != RV_NO_FAULT &&
             !nj_jit_record_fault(&s->block, s->start, s->pcs[i],
                                  s->delta[i])) {

@@ -157,6 +157,8 @@ static nj_s4 branch_delta(nj_u4 insn)
     return (bits & 0x1000u) ? (nj_s4)(bits | 0xffffe000u) : (nj_s4)bits;
 }
 
+static unsigned seen_mulh;
+
 /* Inspect every emitted instruction, not just the first arithmetic opcode.
  * This also catches accidental extension use in prologues or epilogues. */
 static void inspect(const nj_u1 *code, size_t length)
@@ -190,6 +192,7 @@ static void inspect(const nj_u1 *code, size_t length)
         if (op == 0x33u && funct7 == 1) {
             CHECK(NJ_JIT_RV32_M);
             ++seen_m;
+            if (funct3 == 1u) ++seen_mulh;
         }
         if (op == 0x2fu) CHECK(NJ_JIT_RV32_A);
         if (op == 0x07u || op == 0x27u || op == 0x53u) {
@@ -2497,6 +2500,7 @@ static void test_integer(void)
         static const nj_u1 widen[] = {0x1a,0x85,0x10,16,0x79,0x88};
 #if NJ_JIT_RV32_M
         static const nj_u1 fixed[] = {0x1a,0x85,0x1b,0x85,0x69,0x10,16,0x7b,0x88};
+        static const nj_u1 product[] = {0x1a,0x85,0x15,1,0x85,0x69};
 #endif
         static const uint64_t edge[] = {
             0, 1, UINT32_MAX, UINT64_C(0x100000000), UINT64_C(0x17fffffff),
@@ -2523,6 +2527,9 @@ static void test_integer(void)
 #if NJ_JIT_RV32_M
                 f.locals[1].bits = (nj_u4)(edge[j] >> 32);
                 program("Q16 signed product", fixed, sizeof(fixed), 2, 0, &f);
+                unsigned before = seen_mulh;
+                program("signed 32x32 to long", product, sizeof(product), 2, 0, &f);
+                CHECK(seen_mulh > before);
 #endif
             }
         }
@@ -3406,6 +3413,23 @@ static void test_branches(void)
     test_frame initial, expected;
     nj_u4 word = 0;
     unsigned count = 0, i;
+
+#if NJ_ENABLE_LONG && NJ_JIT_RV32_M && NJ_JIT_MAX_BLOCK_INSNS >= 9
+    {
+        /* The taken path keeps the original long instead of narrowing it. */
+        static const nj_u1 join[] = {0x1e,0x1c,0x99,0,6,0x58,0x1a,0x85,0x1d,0x85,0x69};
+        unsigned before = seen_mulh;
+        init_frame(&initial);
+        initial.locals[0].j = INT64_C(0x100000007);
+        initial.locals[3].i = -5;
+        for (i = 0; i < 2; ++i) {
+            initial.locals[2].i = (nj_s4)i;
+            (void)branch_run("long operand across join", join, sizeof(join), 4,
+                             &initial, 16, &block, &expected, &count);
+            CHECK(block.next_pc == sizeof(join) && seen_mulh == before);
+        }
+    }
+#endif
 
 #if NJ_JIT_MAX_BLOCK_INSNS >= 8 && NJ_JIT_MAX_EXITS >= 2
     {
