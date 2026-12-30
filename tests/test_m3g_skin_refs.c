@@ -257,6 +257,7 @@ static void run_case(nj_u4 records, enum fault fault, int variable_header, int t
           "bind-pose VertexBuffer is retained");
     skeleton = get(vm, skin, C("SkinnedMesh"), "getSkeleton", "()L" C("Group") ";", NULL);
     if (bind_only) {
+        check(find(vm, skin, SKEL_ID) == 0, "a detached skeleton is not part of the skin");
         check(skeleton == 0, "malformed/absent optional tail keeps bind-pose compatibility");
         check(nroot == 2u, "unreferenced skeleton remains a separate root for malformed tail");
         goto done;
@@ -271,7 +272,11 @@ static void run_case(nj_u4 records, enum fault fault, int variable_header, int t
                                       "bone child reference survives");
     check(find(vm, nj_array_get_ref(roots, nroot - 1u), SKIN_ID) == skin,
           "find on the last root sees the skin without ordering assumptions");
+    check(find(vm, skin, SKIN_ID) == skin, "the mesh itself is checked first");
+    check(find(vm, skin, SKEL_ID) == skeleton, "skin.find reaches the skeleton root");
+    check(find(vm, skin, WORLD_ID) == 0, "skin.find does not search its parent");
     if (bone) {
+        check(find(vm, skin, BONE_ID) == bone, "skin.find reaches nested skeleton bones");
         vertices(vm, skin, bone, records - (fault >= BAD_VERTEX_RANGE ? 1u : 0u));
         if (records == 1u && fault == VALID) range_api(vm, skin, bone);
     }

@@ -2204,6 +2204,13 @@ static nj_ref find_by_id(nj_vm *vm, nj_ref obj, nj_s4 id, int depth)
     if (nj_iget(vm, obj, nj_field_lookup(vm, NJ_C_O3D, "_nj_userID", "I", 0)) == id) {
         return obj;
     }
+    /* The skeleton is a child of a SkinnedMesh even though the mesh
+     * is not a Group. Walk it in the same search, including cloned bones. */
+    if (nj_class_is_subclass_of(obj->cls, nj_class_lookup(vm, NJ_C_SKIN))) {
+        nj_field *sk = nj_field_lookup(vm, NJ_C_SKIN, "_nj_skeleton",
+                                       "L" NJ_C_GROUP ";", 0);
+        return find_by_id(vm, nj_rget(vm, obj, sk), id, depth + 1);
+    }
     if (!nj_class_is_subclass_of(obj->cls, nj_class_lookup(vm, NJ_C_GROUP))) {
         return 0;
     }
