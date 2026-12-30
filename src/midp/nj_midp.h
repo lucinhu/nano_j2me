@@ -328,14 +328,15 @@ static inline int nj_midp_recent_paint(const nj_vm *vm)
     if (vm->app_paint_idle <= vm->app_paint_period) return 1;
 
     /* A TimerTask that services its own Canvas can take several quanta
-     * to update a level. An implicit input or idle paint in that gap can
+     * to update a level, including sleeps or waits inside run().
+     * An implicit input or idle paint in that gap can
      * consume a latched key or show partially updated graphics. Keep
      * explicit repaint requests and the long-idle fallback intact. */
     if (vm->app_painted & 1u) {
         nj_u2 i;
         for (i = 0; i < vm->nthreads; ++i) {
             const nj_thread *th = vm->threads[i];
-            if (th && th->in_timer_cb && th->state == NJ_THREAD_RUNNING) return 1;
+            if (th && th->in_timer_cb && th->state != NJ_THREAD_DEAD) return 1;
         }
     }
     return 0;

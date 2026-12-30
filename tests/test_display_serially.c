@@ -711,6 +711,18 @@ static void test_timer_canvas_cadence(void)
     f.vm->cur->in_timer_cb = 1u;
     for (i = 0; i < 6; ++i) frame();
     CHECK(f.paints == paints);
+    /* Thread.sleep inside run() leaves transient rendering state live.
+     * The timer helper sleeping between callbacks does not own a frame. */
+    {
+        nj_thread *th = f.vm->cur;
+        nj_u1 saved = th->state;
+        th->state = NJ_THREAD_SLEEPING;
+        CHECK(nj_midp_recent_paint(f.vm));
+        th->in_timer_cb = 0u;
+        CHECK(!nj_midp_recent_paint(f.vm));
+        th->in_timer_cb = 1u;
+        th->state = saved;
+    }
     CHECK(nj_midp_key(f.vm, NJ_KEY_FIRE, 1));
     key = f.key_pending;
     CHECK(key != 0);
