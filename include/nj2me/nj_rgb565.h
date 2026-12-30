@@ -69,7 +69,8 @@ static inline
 void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
 {
 #if defined(__riscv) && __riscv_xlen == 32
-    /* Two group tests, with no extra branches for flat opaque colours. */
+    /* Check fully opaque groups first on RV32. Large background blits
+     * can then skip the four-pixel transparency test entirely. */
     enum { compact = 1 };
 #else
     enum { compact = 0 };
@@ -77,9 +78,7 @@ void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
     for (; n >= 4; n -= 4, d += 4, s += 4) {
         nj_u4 a = s[0], b = s[1], c = s[2], e = s[3];
         /* Transparent borders frequently retain nonzero RGB values. */
-        if (compact) {
-            if (((a | b | c | e) >> 24) == 0) continue;
-        } else if ((a >> 24) == 0 && ((b | c | e) >> 24) == 0) {
+        if (!compact && (a >> 24) == 0 && ((b | c | e) >> 24) == 0) {
             continue;
         }
         if ((a & b & c & e) >= 0xff000000u) {
@@ -91,6 +90,8 @@ void nj_rgb565_paint_row(nj_u2 *d, const nj_u4 *s, int n)
                 d[2] = nj_argb_to_565(c);
                 d[3] = nj_argb_to_565(e);
             }
+        } else if (compact && ((a | b | c | e) >> 24) == 0) {
+            continue;
         } else if (a == 0x80000000u && a == b && a == c && a == e) {
             for (int i = 0; i < 4; ++i)
                 d[i] = (nj_u2)((d[i] & 0xf7deu) >> 1);
