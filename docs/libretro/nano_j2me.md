@@ -1,6 +1,6 @@
 ---
 title: "nano_j2me – Mobile J2ME core for RetroArch"
-description: "Native C99 J2ME runtime for libretro: M3G software 3D, MIDI/MP3/AMR/WAV/ADPCM audio, MPEG-4 Part 2 and H.263 video, manual save states, cheat search and multi-touch."
+description: "Native C99 J2ME runtime for libretro: JSR-226 M2G/SVG, M3G software 3D, MIDI/MP3/AMR/WAV/ADPCM audio, MPEG-4 Part 2 and H.263 video, manual save states, cheat search and multi-touch."
 ---
 
 # Mobile - J2ME (nano_j2me)
@@ -9,7 +9,7 @@ description: "Native C99 J2ME runtime for libretro: M3G software 3D, MIDI/MP3/AM
 
 nano_j2me is a native C99 runtime for J2ME MIDlets. The libretro core embeds the
 runtime and opens the game's JAR itself; it needs no separately installed JVM
-or helper process. Its target API includes MIDP 2.0 and selected handset APIs.
+or helper process. Its target API includes MIDP 2.0, JSR-226 M2G and selected handset APIs.
 Compatibility and performance vary by title and host.
 
 The nano_j2me core is developed by nano_j2me contributors.
@@ -55,6 +55,7 @@ runtime compatibility is not established by those checks. macOS is unverified.
 | Keyboard | Yes, handset keypad callback |
 | Pointer | Yes, touch/mouse canvas input; multi-touch below |
 | Multi-touch | Yes: every frontend pointer becomes an independent finger for the Nokia MultipointTouch API (up to 4 concurrent); a plain MIDP `Canvas` still keeps a single pointer owner |
+| M2G / SVG | Yes: JSR-226 `SVGImage`/`SVGAnimator` with an SVG Tiny renderer and a SMIL animation subset; see below |
 | Hardware rendering | No; software RGB565 |
 | Cheats / achievements / disc control | Arena-offset cheat codes (below); no achievements or disc control |
 | libretro save RAM / exposed memory | No SAVE_RAM; SYSTEM_RAM exposes the JVM arena as a memory map |
@@ -172,6 +173,38 @@ execution guarantee (threaded execution, external resources, wall-clock
 sampling).  The opt-in `nano_j2me_deterministic` option provides a
 reproducible baseline for replay and a future netplay path; see
 *Deterministic timing* below.
+
+## M2G and SVG
+
+JSR-226 support (v0.6.5 and later) lives in the built-in
+`javax.microedition.m2g` API and does not call an external SVG library. It
+covers `SVGImage`, `SVGAnimator`, `SVGEventListener`, `ScalableGraphics` and
+the DOM/SVG interfaces those types reference.
+
+- **Parser and renderer.** A self-contained SVG Tiny parser rejects malformed
+  XML, duplicate IDs and invalid `<use>` references. The 2D renderer handles
+  paths and basic shapes, text and `<tspan>`, `<use>`, `<image>`, nested
+  `<svg>`, `viewBox`/`preserveAspectRatio`, style inheritance and inline
+  styles, transforms, clipping and opacity.
+- **DOM and geometry.** Element creation, insertion, removal and
+  `getElementById` are implemented together with trait getters/setters,
+  `getBBox`, `getScreenCTM`, `getScreenBBox`, hit testing, DOM events and
+  focus handling.
+- **Animation.** A minimal SMIL timeline implements `animate`, `set`,
+  `animateColor` and `animateTransform`: `begin`, `end`, `dur`,
+  `repeatCount`, `fill`, `keyTimes`, `calcMode` (`discrete`, `spline` with
+  `keySplines`, and `paced`), and value/color/transform interpolation.
+  `SVGAnimator` advances the timeline with a `java.util.Timer` and repaints
+  its canvas.
+- **Resources.** `ExternalResourceHandler` is called for relative references,
+  and `SVGImage.createImage` accepts `resource:`, `file:`, `http(s):` and
+  `jar:` URLs (plus local files as a fallback). `data:` URIs work without a
+  handler.
+
+Limitations: this is not the complete SMIL 1.2/1.1 event model (access-key
+triggered begins and the animation element's own begin/end/repeat events are
+not implemented), and it does not implement SVG 1.2 filters, gradient or
+pattern painting, or CSS stylesheets.
 
 ## Connectivity and device input
 

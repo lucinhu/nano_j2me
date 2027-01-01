@@ -122,10 +122,11 @@ if(NJ_BUILD_TESTS AND NJ_BUILD_LIBRETRO AND UNIX
 endif()
 
 # The prepared upstream submission bundle is checked without network access:
-# the .info copies must be byte-identical, the libretro-super patch must add
-# exactly that .info, the libretro/docs patch must touch the five expected
-# files. Validate release artifacts with --dist DIR when packaging them.
-# Local artifacts from older builds are independent of this source checkout.
+# the .info copies must be byte-identical, the recorded upstream base plus the
+# libretro-super and libretro/docs update patches must reproduce both submitted
+# files, and the clone check accepts either base or merged upstream files.
+# Validate release artifacts with --dist DIR when packaging them. Local
+# artifacts from older builds are independent of this source checkout.
 if(UNIX AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_libretro_submission_bundle.sh)
   add_test(NAME check_libretro_submission_bundle
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_libretro_submission_bundle.sh --source-only)

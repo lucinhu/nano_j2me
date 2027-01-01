@@ -345,13 +345,16 @@ tools/build_libretro_cores.sh --list    # cross-built libretro cores
 ```
 
 Load the libretro core in RetroArch as **Mobile - J2ME (nano_j2me)** and pick a
-`.jar`; controls, core options and save locations are in
+`.jar` or `.jad`; controls, core options and save locations are in
 [docs/LIBRETRO.md](docs/LIBRETRO.md), [docs/SAVE_SLOTS.md](docs/SAVE_SLOTS.md),
 [docs/REWIND.md](docs/REWIND.md). For the ESP32-S31 see
 [docs/PORTING.md](docs/PORTING.md) and `tests/embedded/idf/`; the port is
 exercised under Espressif's `esp-emu` with `tools/run_esp_emulator.sh`. The
 ready-to-flash Korvo board port is
 [lucinhu/esp32s31-korvo-nano-j2me](https://github.com/lucinhu/esp32s31-korvo-nano-j2me).
+The [submission bundle](docs/libretro/upstream/README.md) carries the v0.6.5
+upstream metadata and manual update; [submission records](docs/LIBRETRO_SUBMISSION.md)
+track the open PRs and Buildbot status.
 
 Optional accelerators stay off by default outside the Android release APKs
 (which already build the GLES2 backend and enable it, see

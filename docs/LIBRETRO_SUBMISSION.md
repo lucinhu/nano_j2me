@@ -1,13 +1,19 @@
 # libretro submission kit
 
 The [library page](https://docs.libretro.com/library/nano_j2me/) and
-[core list entry](https://docs.libretro.com/guides/core-list/) are live.
-The [core info PR](https://github.com/libretro/libretro-super/pull/2204)
-was merged on 2026-12-24. Use the
-[release archives](https://github.com/lucinhu/nano_j2me/releases) for manual
-installation until Core Downloader availability is verified.
+[core list entry](https://docs.libretro.com/guides/core-list/) are live. The
+original [core info PR](https://github.com/libretro/libretro-super/pull/2204)
+was merged on 2026-12-24 and the
+[page PR](https://github.com/libretro/docs/pull/1239) on 2026-12-19. The
+v0.6.5 metadata and manual updates are open as
+[libretro-super #2314](https://github.com/libretro/libretro-super/pull/2314) and
+[libretro/docs #1279](https://github.com/libretro/docs/pull/1279);
+buildbot onboarding is requested in
+[libretro-super #2313](https://github.com/libretro/libretro-super/issues/2313).
+Use the [release archives](https://github.com/lucinhu/nano_j2me/releases) for
+manual installation until Core Downloader availability is verified.
 
-See the [upstream status](#upstream-status-2026-12-25) for the current checks.
+See the [upstream status](#upstream-status-2027-01-01) for the current checks.
 The earlier checklists below describe their respective releases.
 Runtime code is MIT licensed. The built-in AMR numeric data use Apache-2.0
 and the bundled font data use SIL OFL 1.1.
@@ -47,13 +53,15 @@ paragraph predates the final release and is kept for history.
 | Core metadata | [nano_j2me_libretro.info](../src/port/libretro/nano_j2me_libretro.info) | `libretro/libretro-super`, `dist/info/nano_j2me_libretro.info` |
 | Buildbot configuration | [root GitLab CI](../.gitlab-ci.yml) | core repository root; integration with libretro infrastructure requires maintainers |
 | Library page draft | [nano_j2me library page](libretro/nano_j2me.md) | `libretro/docs`, `docs/library/nano_j2me.md` plus navigation/index updates |
-| Copy-ready upstream bundle | [docs/libretro/upstream/](libretro/upstream/README.md) | exact `.info` and documentation-page copies plus index-update checklist for the two PRs |
-| `libretro-super` patch | [libretro-super-nano_j2me-info.patch](libretro/upstream/libretro-super-nano_j2me-info.patch) | one-file diff adding `dist/info/nano_j2me_libretro.info`; verified against `libretro-super` master `93f0b2ea` and the current PR head `c79b6434` |
-| `libretro/docs` patch | [libretro-docs-nano_j2me.patch](libretro/upstream/libretro-docs-nano_j2me.patch) | 5-file, +363-line diff: library page with upstream front matter, `mkdocs.yml` nav, `core-list.md`, `licenses.md`, `see-also.md`; targets `libretro/docs` master `2ccb1c33`, the pre-merge base of PR #1239 |
-| Open PR record: `libretro-super` | [PR-libretro-super.md](libretro/upstream/PR-libretro-super.md) | current title, branch head, body and checklist for the `.info` PR |
-| Open PR record: `libretro/docs` | [PR-libretro-docs.md](libretro/upstream/PR-libretro-docs.md) | current title, branch head, body and checklist for the library-page PR |
+| Copy-ready upstream bundle | [docs/libretro/upstream/](libretro/upstream/README.md) | 0.6.5 copies, recorded upstream base files and exact update patches for the current PRs |
+| Recorded upstream base | [docs/libretro/upstream/base/](libretro/upstream/base/) | v0.5.68 `.info` and library page from merged upstream master; the 0.6.5 update patches apply to these files |
+| `libretro-super` patch | [libretro-super-nano_j2me-info.patch](libretro/upstream/libretro-super-nano_j2me-info.patch) | one-file update diff for `dist/info/nano_j2me_libretro.info`; targets the recorded v0.5.68 base from `libretro-super` master `961ab3c9` and is the patch behind PR #2314 |
+| `libretro/docs` patch | [libretro-docs-nano_j2me.patch](libretro/upstream/libretro-docs-nano_j2me.patch) | one-file update diff for `docs/library/nano_j2me.md`; targets the recorded v0.5.68 base from `libretro/docs` master `6af93e15` and is the patch behind PR #1279 |
+| Open PR record: `libretro-super` | [PR-libretro-super.md](libretro/upstream/PR-libretro-super.md) | current title, branch head and body for #2314, with the merged #2204 record below it |
+| Open PR record: `libretro/docs` | [PR-libretro-docs.md](libretro/upstream/PR-libretro-docs.md) | current title, branch head and body for #1279, with the merged #1239 record below it |
+| Buildbot onboarding issue | [libretro-super #2313](https://github.com/libretro/libretro-super/issues/2313) | mirror/buildbot registration request, including the Linux, MinGW and Android CI template contract and the current artifact paths |
 | CI template simulation | [tools/simulate_ci_builds.sh](../tools/simulate_ci_builds.sh) | local pre-submission check that the Linux/Windows/Android template command shapes build and place artifacts where the templates collect them |
-| Bundle validator | [tools/check_libretro_submission_bundle.sh](../tools/check_libretro_submission_bundle.sh) | one command that re-checks the whole local bundle offline: `.info` byte-identity (source to new packages, snapshots to submitted patches), the two exact-index patches, the docs page front matter, and optionally clean-clone apply + `mkdocs build`; also registered as the `check_libretro_submission_bundle` CTest case |
+| Bundle validator | [tools/check_libretro_submission_bundle.sh](../tools/check_libretro_submission_bundle.sh) | one command that re-checks the whole local bundle offline: `.info` byte-identity (source to new packages, snapshots to submitted patches), both update patches reproducing the submitted files from the recorded upstream base, the docs page front matter, and optionally base/merged clone checks with apply + `mkdocs build`; registered as `check_libretro_submission_bundle` and `check_libretro_bundle_clones` |
 | Local build/user guide | [LIBRETRO.md](LIBRETRO.md) | project documentation |
 | Liberation font notice | [Liberation-Fonts-OFL.txt](licenses/Liberation-Fonts-OFL.txt) | accompany source and binary packages using the Latin font tables |
 | Source Han font notice | [source-han-sans-OFL.txt](licenses/source-han-sans-OFL.txt) | accompany source and binary packages using the CJK font tables |
@@ -2442,3 +2450,38 @@ builds accept only JARs.
   until it is.
 * The core info PR record below was snapshotted at
   `c79b6434902c4382f9bebac40ee465f249d7d48c` before the merge.
+
+## Upstream status (2027-01-01)
+
+* [libretro-super #2204](https://github.com/libretro/libretro-super/pull/2204)
+  and [libretro/docs #1239](https://github.com/libretro/docs/pull/1239) remain
+  merged; the upstream `.info` and live manual still describe v0.5.68. The
+  recorded base copies are
+  [base/nano_j2me_libretro.info](libretro/upstream/base/nano_j2me_libretro.info)
+  and [base/nano_j2me.md](libretro/upstream/base/nano_j2me.md).
+* Opened [libretro-super #2314](https://github.com/libretro/libretro-super/pull/2314)
+  (`info: update nano_j2me to 0.6.5`, base `961ab3c9`, branch
+  `update-nano_j2me-0.6.5` @ `1d5becbe`),
+  [libretro/docs #1279](https://github.com/libretro/docs/pull/1279)
+  (`docs: update nano_j2me library page for 0.6.5`, base `6af93e15`, branch
+  `update-nano_j2me-0.6.5` @ `d1115143`), and
+  [libretro-super #2313](https://github.com/libretro/libretro-super/issues/2313)
+  (buildbot/mirror onboarding). All were OPEN at the 2027-01-01 check; #2314
+  was mergeable/CLEAN, while the #1279 docs checks were still queued. The fork
+  account has pull-only permission on libretro/docs and cannot approve its
+  queued workflows.
+* The updated library page documents JSR-226 M2G/SVG, JAD loading,
+  connectivity/device options and heap/state compatibility; all 23 core option
+  keys are covered. The local submission bundle now stores `base/` copies of
+  the merged upstream files and exact one-file update patches. Validation on
+  2027-01-01: source-only bundle check **32/32**, target CTest cases **3/3**,
+  and option-documentation check **23/23**; the post-merge docs and
+  libretro-super clones pass the merged-file checks. The upstream docs build
+  and typo checks have not run yet.
+* The [CI configuration](../.gitlab-ci.yml) still declares the Linux, MinGW and
+  Android templates. No nano_j2me build exists in the buildbot indexes yet, so
+  Core Downloader availability is not verified. The next external check is to
+  confirm the opened PRs and issue are accepted and that the nightly index
+  starts publishing an artifact. Use the
+  [v0.6.5 release archives](https://github.com/lucinhu/nano_j2me/releases/tag/v0.6.5)
+  for manual installation until then.
